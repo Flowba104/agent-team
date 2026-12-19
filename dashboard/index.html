@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agent-team</title>
+<style>
+  :root {
+    --bg: #111214;
+    --panel: #18191c;
+    --panel-2: #1e2024;
+    --line: #2a2c31;
+    --text: #e4e4e7;
+    --dim: #8b8d94;
+    --faint: #5c5f66;
+    --busy: #4ea1ff;
+    --wait: #e5b545;
+    --idle: #6b6e75;
+    --off: #3a3c42;
+    --bad: #ef6461;
+    --ok: #5cc28a;
+    --mono: ui-monospace, "JetBrains Mono", "D2Coding", Menlo, Consolas, monospace;
+    --sans: "Pretendard", -apple-system, "Segoe UI", "Malgun Gothic", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.5 var(--sans); }
+  button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; padding: 0; }
+
+  header {
+    display: flex; align-items: center; gap: 20px; flex-wrap: wrap;
+    padding: 12px 20px; border-bottom: 1px solid var(--line); position: sticky; top: 0;
+    background: var(--bg); z-index: 5;
+  }
+  .team { font-weight: 600; font-size: 15px; }
+  .repo { color: var(--faint); font-family: var(--mono); font-size: 12px; }
+  .limits { display: flex; gap: 14px; margin-left: auto; flex-wrap: wrap; }
+  .limit { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--dim); }
+  .limit b { color: var(--text); font-weight: 500; }
+  .bar { width: 56px; height: 4px; background: var(--line); border-radius: 2px; overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--ok); }
+  .bar i.warn { background: var(--wait); }
+  .bar i.full { background: var(--bad); }
+  .conn { font-size: 12px; color: var(--faint); display: flex; align-items: center; gap: 6px; }
+  .conn .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
+  .conn.lost .dot { background: var(--bad); }
+
+  main { padding: 16px 20px 40px; display: grid; gap: 16px; }
+  .alerts { display: grid; gap: 6px; }
+  .alert { border: 1px solid #5a2f2f; background: #241718; padding: 8px 12px; border-radius: 6px; font-size: 12px; }
+  .alert.info { border-color: #4a4224; background: #211e14; }
+  .alert code { font-family: var(--mono); }
+
+  h2 { font-size: 12px; font-weight: 600; color: var(--dim); margin: 0 0 8px; letter-spacing: .02em; }
+  h2 span { color: var(--faint); font-weight: 400; margin-left: 6px; }
+
+  .agents { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 10px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; display: flex; flex-direction: column; min-width: 0; }
+  .card.off { opacity: .55; }
+  .card-head { padding: 10px 12px 8px; display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; }
+  .name { font-weight: 600; font-size: 14px; }
+  .model { color: var(--faint); font-family: var(--mono); font-size: 11px; grid-column: 1; }
+  .state { grid-row: 1 / span 2; grid-column: 2; align-self: start; display: flex; align-items: center; gap: 6px;
+           font-size: 12px; padding: 2px 8px; border-radius: 10px; background: var(--panel-2); }
+  .state i { width: 7px; height: 7px; border-radius: 50%; background: var(--idle); }
+  .s-busy i { background: var(--busy); animation: pulse 1.4s infinite; }
+  .s-waiting i { background: var(--wait); }
+  .s-limit i { background: var(--bad); }
+  .s-off i { background: var(--off); }
+  @keyframes pulse { 50% { opacity: .35; } }
+  .meta { padding: 0 12px 8px; color: var(--dim); font-size: 12px; display: flex; gap: 12px; }
+  .jobs { padding: 0 12px 8px; display: grid; gap: 3px; font-size: 12px; }
+  .job { display: flex; gap: 6px; min-width: 0; }
+  .job .k { color: var(--faint); flex: none; width: 34px; }
+  .job .id { font-family: var(--mono); color: var(--dim); flex: none; }
+  .job .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .term { margin: 0; border-top: 1px solid var(--line); background: #0c0d0e; color: #c9cbd0;
+          font: 11.5px/1.45 var(--mono); padding: 8px 12px; white-space: pre-wrap; word-break: break-all;
+          height: 150px; overflow: auto; border-radius: 0 0 8px 8px; }
+  .term.big { height: 420px; }
+  .term-tools { display: flex; justify-content: space-between; padding: 4px 12px; border-top: 1px solid var(--line);
+                font-size: 11px; color: var(--faint); }
+  .term-tools button:hover { color: var(--text); }
+
+  .cols { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+  @media (max-width: 1000px) { .cols { grid-template-columns: 1fr; } }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+  .tabs { display: flex; gap: 2px; margin-left: auto; }
+  .tabs button { font-size: 11px; padding: 2px 8px; border-radius: 4px; color: var(--faint); }
+  .tabs button.on { background: var(--panel-2); color: var(--text); }
+  .h-row { display: flex; align-items: center; }
+
+  .thread { border-bottom: 1px solid var(--line); }
+  .thread:last-child { border-bottom: 0; }
+  .t-head { width: 100%; text-align: left; display: grid; grid-template-columns: 10px 74px minmax(0, 1fr) auto;
+            gap: 10px; align-items: center; padding: 8px 12px; }
+  .t-head:hover { background: var(--panel-2); }
+  .t-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
+  .open .t-dot { background: var(--wait); }
+  .t-id { font-family: var(--mono); color: var(--dim); font-size: 12px; }
+  .t-main { min-width: 0; }
+  .t-subj { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .t-route { color: var(--faint); font-size: 12px; }
+  .t-route em { font-style: normal; color: var(--wait); }
+  .t-time { color: var(--faint); font-size: 12px; font-family: var(--mono); }
+  .t-body { padding: 0 12px 12px 106px; display: grid; gap: 8px; }
+  .msg { border-left: 2px solid var(--line); padding: 2px 0 2px 10px; }
+  .msg-h { font-size: 12px; color: var(--dim); }
+  .msg-h b { color: var(--text); font-weight: 500; }
+  .msg pre { margin: 4px 0 0; font: 12px/1.5 var(--mono); white-space: pre-wrap; word-break: break-word; color: #c9cbd0; }
+  .empty { color: var(--faint); padding: 16px 12px; font-size: 12px; }
+
+  .side { display: grid; gap: 16px; }
+  .ctx { padding: 10px 12px; border-bottom: 1px solid var(--line); }
+  .ctx:last-child { border-bottom: 0; }
+  .ctx h3 { margin: 0 0 4px; font-size: 12px; font-weight: 600; }
+  .ctx pre { margin: 0; font: 12px/1.55 var(--mono); white-space: pre-wrap; color: #c9cbd0; }
+  .log { margin: 0; padding: 10px 12px; font: 11.5px/1.5 var(--mono); color: var(--dim); white-space: pre-wrap;
+         max-height: 300px; overflow: auto; }
+  .log .err { color: var(--bad); }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <div class="team" id="team">agent-team</div>
+    <div class="repo" id="repo"></div>
+  </div>
+  <div class="limits" id="limits"></div>
+  <div class="conn" id="conn"><span class="dot"></span><span id="conn-t">연결 중</span></div>
+</header>
+
+<main>
+  <div class="alerts" id="alerts"></div>
+
+  <section>
+    <h2>에이전트 <span id="agent-sum"></span></h2>
+    <div class="agents" id="agents"></div>
+  </section>
+
+  <div class="cols">
+    <section>
+      <div class="h-row"><h2>메일 스레드 <span id="thread-sum"></span></h2>
+        <div class="tabs" id="thread-tabs">
+          <button data-f="open" class="on">진행 중</button><button data-f="all">전체</button>
+        </div>
+      </div>
+      <div class="panel" id="threads"></div>
+    </section>
+    <div class="side">
+      <section>
+        <h2>main 작업 상황 <span>context.md</span></h2>
+        <div class="panel" id="context"></div>
+      </section>
+      <section>
+        <h2>배달 로그 <span>relay.log</span></h2>
+        <div class="panel"><pre class="log" id="relay"></pre></div>
+      </section>
+    </div>
+  </div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const ui = { open: new Set(), big: new Set(), filter: "open", follow: new Set() };
+
+function ago(ts, now) {
+  if (!ts) return "-";
+  const s = Math.max(0, Math.round(now - ts));
+  if (s < 60) return `${s}초 전`;
+  if (s < 3600) return `${Math.floor(s / 60)}분 전`;
+  if (s < 86400) return `${Math.floor(s / 3600)}시간 전`;
+  return `${Math.floor(s / 86400)}일 전`;
+}
+function until(ts, now) {
+  if (!ts) return "";
+  const s = Math.round(ts - now);
+  if (s <= 0) return "곧 리셋";
+  const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+  return d ? `${d}일 ${h}시간 뒤 리셋` : h ? `${h}시간 ${m}분 뒤 리셋` : `${m}분 뒤 리셋`;
+}
+function shortTime(t) {
+  if (!t) return "";
+  const today = new Date().toISOString().slice(0, 10);
+  return t.startsWith(today) ? t.slice(11) : t.slice(5);
+}
+function fmtTok(n) {
+  if (n >= 1e6) return (n / 1e6).toFixed(1) + "M";
+  if (n >= 1e3) return (n / 1e3).toFixed(1) + "k";
+  return String(n);
+}
+
+function renderLimits(u, now) {
+  const L = (u && u.limits) || {};
+  const out = [];
+  for (const cli of Object.keys(L)) {
+    const v = L[cli];
+    if (v.error) {
+      const msg = /FileNotFound/.test(v.error) ? "로그인 정보 없음" : /HTTP|URL|Timeout/.test(v.error) ? "조회 실패 (네트워크)" : v.error;
+      out.push(`<div class="limit"><b>${esc(cli)}</b> ${esc(msg)}</div>`); continue;
+    }
+    for (const w of v.windows) {
+      const pct = Math.round(w.pct);
+      const cls = pct >= 100 ? "full" : pct >= 80 ? "warn" : "";
+      out.push(`<div class="limit" title="${esc(until(w.resets, now))}"><b>${esc(cli)}</b> ${esc(w.label)}
+        <span class="bar"><i class="${cls}" style="width:${Math.min(100, pct)}%"></i></span>${pct}%</div>`);
+    }
+  }
+  if (u && u.error && !out.length) out.push(`<div class="limit">${esc(u.error)}</div>`);
+  $("limits").innerHTML = out.join("");
+}
+
+function renderAlerts(d) {
+  const a = [];
+  if (!d.tmux_ok) a.push(`<div class="alert">tmux에 접근할 수 없습니다. 대시보드를 팀과 같은 WSL 안에서 실행하세요.</div>`);
+  if (d.handoff) a.push(`<div class="alert info"><b>${esc(d.handoff[0])}</b> 앞 알림이 <b>${esc(d.handoff[1])}</b>로 넘어가는 중 (handoff)</div>`);
+  for (const l of d.needs_attn.slice(-5))
+    a.push(`<div class="alert">직접 확인 필요: <code>${esc(l)}</code></div>`);
+  if (d.needs_attn.length > 5) a.push(`<div class="alert">외 ${d.needs_attn.length - 5}건 (NEEDS_ATTN)</div>`);
+  $("alerts").innerHTML = a.join("");
+}
+
+function renderAgents(d) {
+  const counts = {};
+  d.agents.forEach(a => counts[a.label] = (counts[a.label] || 0) + 1);
+  $("agent-sum").textContent = Object.entries(counts).map(([k, v]) => `${k} ${v}`).join(" · ");
+
+  // 스크롤 위치 보존: 사용자가 맨 아래에 있을 때만 새 출력으로 따라간다
+  const prev = {};
+  document.querySelectorAll(".term").forEach(el => {
+    prev[el.dataset.name] = { top: el.scrollTop, atBottom: el.scrollHeight - el.scrollTop - el.clientHeight < 8 };
+  });
+
+  $("agents").innerHTML = d.agents.map(a => {
+    const tok = a.tokens ? a.tokens.inp + a.tokens.out + a.tokens.cache_r + a.tokens.cache_w : null;
+    const jobs = [
+      ...a.pending.map(p => `<div class="job"><span class="k">받음</span><span class="id">${esc(p.id)}</span><span class="t">${esc(p.subject || "(제목 없음)")} · ${esc(p.from)}</span></div>`),
+      ...a.delegated.map(p => `<div class="job"><span class="k">맡김</span><span class="id">${esc(p.id)}</span><span class="t">${esc(p.subject || "(제목 없음)")} → ${esc(p.to.join(", "))}</span></div>`),
+    ];
+    const big = ui.big.has(a.name);
+    return `<div class="card ${a.state === "off" ? "off" : ""}">
+      <div class="card-head">
+        <div class="name">${esc(a.name)}</div>
+        <div class="state s-${a.state}"><i></i>${esc(a.label)}</div>
+        <div class="model">${esc(a.cli)} · ${esc(a.model)}</div>
+      </div>
+      <div class="meta">
+        <span>출력 ${esc(ago(a.last_output, d.now))}</span>
+        ${tok != null ? `<span>토큰 ${fmtTok(tok)}</span>` : ""}
+      </div>
+      ${jobs.length ? `<div class="jobs">${jobs.join("")}</div>` : ""}
+      ${a.state === "off" ? "" : `
+      <div class="term-tools"><span>${esc(a.session)}</span>
+        <button data-big="${esc(a.name)}">${big ? "접기" : "크게 보기"}</button></div>
+      <pre class="term ${big ? "big" : ""}" data-name="${esc(a.name)}">${esc(a.tail.join("\n")) || " "}</pre>`}
+    </div>`;
+  }).join("") || `<div class="empty">agents.conf에 에이전트가 없습니다.</div>`;
+
+  document.querySelectorAll(".term").forEach(el => {
+    const p = prev[el.dataset.name];
+    if (!p || p.atBottom) el.scrollTop = el.scrollHeight; else el.scrollTop = p.top;
+  });
+}
+
+function msgBlock(m) {
+  return `<div class="msg" style="margin-left:${(m.depth || 0) * 14}px">
+    <div class="msg-h"><b>${esc(m.from)}</b> → ${esc(m.to.join(", "))} · ${esc(m.id)} · ${esc(shortTime(m.time))}</div>
+    <pre>${esc(m.body)}</pre></div>`;
+}
+
+function renderThreads(d) {
+  const c = d.thread_counts;
+  $("thread-sum").textContent = `진행 중 ${c.open} / 전체 ${c.total}`;
+  const list = d.threads.filter(t => ui.filter === "all" || t.status === "open");
+  $("threads").innerHTML = list.map(t => {
+    const isOpen = ui.open.has(t.id);
+    const route = `${esc(t.from)} → ${esc(t.to.join(", "))}` +
+      (t.missing.length ? ` · <em>대기: ${esc(t.missing.join(", "))}</em>` : ` · 답장 ${t.replies.length}`);
+    return `<div class="thread ${t.status}">
+      <button class="t-head" data-thread="${esc(t.id)}">
+        <span class="t-dot"></span><span class="t-id">${esc(t.id)}</span>
+        <span class="t-main"><div class="t-subj">${esc(t.subject || t.body.split("\n")[0] || "(제목 없음)")}</div>
+          <div class="t-route">${route}</div></span>
+        <span class="t-time">${esc(shortTime(t.last))}</span>
+      </button>
+      ${isOpen ? `<div class="t-body">${[t, ...t.replies].map(msgBlock).join("")}</div>` : ""}
+    </div>`;
+  }).join("") || `<div class="empty">${ui.filter === "open" ? "진행 중인 스레드가 없습니다." : "메일이 없습니다."}</div>`;
+}
+
+function renderContext(d) {
+  const entries = Object.entries(d.context);
+  $("context").innerHTML = entries.length
+    ? entries.map(([k, v]) => `<div class="ctx"><h3>${esc(k)}</h3><pre>${esc(v) || '<span style="color:var(--faint)">(비어 있음)</span>'}</pre></div>`).join("")
+    : `<div class="empty">context.md가 아직 없습니다.</div>`;
+}
+
+function renderRelay(d) {
+  const el = $("relay");
+  const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 8;
+  el.innerHTML = d.relay.map(l => /실패|타임아웃|알 수 없는|자동 배달 안 함/.test(l)
+    ? `<span class="err">${esc(l)}</span>` : esc(l)).join("\n") || "(로그 없음)";
+  if (atBottom) el.scrollTop = el.scrollHeight;
+}
+
+let last = null;
+async function tick() {
+  try {
+    const r = await fetch("/api/state", { cache: "no-store" });
+    const d = await r.json();
+    if (d.error) throw new Error(d.error);
+    last = d;
+    $("team").textContent = d.team;
+    $("repo").textContent = d.repo;
+    document.title = `${d.team} · agent-team`;
+    renderLimits(d.usage, d.now);
+    renderAlerts(d);
+    renderAgents(d);
+    renderThreads(d);
+    renderContext(d);
+    renderRelay(d);
+    $("conn").classList.remove("lost");
+    const t = new Date(d.now * 1000), p2 = n => String(n).padStart(2, "0");
+    $("conn-t").textContent = `${p2(t.getHours())}:${p2(t.getMinutes())}:${p2(t.getSeconds())} 갱신`;
+  } catch (e) {
+    $("conn").classList.add("lost");
+    $("conn-t").textContent = "연결 끊김";
+  }
+}
+
+document.addEventListener("click", e => {
+  const t = e.target.closest("[data-thread]");
+  if (t) { const id = t.dataset.thread; ui.open.has(id) ? ui.open.delete(id) : ui.open.add(id); last && renderThreads(last); return; }
+  const b = e.target.closest("[data-big]");
+  if (b) { const n = b.dataset.big; ui.big.has(n) ? ui.big.delete(n) : ui.big.add(n); last && renderAgents(last); return; }
+  const f = e.target.closest("[data-f]");
+  if (f) {
+    ui.filter = f.dataset.f;
+    document.querySelectorAll("#thread-tabs button").forEach(x => x.classList.toggle("on", x === f));
+    last && renderThreads(last);
+  }
+});
+
+tick();
+setInterval(tick, 3000);
+</script>
+</body>
+</html>

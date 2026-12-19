@@ -1,0 +1,350 @@
+#!/usr/bin/env python3
+"""agent-team 웹 대시보드 (읽기 전용).
+
+원본 scripts/agent-team 은 건드리지 않고, 팀이 남기는 파일과 tmux 상태만 읽어서
+브라우저에 보여준다. 표준 라이브러리만 쓴다.
+
+  python3 dashboard/server.py                 # cwd에서 위로 올라가며 .agent-mail 을 찾음
+  python3 dashboard/server.py --repo ~/proj   # 대상 프로젝트 지정
+  python3 dashboard/server.py --team featureA # 같은 저장소의 다른 팀(.agent-mail-featureA)
+
+그다음 브라우저에서 http://localhost:7777 (WSL이면 Windows 브라우저에서 그대로 열림).
+"""
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+
+# 에이전트 CLI가 일하는 중일 때 화면 하단에 찍는 문구
+BUSY_RE = re.compile(r"esc to interrupt|esc to cancel|working \(|thinking…|thinking\.\.\.", re.I)
+ACTIVE_SEC = 8          # 마지막 출력이 이 안이면 "작업 중"으로 본다
+TAIL_LINES = 40         # 카드에 실어 보낼 화면 줄 수
+USAGE_TTL = 30          # usage.py 결과 캐시 (세션 로그를 통째로 읽어서 비쌈)
+
+
+# ── 경로 결정 (_resolve.sh 와 같은 규칙) ──────────────────────────────────────
+
+def find_repo(start):
+    p = Path(start).resolve()
+    for d in [p, *p.parents]:
+        if (d / ".agent-mail").is_dir() or any(x.is_dir() for x in d.glob(".agent-mail-*")):
+            return d
+    return None
+
+
+def resolve(repo_arg, team_arg):
+    repo = Path(repo_arg).expanduser().resolve() if repo_arg else find_repo(os.getcwd())
+    if repo is None:
+        sys.exit("`.agent-mail`을 찾지 못했습니다. --repo 로 프로젝트 경로를 지정하세요.")
+    default_team = repo.name
+    team = team_arg or os.environ.get("TEAM") or default_team
+    maildir = repo / (".agent-mail" if team == default_team else f".agent-mail-{team}")
+    if not maildir.is_dir():
+        sys.exit(f"메일함이 없습니다: {maildir}")
+    return repo, team, maildir
+
+
+# ── 파일 파싱 ────────────────────────────────────────────────────────────────
+
+MSG_RE = re.compile(r"^## (MSG-\d+)\s*$")
+FIELD_RE = re.compile(r"^([A-Za-z-]+):\s*(.*)$")
+
+
+def read(path):
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def parse_inbox(text):
+    """lib.parse_inbox 와 같은 형식. lib를 import하지 않는 건 MAILDIR 전역에 묶여 있어서."""
+    msgs, lines, i = [], text.splitlines(), 0
+    while i < len(lines):
+        m = MSG_RE.match(lines[i])
+        if not m:
+            i += 1
+            continue
+        mid, i, fields = m.group(1), i + 1, {}
+        while i < len(lines) and FIELD_RE.match(lines[i]):
+            k, v = FIELD_RE.match(lines[i]).groups()
+            fields[k] = v
+            i += 1
+        body = []
+        while i < len(lines) and lines[i].strip() != "---":
+            body.append(lines[i])
+            i += 1
+        i += 1
+        msgs.append({
+            "id": mid,
+            "from": fields.get("From", "").strip(),
+            "to": [x.strip() for x in fields.get("To", "").split(",") if x.strip()],
+            "reply_to": fields.get("Reply-To", "").strip() or None,
+            "subject": fields.get("Subject", "").strip(),
+            "time": fields.get("Time", "").strip(),
+            "body": "\n".join(body).strip("\n"),
+        })
+    return msgs
+
+
+def build_threads(msgs):
+    by_id = {m["id"]: m for m in msgs}
+    children = {}
+    for m in msgs:
+        if m["reply_to"]:
+            children.setdefault(m["reply_to"], []).append(m)
+
+    threads = []
+    for root in (m for m in msgs if not m["reply_to"] or m["reply_to"] not in by_id):
+        flat, stack = [], [(c, 1) for c in reversed(children.get(root["id"], []))]
+        while stack:
+            c, d = stack.pop()
+            flat.append({**c, "depth": d})
+            stack.extend((g, d + 1) for g in reversed(children.get(c["id"], [])))
+        direct = {c["from"] for c in children.get(root["id"], [])}
+        missing = [r for r in root["to"] if r not in direct]
+        last = max([root["time"]] + [c["time"] for c in flat])
+        threads.append({**root, "depth": 0, "replies": flat,
+                        "status": "open" if missing else "done",
+                        "missing": missing, "last": last})
+    threads.sort(key=lambda t: t["last"], reverse=True)
+    threads.sort(key=lambda t: t["status"] != "open")
+    return threads
+
+
+def parse_agents(text):
+    agents = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split(":")
+        if len(parts) >= 3:
+            agents.append({"name": parts[0].strip(), "cli": parts[1].strip(),
+                           "model": ":".join(parts[2:]).strip()})
+    return agents
+
+
+def parse_context(text):
+    sections, cur = {}, None
+    for line in text.splitlines():
+        m = re.match(r"^##\s+(\S+)", line)
+        if m:
+            cur = m.group(1)
+            sections[cur] = []
+        elif cur:
+            sections[cur].append(line)
+    return {k: "\n".join(v).strip() for k, v in sections.items()}
+
+
+def tail(path, n):
+    lines = read(path).splitlines()
+    return lines[-n:]
+
+
+# ── tmux ─────────────────────────────────────────────────────────────────────
+
+def tmux(*args):
+    try:
+        r = subprocess.run(["tmux", *args], capture_output=True, text=True, timeout=3)
+        return r.stdout if r.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def tmux_sessions():
+    """{세션 이름: 마지막 출력 epoch}"""
+    out = tmux("list-windows", "-a", "-F", "#{session_name}\t#{window_activity}")
+    res = {}
+    for line in (out or "").splitlines():
+        name, _, act = line.partition("\t")
+        try:
+            res[name] = max(res.get(name, 0), int(act))
+        except ValueError:
+            pass
+    return res
+
+
+def capture(session):
+    # '=세션' 뒤 콜론을 꼭 붙인다 (tmux 3.4 대상 파싱 버그, watch.py 주석 참고)
+    out = tmux("capture-pane", "-p", "-J", "-t", f"={session}:", "-S", f"-{TAIL_LINES * 3}")
+    if out is None:
+        return []
+    lines = out.rstrip("\n").splitlines()
+    while lines and not lines[-1].strip():
+        lines.pop()
+    return lines[-TAIL_LINES:]
+
+
+# ── usage.py 재사용 ──────────────────────────────────────────────────────────
+
+class Usage:
+    def __init__(self, repo, team, maildir):
+        self.mod = None
+        self.err = None
+        self.cache = (0, None)
+        self.lock = threading.Lock()
+        script_dir = repo / "scripts" / "agent-team"
+        if not (script_dir / "usage.py").exists():
+            self.err = "scripts/agent-team/usage.py 없음"
+            return
+        os.environ.update(MAILDIR=str(maildir), TEAM=team, REPO_ROOT=str(repo))
+        sys.path.insert(0, str(script_dir))
+        try:
+            import usage  # noqa: E402  (lib.MAILDIR가 위 환경변수를 읽음)
+            self.mod = usage
+        except Exception as e:
+            self.err = f"usage.py import 실패: {e}"
+
+    def get(self):
+        if not self.mod:
+            return {"error": self.err}
+        with self.lock:
+            at, data = self.cache
+            if data is not None and time.time() - at < USAGE_TTL:
+                return data
+            data = {"tokens": {}, "limits": {}, "error": None}
+            try:
+                for name, (tot, _rl, mtime) in self.mod.collect().items():
+                    data["tokens"][name] = {**tot, "mtime": mtime}
+            except Exception as e:
+                data["error"] = f"토큰 집계 실패: {type(e).__name__}"
+            try:
+                limits, fetched = self.mod.live_limits()
+                for cli, info in limits.items():
+                    if isinstance(info, str):
+                        data["limits"][cli] = {"error": info}
+                        continue
+                    info = dict(info)
+                    plan = info.pop("_plan", None)
+                    data["limits"][cli] = {
+                        "plan": plan,
+                        "windows": [{"label": k, "pct": v[0], "resets": v[1]} for k, v in info.items()],
+                    }
+                data["limits_at"] = fetched
+            except Exception as e:
+                data["error"] = f"한도 조회 실패: {type(e).__name__}"
+            self.cache = (time.time(), data)
+            return data
+
+
+# ── 상태 조립 ────────────────────────────────────────────────────────────────
+
+def agent_state(a, sess_act, lines, pending, limits, now):
+    if sess_act is None:
+        return "off", "꺼짐"
+    lim = limits.get({"antigravity": "agy"}.get(a["cli"], a["cli"])) or {}
+    if any(w.get("pct", 0) >= 100 for w in lim.get("windows", [])):
+        return "limit", "한도 소진"
+    tail_txt = "\n".join(lines[-6:])
+    if BUSY_RE.search(tail_txt) or now - sess_act < ACTIVE_SEC:
+        return "busy", "작업 중"
+    if pending:
+        return "waiting", "처리할 메일 있음"
+    return "idle", "쉬는 중"
+
+
+def snapshot(repo, team, maildir, usage):
+    now = time.time()
+    agents = parse_agents(read(maildir / "agents.conf"))
+    msgs = parse_inbox(read(maildir / "inbox.md"))
+    threads = build_threads(msgs)
+    sessions = tmux_sessions()
+    u = usage.get()
+    limits = u.get("limits", {}) if isinstance(u, dict) else {}
+
+    handoff = read(maildir / "handoff").split()
+    out_agents = []
+    for a in agents:
+        sess = f"{team}/{a['name']}"
+        act = sessions.get(sess)
+        lines = capture(sess) if act is not None else []
+        pending = [{"id": t["id"], "subject": t["subject"], "from": t["from"]}
+                   for t in threads if a["name"] in t["missing"]]
+        working_on = [{"id": t["id"], "subject": t["subject"], "to": t["missing"]}
+                      for t in threads if t["from"] == a["name"] and t["status"] == "open"]
+        state, label = agent_state(a, act, lines, pending, limits, now)
+        out_agents.append({
+            **a, "session": sess, "state": state, "label": label,
+            "last_output": act, "tail": lines, "pending": pending,
+            "delegated": working_on,
+            "tokens": (u.get("tokens") or {}).get(a["name"]) if isinstance(u, dict) else None,
+        })
+
+    return {
+        "now": now, "team": team, "repo": str(repo), "maildir": str(maildir),
+        "tmux_ok": tmux("-V") is not None,
+        "agents": out_agents,
+        "threads": threads[:60],
+        "thread_counts": {"open": sum(t["status"] == "open" for t in threads), "total": len(threads)},
+        "context": parse_context(read(maildir / "context.md")),
+        "relay": tail(maildir / "relay.log", 60),
+        "needs_attn": [l for l in read(maildir / "NEEDS_ATTN").splitlines() if l.strip()],
+        "handoff": handoff[:2] if len(handoff) >= 2 else None,
+        "usage": u,
+    }
+
+
+# ── HTTP ─────────────────────────────────────────────────────────────────────
+
+def make_handler(repo, team, maildir, usage):
+    index = HERE / "index.html"
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def send(self, code, body, ctype):
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            path = self.path.split("?")[0]
+            if path in ("/", "/index.html"):
+                self.send(200, index.read_bytes(), "text/html; charset=utf-8")
+            elif path == "/api/state":
+                try:
+                    data = snapshot(repo, team, maildir, usage)
+                    self.send(200, json.dumps(data, ensure_ascii=False).encode(), "application/json")
+                except Exception as e:
+                    self.send(500, json.dumps({"error": repr(e)}).encode(), "application/json")
+            else:
+                self.send(404, b"not found", "text/plain")
+
+    return H
+
+
+def main():
+    ap = argparse.ArgumentParser(description="agent-team 웹 대시보드 (읽기 전용)")
+    ap.add_argument("--repo", help="팀이 도는 프로젝트 경로 (기본: cwd에서 위로 탐색)")
+    ap.add_argument("--team", help="팀 이름 (기본: 저장소 폴더명)")
+    ap.add_argument("--port", type=int, default=int(os.environ.get("DASH_PORT", 7777)))
+    ap.add_argument("--host", default="127.0.0.1", help="기본은 이 PC에서만 접속 가능")
+    args = ap.parse_args()
+
+    repo, team, maildir = resolve(args.repo, args.team)
+    usage = Usage(repo, team, maildir)
+    srv = ThreadingHTTPServer((args.host, args.port), make_handler(repo, team, maildir, usage))
+    print(f"팀 {team} ({maildir})")
+    print(f"대시보드: http://localhost:{args.port}   (Ctrl-C로 종료)")
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()
