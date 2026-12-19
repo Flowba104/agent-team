@@ -1,6 +1,6 @@
 "use strict";
 // 메일 본문 렌더링. 본문은 신뢰하지 않는다: Markdown -> sanitize -> DOM 순서로 넣고,
-// 수식과 코드 강조는 그 뒤에 라이브러리가 만든 결과만 끼워 넣는다. 어디서 실패하든 원문 텍스트가 남는다.
+// 수식, 코드 강조, 그림은 그 뒤에 라이브러리가 만든 결과만 끼워 넣는다. 어디서 실패하든 원문 텍스트가 남는다.
 
 const Rich = (() => {
   const node = typeof module !== "undefined";
@@ -54,10 +54,113 @@ const Rich = (() => {
 
   function drawCode(code) {
     const lang = /(?:^| )language-(\S+)/.exec(code.className)?.[1].toLowerCase();
+    if (lang === "mermaid") return void figure(code, "mermaid-box", drawMermaid);
+    if (lang === "chart") return void figure(code, "chart-box", drawChart);
     if (!lang || !hljs.getLanguage(lang)) return;
     try {
       code.innerHTML = hljs.highlight(code.textContent, { language: lang }).value;
     } catch { /* 강조 없이 원문 그대로 */ }
+  }
+
+  // ── ```mermaid, ```chart ──
+
+  // 큰 라이브러리는 처음 쓸 때만 받는다
+  const loading = {};
+  const load = file => loading[file] ??= new Promise((ok, fail) => {
+    const s = document.createElement("script");
+    s.src = `/vendor/${file}`;
+    s.onload = ok;
+    s.onerror = () => { delete loading[file]; s.remove(); fail(new Error(`${file}을 불러오지 못했습니다`)); };
+    document.head.append(s);
+  });
+
+  // 그림 자리를 원문 위에 두고, 성공하면 원문은 접는다. 실패하면 원문을 그대로 두고 이유만 적는다.
+  async function figure(code, cls, draw) {
+    const pre = code.parentElement, box = document.createElement("div");
+    box.className = `figure ${cls}`;
+    pre.before(box);
+    const done = () => {
+      const d = document.createElement("details"), s = document.createElement("summary");
+      s.textContent = "원문";
+      pre.before(d);
+      d.append(s, pre);
+    };
+    try {
+      await draw(code.textContent, box);
+      done();
+    } catch (e) {
+      box.className = "figure-error";
+      box.textContent = `그리지 못해 원문을 표시합니다: ${String(e?.message || e).split("\n")[0]}`;
+    }
+  }
+
+  const svgs = new Map();   // 원문 -> svg. 패널을 다시 그릴 때 깜빡이지 않게
+  let svgId = 0;
+  async function drawMermaid(src, box) {
+    if (!svgs.has(src)) {
+      await load("mermaid.min.js");
+      // stricter: 링크를 만들지 않는다. 다이어그램 안의 설정(%%{init}%%)으로는 바꿀 수 없다.
+      mermaid.initialize({ startOnLoad: false, securityLevel: "stricter", suppressErrorRendering: true, theme: "dark" });
+      const { svg } = await mermaid.render(`mermaid-${++svgId}`, src);
+      svgs.set(src, DOMPurify.sanitize(svg, { USE_PROFILES: { svg: true, svgFilters: true }, FORBID_TAGS: ["a", "image"] }));
+    }
+    box.innerHTML = svgs.get(src);
+    if (!box.querySelector("svg")) throw new Error("빈 그림");
+  }
+
+  // 어두운 배경용으로 검증된 순서. 순서를 바꾸거나 돌려 쓰지 않는다 (그래서 계열은 8개까지).
+  const SERIES = ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#9887ef", "#eb6263"];
+  const INK = "#a6b3ce", GRID = "#2c3850", SURFACE = "#151e2e";
+
+  // 에이전트가 쓴 JSON -> Chart.js 설정. 정해진 세 필드만 읽고 나머지는 버린다.
+  function chartConfig(src) {
+    const { type, labels, series } = JSON.parse(src);
+    const need = (ok, why) => { if (!ok) throw new Error(why); };
+    need(["bar", "line", "pie"].includes(type), "type은 bar, line, pie 중 하나여야 합니다");
+    need(Array.isArray(labels) && labels.length && labels.length <= 500 && labels.every(l => ["string", "number"].includes(typeof l)), "labels는 글자나 숫자 1~500개의 배열이어야 합니다");
+    need(Array.isArray(series) && series.length && series.length <= 8, "series는 1~8개의 배열이어야 합니다");
+    for (const s of series) {
+      need(typeof s?.name === "string" && Array.isArray(s.data), 'series 항목은 {"name", "data"}여야 합니다');
+      need(s.data.length === labels.length, `"${s.name}"의 data 개수가 labels와 다릅니다`);
+      need(s.data.every(v => v === null || Number.isFinite(v)), `"${s.name}"의 data에 숫자가 아닌 값이 있습니다`);
+    }
+    const pie = type === "pie";
+    need(!pie || (series.length === 1 && labels.length <= 8 && series[0].data.every(v => v >= 0)), "pie는 series 1개, labels 8개 이하, 0 이상의 값이어야 합니다");
+    const axis = { grid: { color: GRID }, border: { color: "#474747" }, ticks: { color: INK } };
+    return {
+      type,
+      data: {
+        labels: labels.map(String),
+        datasets: series.map((s, i) => ({
+          label: s.name, data: s.data,
+          backgroundColor: pie ? SERIES.slice(0, labels.length) : SERIES[i],
+          ...(pie ? { borderColor: SURFACE, borderWidth: 2 }
+            : type === "bar" ? { maxBarThickness: 28, borderRadius: 4 }
+            : { borderColor: SERIES[i], borderWidth: 2, pointRadius: labels.length > 40 ? 0 : 4, pointHitRadius: 12 }),
+        })),
+      },
+      options: {
+        animation: false, responsive: true, maintainAspectRatio: false,
+        interaction: pie ? {} : { mode: "index", intersect: false },
+        plugins: {
+          legend: { display: pie || series.length > 1, labels: { color: "#f6f7fb", boxWidth: 12 } },
+          title: { display: series.length === 1 && !!series[0].name, text: series[0].name, color: "#f6f7fb", align: "start" },
+        },
+        scales: pie ? {} : { x: { ...axis, grid: { display: false } }, y: { ...axis, beginAtZero: type === "bar" } },
+      },
+    };
+  }
+
+  let charts = [];
+  async function drawChart(src, box) {
+    const config = chartConfig(src);
+    await load("chart.umd.min.js");
+    if (!box.isConnected) return;   // 기다리는 사이 패널이 바뀌었다
+    const canvas = document.createElement("canvas");
+    canvas.setAttribute("role", "img");
+    canvas.setAttribute("aria-label", `${config.type} 차트: ${config.data.datasets.map(s => s.label).join(", ")}. 값은 아래 원문에 있습니다.`);
+    box.append(canvas);
+    charts.push(new Chart(canvas, config));
   }
 
   // el 에는 이미 원문 텍스트가 들어 있다
@@ -76,12 +179,13 @@ const Rich = (() => {
       a.rel = "noopener noreferrer";
     }
     frag.querySelectorAll(".math").forEach(drawMath);
-    frag.querySelectorAll("pre > code").forEach(drawCode);
     el.replaceChildren(frag);
     el.classList.add("md");
+    charts = charts.filter(c => c.canvas?.isConnected || c.destroy());   // 화면에서 사라진 차트 정리
+    el.querySelectorAll("pre > code").forEach(drawCode);
   }
 
-  return { render, toHTML };
+  return { render, toHTML, chartConfig };
 })();
 
 if (typeof module !== "undefined") module.exports = Rich;

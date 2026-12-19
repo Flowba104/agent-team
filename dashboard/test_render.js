@@ -1,6 +1,6 @@
 // node dashboard/test_render.js  (DOM이 필요 없는 부분만 확인한다)
 const assert = require("assert");
-const { toHTML } = require("./render.js");
+const { toHTML, chartConfig } = require("./render.js");
 const has = (src, part) => assert(toHTML(src).includes(part), `${src}\n=> ${toHTML(src)}`);
 const not = (src, part) => assert(!toHTML(src).includes(part), `${src}\n=> ${toHTML(src)}`);
 
@@ -20,4 +20,13 @@ not("![로고](https://example.com/a.png)", "<img");
 has("[결과]: 통과", "[결과]: 통과");
 not("1~3단계, 4~5단계", "<del>");
 has("~~취소~~", "<del>");
+
+const chart = o => chartConfig(JSON.stringify({ type: "bar", labels: ["a", "b"], series: [{ name: "n", data: [1, null] }], ...o }));
+assert.deepStrictEqual(chart({}).data.datasets[0].data, [1, null]);
+assert.strictEqual(chart({ options: { onClick: "x" } }).options.onClick, undefined);
+for (const bad of [{ type: "radar" }, { labels: ["a"] }, { labels: [] }, { series: [] }, { series: [{ name: "n", data: ["1", 2] }] },
+  { series: [{ data: [1, 2] }] }, { series: [null] }, { type: "pie", series: [{ name: "n", data: [-1, 2] }] }])
+  assert.throws(() => chart(bad), JSON.stringify(bad));
+assert.throws(() => chartConfig("not json"));
+assert.throws(() => chartConfig("null"));
 console.log("ok");

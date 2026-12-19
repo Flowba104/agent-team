@@ -7,7 +7,7 @@
 | 1. 디자인, 메일 스레드 탭, 상단 상태, 오른쪽 패널 | 완료 |
 | 1-2. 디자인 에셋(`static/`), 이름으로 정해지는 프로젝트 색 | 완료 |
 | 2. 메일 본문 Markdown, 표, 코드, 수식 (`render.js`) | 완료 |
-| 3. mermaid, chart, `ROLE_RULES.md` 초안 | 할 일 |
+| 3. mermaid, chart (`render.js`), `ROLE_RULES.md` 초안 | 완료 (브라우저 확인은 남음) |
 
 ## 데이터 매핑
 
@@ -39,4 +39,15 @@
 
 - `python3 dashboard/test_server.py`: 파서와 정적 파일 경로
 - 가짜 `.agent-mail`과 분리된 tmux 소켓을 `/tmp`에 만들고, 실제 `send.py`/`reply.py`/`watch.py`로 메일을 만든 뒤 curl로 `/api/state`와 페이지 확인: 통과
+  (3단계에서는 `server.py`가 바뀌지 않았고 tmux 실행이 승인되지 않아, 손으로 쓴 가짜 메일함으로 세션이 없는 상태만 다시 확인했다)
+- 3단계: `/api/state`에 mermaid, chart 블록 원문이 그대로 담기고 페이지, `vendor/`, `static/` 파일이 모두 200, `/vendor/../server.py`는 404
 - 이 환경에서는 브라우저와 node 실행이 승인되지 않아 **JS 실행과 화면은 확인하지 못했다**
+
+## 남은 일
+
+`Flowba104/agent-team`의 이슈 기능이 꺼져 있어 이슈를 만들지 못했다. 켜면 아래를 이슈로 옮긴다.
+
+- [ ] `node dashboard/test_render.js` 실행
+- [ ] 브라우저에서 확인: 표, 코드, 수식, mermaid, chart, 형식이 틀린 블록의 원문 표시, 패널 열고 닫기, 모바일 폭
+- [ ] `ROLE_RULES.md` 초안을 검토하고 role 파일에 반영
+- [ ] 다음 작업: 여러 팀 홈 화면, 메시지 입력 (`#panel-foot`)
