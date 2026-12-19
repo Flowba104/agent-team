@@ -1,0 +1,331 @@
+"use strict";
+// /api/state 를 주기적으로 읽어 화면을 그린다. 화면에 나오는 값은 모두 그 응답에서만 온다.
+
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const CLOSE = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>';
+
+// panel: null | {kind: "thread"|"agent", id}
+const ui = { view: "mail", filter: "all", panel: null, tab: "term" };
+
+// ── 값 다듬기 ────────────────────────────────────────────────────────────────
+
+function dur(s) {
+  s = Math.max(0, Math.round(s));
+  if (s < 60) return `${s}초`;
+  if (s < 3600) return `${Math.floor(s / 60)}분`;
+  if (s < 86400) return `${Math.floor(s / 3600)}시간 ${Math.floor(s % 3600 / 60)}분`;
+  return `${Math.floor(s / 86400)}일 ${Math.floor(s % 86400 / 3600)}시간`;
+}
+const ago = (ts, now) => ts ? `${dur(now - ts)} 전` : "기록 없음";
+const clock = ts => new Date(ts * 1000).toLocaleTimeString("ko-KR", { hour12: false });
+function fmtTok(n) {
+  return n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "k" : String(n);
+}
+const title = t => t.subject || t.body.split("\n").find(l => l.trim()) || "(제목 없음)";
+const route = m => `${esc(m.from)} → ${esc(m.to.join(", "))}`;
+const messages = t => [t, ...t.replies];
+
+// 한 스레드가 여러 상태일 수 있다 (예: 답장 대기이면서 전송 실패)
+function flags(t) {
+  const ms = messages(t);
+  const f = [];
+  if (ms.some(m => m.attn.length)) f.push("attn");
+  if (ms.some(m => m.delivery.some(x => x.state === "failed" || x.state === "unknown"))) f.push("failed");
+  f.push(t.status === "open" ? "open" : "done");
+  return f;
+}
+const FLAG = { attn: "직접 확인", failed: "전송 실패", open: "답장 대기", done: "완료" };
+const rank = t => Object.keys(FLAG).indexOf(flags(t)[0]);
+const badges = t => flags(t).map(f => `<span class="badge b-${f}">${FLAG[f]}</span>`).join("");
+
+// relay.log 에 남은 알림 결과. 기록이 없으면 없다고만 말한다.
+function deliveryText(m) {
+  const say = { sent: "알림 전송", failed: "알림 실패", unknown: "알 수 없는 수신자", held: "자동 배달 안 함" };
+  return m.delivery.map(x => say[x.state] + (x.to ? `: ${x.to}` : "")).join(" · ") || "알림 기록 없음";
+}
+
+const limitKey = cli => cli === "antigravity" ? "agy" : cli;
+function limitItems(d) {
+  const limits = d.usage.limits || {};
+  return [...new Set(d.agents.map(a => limitKey(a.cli)))].map(cli => {
+    const v = limits[cli];
+    return { cli, plan: v?.plan, windows: v?.windows || [],
+             why: v?.error || d.usage.error || (v ? "한도 창 정보 없음" : "이 CLI는 한도를 제공하지 않음") };
+  });
+}
+
+// ── HTML 조각 ────────────────────────────────────────────────────────────────
+
+function projectHTML(d) {
+  const busy = d.agents.filter(a => a.state === "busy").length;
+  const limited = d.agents.filter(a => a.state === "limit").length;
+  return `<a class="project-card" href="#team">
+    <div class="symbol" aria-hidden="true">${esc([...d.team][0])}</div>
+    <h3>${esc(d.team)}</h3><p class="clip">${esc(d.repo)}</p>
+    <div class="card-bottom"><span>에이전트 ${d.agents.length}명</span><span>작업 중 ${busy}명</span>
+      <span>답장 대기 ${d.thread_counts.open}건</span><span>직접 확인 ${d.needs_attn.length}건</span>
+      ${limited ? `<span>한도 소진 ${limited}명</span>` : ""}</div></a>`;
+}
+
+function headHTML(d) {
+  return `<div class="clip"><a class="crumb" href="#">← 프로젝트</a><h1>${esc(d.team)}</h1><small>${esc(d.repo)}</small></div>
+    <button class="btn" data-act="toggle" aria-expanded="${!!ui.panel}" aria-controls="panel" ${d.agents.length ? "" : "disabled"}>${ui.panel ? "상세 닫기" : "상세 보기"}</button>`;
+}
+
+function limitHTML(l, now) {
+  const name = `<b style="font-size:13px">${esc(l.cli)}${l.plan ? ` (${esc(l.plan)})` : ""}</b>`;
+  if (!l.windows.length) return `<span class="limit" title="${esc(l.why)}">${name} <span class="muted">확인 불가</span></span>`;
+  return l.windows.map(w => {
+    const pct = Math.round(w.pct), cls = pct >= 100 ? "full" : pct >= 80 ? "warn" : "";
+    const reset = w.resets ? (w.resets > now ? `${dur(w.resets - now)} 뒤 리셋` : "곧 리셋") : "";
+    return `<span class="limit">${name} ${esc(w.label)} <span class="bar" aria-hidden="true"><i class="${cls}" style="width:${Math.max(0, Math.min(100, pct))}%"></i></span>${pct}% <small>${reset}</small></span>`;
+  }).join("");
+}
+
+function statsHTML(d) {
+  const open = d.thread_counts.open, attn = d.needs_attn.length;
+  const items = limitItems(d);
+  const at = items.some(l => l.windows.length) && d.usage.limits_at ? ` · ${clock(d.usage.limits_at)} 조회` : "";
+  return `<div class="stat limits"><small>한도 사용률${at}</small><div class="limit-list">${items.map(l => limitHTML(l, d.now)).join("") || '<span class="muted">확인 불가</span>'}</div></div>
+    <button class="stat ${open ? "hot-wait" : ""}" data-act="filter" data-id="open"><small>답장 대기</small><b>${open}건</b></button>
+    <button class="stat ${attn ? "hot-bad" : ""}" data-act="filter" data-id="attn"><small>직접 확인 (NEEDS_ATTN)</small><b>${attn}건</b></button>`;
+}
+
+function alertsHTML(d) {
+  const out = [];
+  if (!d.tmux_ok) out.push('<div class="alert">tmux를 실행할 수 없습니다. 대시보드를 팀과 같은 WSL 안에서 실행하세요.</div>');
+  if (d.handoff) out.push(`<div class="alert info"><b>${esc(d.handoff[0])}</b> 앞 알림을 <b>${esc(d.handoff[1])}</b>에게 돌리는 중 (handoff)</div>`);
+  // 스레드에 붙일 수 없는 NEEDS_ATTN 줄만 여기에. 나머지는 해당 스레드에 이유와 함께 나온다.
+  const shown = new Set(d.threads.flatMap(messages).map(m => m.id));
+  for (const l of d.needs_attn) {
+    if (!shown.has(l.split(":")[0])) out.push(`<div class="alert">직접 확인: ${esc(l)}</div>`);
+  }
+  return out.join("");
+}
+
+const task = a => a.pending.length ? `${a.pending[0].id} ${a.pending[0].subject || "(제목 없음)"}`
+  : a.delegated.length ? `${a.delegated[0].id} 답장 대기 · ${a.delegated[0].to.join(", ")}` : "맡은 메일 없음";
+
+function agentHTML(d, a, extra = "", style = "") {
+  const on = ui.panel?.kind === "agent" && ui.panel.id === a.name;
+  return `<button class="agent c${d.agents.indexOf(a) % 4} ${a.state === "off" ? "off" : ""} ${on ? "selected" : ""}" data-act="agent" data-id="${esc(a.name)}" style="${style}">
+    <span class="agent-top"><strong class="clip" style="font-size:14px">${esc(a.name)}</strong><span class="state s-${a.state}"><i class="dot"></i>${esc(a.label)}</span></span>
+    <small class="clip">${esc(a.cli)} · ${esc(a.model)}</small><span class="clip">${esc(task(a))}</span>${extra}</button>`;
+}
+
+function agentFacts(d, a) {
+  const t = a.tokens;
+  const mail = xs => xs.map(p => `${p.id} ${p.subject || "(제목 없음)"}`).join(", ") || "없음";
+  const rows = [["받은 일", mail(a.pending)], ["맡긴 일", mail(a.delegated)], ["마지막 출력", ago(a.last_output, d.now)],
+    ["토큰", t ? `입력 ${fmtTok(t.inp)} · 출력 ${fmtTok(t.out)} · 캐시 ${fmtTok(t.cache_r + t.cache_w)}` : "확인 불가"], ["tmux", a.session]];
+  return `<span class="facts-list">${rows.map(([k, v]) => `<span>${k}</span><span>${esc(v)}</span>`).join("")}</span>`;
+}
+
+function threadRow(d, t) {
+  const ms = messages(t), f = flags(t);
+  const last = ms.reduce((a, b) => parseInt(b.id.slice(4)) > parseInt(a.id.slice(4)) ? b : a);
+  const reasons = ms.flatMap(m => m.attn.map(r => `${m.id}: ${r}`));
+  const on = ui.panel?.kind === "thread" && ui.panel.id === t.id;
+  const wait = t.status === "open" ? `<span>대기: ${esc(t.missing.join(", "))}${t.ts ? ` (${dur(d.now - t.ts)}째)` : ""}</span>` : "";
+  return `<button class="thread ${f[0]} ${on ? "selected" : ""}" data-act="thread" data-id="${esc(t.id)}">
+    <span class="line">${badges(t)}<span class="subject clip">${esc(title(t))}</span><span class="end">${esc(t.last)}</span></span>
+    <span class="line sub"><span class="route">${route(t)}</span><span class="clip">${last === t ? "" : `${esc(last.from)}: `}${esc(last.body.replace(/\s+/g, " ").slice(0, 200))}</span></span>
+    <span class="line facts"><span>${esc(t.id)} · 답장 ${t.replies.length}</span>${wait}<span>${esc(deliveryText(t))}</span></span>
+    ${reasons.map(r => `<span class="reason">${esc(r)}</span>`).join("")}</button>`;
+}
+
+function mailHTML(d) {
+  const list = [...d.threads].sort((a, b) => rank(a) - rank(b));
+  const has = k => list.filter(t => k === "all" || flags(t).includes(k));
+  const rows = has(ui.filter);
+  const total = d.thread_counts.total;
+  return `<div class="filters">${[["all", "전체"], ...Object.entries(FLAG)].map(([k, n]) =>
+      `<button class="${ui.filter === k ? "on" : ""}" aria-pressed="${ui.filter === k}" data-act="filter" data-id="${k}">${n} ${has(k).length}</button>`).join("")}
+      ${total > list.length ? `<small>전체 ${total}개 중 ${list.length}개 표시</small>` : ""}</div>
+    ${rows.length ? `<div class="threads">${rows.map(t => threadRow(d, t)).join("")}</div>`
+      : `<div class="empty">${total ? "해당하는 스레드가 없습니다." : "아직 주고받은 메일이 없습니다."}</div>`}`;
+}
+
+// main* 은 위 줄, 나머지는 아래 줄 (agents.conf 의 이름 규칙)
+function graphHTML(d) {
+  if (!d.agents.length) return '<div class="empty">agents.conf에 에이전트가 없습니다.</div>';
+  const isMain = a => a.name.startsWith("main");
+  const pos = {};
+  for (const [row, y] of [[d.agents.filter(isMain), 22], [d.agents.filter(a => !isMain(a)), 78]])
+    row.forEach((a, i) => pos[a.name] = { x: 100 * (i + .5) / row.length, y, n: row.length });
+
+  const edges = {};
+  for (const t of d.threads) for (const m of messages(t)) for (const to of m.to) {
+    if (!pos[m.from] || !pos[to] || m.from === to) continue;
+    const key = [m.from, to].sort((a, b) => pos[a].y - pos[b].y || pos[a].x - pos[b].x).join("\n");
+    const e = edges[key] ??= { n: 0, live: false };
+    e.n++;
+    if (m === t && t.missing.includes(to)) e.live = true;
+  }
+  const lines = [], labels = [];
+  for (const [key, e] of Object.entries(edges)) {
+    const [a, b] = key.split("\n").map(n => pos[n]);
+    const bend = a.y === b.y ? (a.y < 50 ? 18 : -18) : 0;   // 같은 줄이면 안쪽으로 휜다
+    const c1 = { x: a.x, y: bend ? a.y + bend : 50 }, c2 = { x: b.x, y: bend ? b.y + bend : 50 };
+    const s = .35, at = k => (1 - s) ** 3 * a[k] + 3 * (1 - s) ** 2 * s * c1[k] + 3 * (1 - s) * s * s * c2[k] + s ** 3 * b[k];
+    lines.push(`<path class="${e.live ? "live" : ""}" d="M${a.x} ${a.y} C${c1.x} ${c1.y} ${c2.x} ${c2.y} ${b.x} ${b.y}"/>`);
+    labels.push(`<span class="edge-label ${e.live ? "live" : ""}" style="left:${at("x")}%;top:${at("y")}%">${e.n}통${e.live ? " · 답장 대기" : ""}</span>`);
+  }
+  return `<div class="graph"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">${lines.join("")}</svg>${labels.join("")}
+    ${d.agents.map(a => agentHTML(d, a, "", `left:${pos[a.name].x}%;top:${pos[a.name].y}%;width:${Math.min(40, 90 / pos[a.name].n)}%`)).join("")}</div>
+    <small>표시된 스레드 ${d.threads.length}개 기준. 실선은 아직 답장을 기다리는 연결입니다.</small>`;
+}
+
+const logLines = lines => lines.map(l => /실패|타임아웃|알 수 없는|자동 배달 안 함/.test(l) ? `<span class="err">${esc(l)}</span>` : esc(l)).join("\n");
+const VIEWS = {
+  mail: ["메일 스레드", mailHTML],
+  agents: ["에이전트", d => `<div class="cards">${d.agents.map(a => agentHTML(d, a, agentFacts(d, a))).join("") || '<div class="empty">agents.conf에 에이전트가 없습니다.</div>'}</div>`],
+  graph: ["협업 그래프", graphHTML],
+  log: ["활동 기록", d => d.relay.length ? `<pre class="log">${logLines([...d.relay].reverse())}</pre>` : '<div class="empty">relay.log 기록이 없습니다.</div>'],
+};
+const tabsHTML = () => Object.entries(VIEWS).map(([k, [n]]) =>
+  `<button class="${ui.view === k ? "on" : ""}" aria-pressed="${ui.view === k}" data-act="view" data-id="${k}">${n}</button>`).join("");
+
+// ── 오른쪽 패널 ──────────────────────────────────────────────────────────────
+
+const PANEL_TABS = { term: "터미널", mail: "메일", log: "로그", ctx: "컨텍스트" };
+const closeBtn = `<button class="close" data-act="close" aria-label="상세 패널 닫기">${CLOSE}</button>`;
+
+function msgHTML(m) {
+  return `<article class="msg" style="margin-left:${Math.min(m.depth || 0, 3) * 12}px">
+    <div class="msg-head"><b>${route(m)}</b><span>${esc(m.id)}</span><span>${esc(m.time)}</span><span>${esc(deliveryText(m))}</span></div>
+    ${m.attn.map(r => `<div class="reason">직접 확인: ${esc(r)}</div>`).join("")}
+    <div class="msg-body">${esc(m.body)}</div></article>`;
+}
+
+// {head, body, msgs, bottom}. msgs 는 body 안 .msg-body 와 순서가 같다.
+function panelParts(d) {
+  if (ui.panel.kind === "thread") {
+    const t = d.threads.find(x => x.id === ui.panel.id);
+    if (!t) return { head: `<div class="line"><h3>${esc(ui.panel.id)}</h3>${closeBtn}</div>`, body: '<div class="empty">이 스레드는 더 이상 목록에 없습니다.</div>', msgs: [] };
+    return { head: `<div class="line"><h3>${esc(title(t))}</h3>${closeBtn}</div><div class="line">${badges(t)}${t.missing.length ? `<small>대기: ${esc(t.missing.join(", "))}</small>` : ""}</div>`,
+             body: messages(t).map(msgHTML).join(""), msgs: messages(t) };
+  }
+  const a = d.agents.find(x => x.name === ui.panel.id);
+  if (!a) return { head: `<div class="line"><h3>${esc(ui.panel.id)}</h3>${closeBtn}</div>`, body: '<div class="empty">agents.conf에 없는 에이전트입니다.</div>', msgs: [] };
+  const head = `<div class="line"><div class="clip"><h3>${esc(a.name)}</h3><small>${esc(a.cli)} · ${esc(a.model)}</small></div><span class="state s-${a.state}"><i class="dot"></i>${esc(a.label)}</span>${closeBtn}</div>
+    <div class="line"><small class="clip">현재 작업: ${esc(task(a))}</small></div>
+    <div class="tabs">${Object.entries(PANEL_TABS).map(([k, n]) => `<button class="${ui.tab === k ? "on" : ""}" aria-pressed="${ui.tab === k}" data-act="tab" data-id="${k}">${n}</button>`).join("")}</div>`;
+  if (ui.tab === "term")
+    return { head, body: a.state === "off" ? '<div class="empty">tmux 세션이 없습니다.</div>' : `<pre class="term">${esc(a.tail.join("\n")) || "(화면이 비어 있음)"}</pre>`, msgs: [], bottom: true };
+  if (ui.tab === "mail") {
+    const msgs = d.threads.flatMap(messages).filter(m => m.from === a.name || m.to.includes(a.name))
+      .sort((x, y) => parseInt(y.id.slice(4)) - parseInt(x.id.slice(4))).map(m => ({ ...m, depth: 0 }));
+    return { head, body: msgs.map(msgHTML).join("") || '<div class="empty">이 에이전트의 메일이 없습니다.</div>', msgs };
+  }
+  if (ui.tab === "log") {
+    const ids = new Set(d.threads.flatMap(messages).filter(m => m.from === a.name || m.to.includes(a.name)).map(m => m.id));
+    const lines = d.relay.filter(l => ids.has(l.match(/MSG-\d+/)?.[0]));
+    return { head, body: lines.length ? `<pre class="term">${logLines(lines)}</pre>` : '<div class="empty">최근 relay.log에 이 에이전트의 기록이 없습니다.</div>', msgs: [], bottom: true };
+  }
+  // 자기 섹션을 먼저, 나머지 섹션은 그 아래에
+  const ctx = Object.entries(d.context).sort(([x], [y]) => (y === a.name) - (x === a.name));
+  return { head, body: ctx.map(([k, v]) => `<section class="ctx"><h4>${esc(k)}</h4><pre class="term" style="min-height:0">${esc(v) || "(비어 있음)"}</pre></section>`).join("") || '<div class="empty">context.md가 없거나 비어 있습니다.</div>', msgs: [] };
+}
+
+// ── 그리기 ───────────────────────────────────────────────────────────────────
+
+const $ = id => document.getElementById(id);
+const drawn = {};
+
+// 내용이 바뀐 곳만 다시 그린다 (텍스트 선택, 스크롤, 포커스가 3초마다 날아가지 않게)
+function put(id, html) {
+  if (drawn[id] === html) return false;
+  drawn[id] = html;
+  const el = $(id), f = el.contains(document.activeElement) ? document.activeElement.dataset : null;
+  el.innerHTML = html;
+  if (f?.act) focusOn(el, f.act, f.id);
+  return true;
+}
+function focusOn(root, act, id) {
+  [...root.querySelectorAll(`[data-act="${act}"]`)].find(x => x.dataset.id === id)?.focus({ preventScroll: true });
+}
+
+let panelKey = null;
+function renderPanel(d) {
+  $("panel").hidden = !ui.panel;
+  $("columns").classList.toggle("open", !!ui.panel);
+  if (!ui.panel) { panelKey = null; return; }
+  const p = panelParts(d), el = $("panel-body");
+  const key = JSON.stringify([ui.panel, ui.panel.kind === "agent" && ui.tab]);
+  const top = el.scrollTop, atBottom = el.scrollHeight - top - el.clientHeight < 8;
+  put("panel-head", p.head);
+  put("panel-body", p.body);
+  if (key !== panelKey) el.scrollTop = p.bottom ? el.scrollHeight : 0;
+  else el.scrollTop = p.bottom && atBottom ? el.scrollHeight : top;
+  panelKey = key;
+}
+
+let last = null, conn = { state: "loading" };
+function render() {
+  const detail = location.hash === "#team";
+  document.body.classList.toggle("detail", detail);
+  document.body.classList.toggle("stale", !!last && conn.state !== "ok");
+  const seen = last ? ` · ${clock(last.now)} 값 표시 중` : "";
+  const text = { loading: "불러오는 중", ok: `연결됨 · ${last ? clock(last.now) : ""} 갱신`,
+                 lost: `서버 연결 끊김, 다시 연결 중${seen}`, error: `서버 오류: ${conn.msg}${seen}` }[conn.state];
+  $("conn").className = `conn ${conn.state}`;
+  put("conn", `<span class="dot"></span>${esc(text)}`);
+  $("home").hidden = detail;
+  $("detail").hidden = !detail;
+  if (!last) { put(detail ? "view" : "project", `<div class="empty">${esc(text)}</div>`); return; }
+  const d = last;
+  document.title = `${d.team} · agentstudio.`;
+  if (!detail) { put("project", projectHTML(d)); return; }
+  put("detail-head", headHTML(d));
+  put("stats", statsHTML(d));
+  put("alerts", alertsHTML(d));
+  put("agents", d.agents.map(a => agentHTML(d, a)).join(""));
+  put("tabs", tabsHTML());
+  put("view", VIEWS[ui.view][1](d));
+  renderPanel(d);
+}
+
+async function tick() {
+  try {
+    const r = await fetch("/api/state", { cache: "no-store", signal: AbortSignal.timeout(45000) });
+    const d = await r.json();
+    if (d.error) conn = { state: "error", msg: d.error };
+    else { last = d; conn = { state: "ok" }; }
+  } catch {
+    conn = { state: "lost" };
+  }
+  try { render(); } finally { setTimeout(tick, 3000); }
+}
+
+function closePanel() {
+  const p = ui.panel;
+  ui.panel = null;
+  render();
+  if (p) focusOn($("detail"), p.kind, p.id);
+}
+
+const ACTIONS = {
+  view: id => ui.view = id,
+  filter: id => { ui.view = "mail"; ui.filter = id; },
+  tab: id => ui.tab = id,
+  thread: id => ui.panel = { kind: "thread", id },
+  agent: id => ui.panel = { kind: "agent", id },
+  toggle: () => ui.panel = ui.panel ? null : { kind: "agent", id: last.agents[0].name },
+  close: closePanel,
+};
+
+if (typeof module !== "undefined") {
+  module.exports = { ui, flags, limitItems, projectHTML, statsHTML, alertsHTML, VIEWS, PANEL_TABS, panelParts };
+} else {
+  document.addEventListener("click", e => {
+    const el = e.target.closest("[data-act]");
+    if (!el || !last) return;
+    ACTIONS[el.dataset.act](el.dataset.id);
+    render();
+  });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && ui.panel) closePanel(); });
+  window.addEventListener("hashchange", () => { render(); window.scrollTo(0, 0); });
+  render();
+  tick();
+}

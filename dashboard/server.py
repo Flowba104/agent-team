@@ -57,6 +57,8 @@ def resolve(repo_arg, team_arg):
 
 MSG_RE = re.compile(r"^## (MSG-\d+)\s*$")
 FIELD_RE = re.compile(r"^([A-Za-z-]+):\s*(.*)$")
+RELAY_RE = re.compile(r"^\[([^\]]+)\] (MSG-\d+):? (.*)$")
+ATTN_RE = re.compile(r"^(MSG-\d+):\s*(.*)$")
 
 
 def read(path):
@@ -94,6 +96,48 @@ def parse_inbox(text):
             "body": "\n".join(body).strip("\n"),
         })
     return msgs
+
+
+def parse_relay(text):
+    """relay.log에서 메일별 알림 결과를 뽑는다. {MSG-id: [{to, state, time}]} (문구는 watch.py 기준)"""
+    out = {}
+    for line in text.splitlines():
+        m = RELAY_RE.match(line)
+        if not m:
+            continue
+        ts, mid, rest = m.groups()
+        session = re.search(r"=[^/\s]+/([^:\s]+):", rest)
+        to = session.group(1) if session else None
+        if "알림 전송 (" in rest:
+            state = "sent"
+        elif "자동 배달 실패" in rest:
+            state = "failed"
+        elif "자동 배달 안 함" in rest:
+            state = "held"
+        elif "알 수 없는 수신자" in rest:
+            name = re.search(r"'([^']*)'", rest)
+            state, to = "unknown", name.group(1) if name else None
+        else:
+            continue
+        out.setdefault(mid, []).append({"to": to, "state": state, "time": ts})
+    return out
+
+
+def parse_attn(lines):
+    out = {}
+    for line in lines:
+        m = ATTN_RE.match(line)
+        if m:
+            out.setdefault(m.group(1), []).append(m.group(2))
+    return out
+
+
+def epoch(text):
+    """메일의 Time(서버 현지 시각) -> epoch. 브라우저 시간대와 무관하게 대기 시간을 계산하려고 둔다."""
+    try:
+        return time.mktime(time.strptime(text, "%Y-%m-%d %H:%M"))
+    except (ValueError, OverflowError):
+        return None
 
 
 def build_threads(msgs):
@@ -144,11 +188,6 @@ def parse_context(text):
         elif cur:
             sections[cur].append(line)
     return {k: "\n".join(v).strip() for k, v in sections.items()}
-
-
-def tail(path, n):
-    lines = read(path).splitlines()
-    return lines[-n:]
 
 
 # ── tmux ─────────────────────────────────────────────────────────────────────
@@ -257,7 +296,14 @@ def snapshot(repo, team, maildir, usage):
     now = time.time()
     agents = parse_agents(read(maildir / "agents.conf"))
     msgs = parse_inbox(read(maildir / "inbox.md"))
+    needs_attn = [l for l in read(maildir / "NEEDS_ATTN").splitlines() if l.strip()]
+    relay_text = read(maildir / "relay.log")
+    attn, delivery = parse_attn(needs_attn), parse_relay(relay_text)
+    for m in msgs:
+        m.update(ts=epoch(m["time"]), attn=attn.get(m["id"], []), delivery=delivery.get(m["id"], []))
     threads = build_threads(msgs)
+    # 오래된 스레드는 자르되, 직접 확인이 필요한 것은 잘리지 않게 남긴다
+    shown = threads[:60] + [t for t in threads[60:] if any(m["attn"] for m in [t, *t["replies"]])]
     sessions = tmux_sessions()
     u = usage.get()
     limits = u.get("limits", {}) if isinstance(u, dict) else {}
@@ -284,11 +330,11 @@ def snapshot(repo, team, maildir, usage):
         "now": now, "team": team, "repo": str(repo), "maildir": str(maildir),
         "tmux_ok": tmux("-V") is not None,
         "agents": out_agents,
-        "threads": threads[:60],
+        "threads": shown,
         "thread_counts": {"open": sum(t["status"] == "open" for t in threads), "total": len(threads)},
         "context": parse_context(read(maildir / "context.md")),
-        "relay": tail(maildir / "relay.log", 60),
-        "needs_attn": [l for l in read(maildir / "NEEDS_ATTN").splitlines() if l.strip()],
+        "relay": relay_text.splitlines()[-60:],
+        "needs_attn": needs_attn,
         "handoff": handoff[:2] if len(handoff) >= 2 else None,
         "usage": u,
     }
@@ -296,9 +342,25 @@ def snapshot(repo, team, maildir, usage):
 
 # ── HTTP ─────────────────────────────────────────────────────────────────────
 
-def make_handler(repo, team, maildir, usage):
-    index = HERE / "index.html"
+PAGES = {"/": "index.html", "/index.html": "index.html", "/style.css": "style.css",
+         "/app.js": "app.js"}
+CTYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
+          ".js": "text/javascript; charset=utf-8", ".woff2": "font/woff2"}
+# 메일 본문은 신뢰하지 않는다. sanitize가 뚫려도 인라인 스크립트와 외부 요청은 여기서 막힌다.
+CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; "
+       "img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 
+
+def static_file(path):
+    """URL 경로 -> 보내도 되는 파일. 목록에 있는 페이지와 vendor/ 안의 파일만 허용한다."""
+    if path in PAGES:
+        return HERE / PAGES[path]
+    f = (HERE / path.lstrip("/")).resolve()
+    ok = f.is_relative_to(HERE / "vendor") and f.suffix in CTYPES and f.is_file()
+    return f if ok else None
+
+
+def make_handler(repo, team, maildir, usage):
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):
             pass
@@ -307,20 +369,24 @@ def make_handler(repo, team, maildir, usage):
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Security-Policy", CSP)
+            self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
 
         def do_GET(self):
             path = self.path.split("?")[0]
-            if path in ("/", "/index.html"):
-                self.send(200, index.read_bytes(), "text/html; charset=utf-8")
-            elif path == "/api/state":
+            if path == "/api/state":
                 try:
                     data = snapshot(repo, team, maildir, usage)
                     self.send(200, json.dumps(data, ensure_ascii=False).encode(), "application/json")
                 except Exception as e:
                     self.send(500, json.dumps({"error": repr(e)}).encode(), "application/json")
+                return
+            f = static_file(path)
+            if f:
+                self.send(200, f.read_bytes(), CTYPES[f.suffix])
             else:
                 self.send(404, b"not found", "text/plain")
 
