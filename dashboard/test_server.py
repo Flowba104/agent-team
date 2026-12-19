@@ -17,6 +17,7 @@ assert server.parse_attn(["MSG-0003: a: b", "MSG-0003: c", "그 밖의 줄"]) ==
 assert server.epoch("2026-01-02 03:04") and server.epoch("") is None and server.epoch("어제") is None
 
 assert server.static_file("/") == server.HERE / "index.html"
-for bad in ("/server.py", "/vendor", "/vendor/../server.py", "/vendor/../app.js", "/../README.md", "//etc/passwd", "/design-ref/ui-reference/app.js"):
+assert server.static_file("/static/icons/mail.svg") == server.HERE / "static/icons/mail.svg"
+for bad in ("/static", "/static/../server.py", "/server.py", "/vendor", "/vendor/../server.py", "/vendor/../app.js", "/../README.md", "//etc/passwd", "/design-ref/ui-reference/app.js"):
     assert server.static_file(bad) is None, bad
 print("ok")

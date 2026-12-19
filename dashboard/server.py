@@ -345,18 +345,19 @@ def snapshot(repo, team, maildir, usage):
 PAGES = {"/": "index.html", "/index.html": "index.html", "/style.css": "style.css",
          "/app.js": "app.js"}
 CTYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
-          ".js": "text/javascript; charset=utf-8", ".woff2": "font/woff2"}
+          ".js": "text/javascript; charset=utf-8", ".woff2": "font/woff2",
+          ".svg": "image/svg+xml"}
 # 메일 본문은 신뢰하지 않는다. sanitize가 뚫려도 인라인 스크립트와 외부 요청은 여기서 막힌다.
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; "
        "img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 
 
 def static_file(path):
-    """URL 경로 -> 보내도 되는 파일. 목록에 있는 페이지와 vendor/ 안의 파일만 허용한다."""
+    """URL 경로 -> 보내도 되는 파일. 목록에 있는 페이지와 vendor/, static/ 안의 파일만 허용한다."""
     if path in PAGES:
         return HERE / PAGES[path]
     f = (HERE / path.lstrip("/")).resolve()
-    ok = f.is_relative_to(HERE / "vendor") and f.suffix in CTYPES and f.is_file()
+    ok = any(f.is_relative_to(HERE / d) for d in ("vendor", "static")) and f.suffix in CTYPES and f.is_file()
     return f if ok else None
 
 

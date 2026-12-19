@@ -2,7 +2,11 @@
 // /api/state 를 주기적으로 읽어 화면을 그린다. 화면에 나오는 값은 모두 그 응답에서만 온다.
 
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const CLOSE = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>';
+const icon = name => `<i class="icon i-${name}" aria-hidden="true"></i>`;   // static/icons/*.svg
+// 프로젝트 색은 이름으로 정해진다 (같은 팀은 항상 같은 색)
+const COLORS = ["blue", "purple", "teal", "indigo", "gray"];
+const projectColor = name => COLORS[[...name].reduce((h, c) => (h * 31 + c.codePointAt(0)) >>> 0, 0) % COLORS.length];
+const symbol = name => `<span class="symbol p-${projectColor(name)}" aria-hidden="true">${esc([...name][0])}</span>`;
 
 // panel: null | {kind: "thread"|"agent", id}
 const ui = { view: "mail", filter: "all", panel: null, tab: "term" };
@@ -59,8 +63,8 @@ function limitItems(d) {
 function projectHTML(d) {
   const busy = d.agents.filter(a => a.state === "busy").length;
   const limited = d.agents.filter(a => a.state === "limit").length;
-  return `<a class="project-card" href="#team">
-    <div class="symbol" aria-hidden="true">${esc([...d.team][0])}</div>
+  return `<a class="project-card p-${projectColor(d.team)}" href="#team">
+    ${symbol(d.team)}
     <h3>${esc(d.team)}</h3><p class="clip">${esc(d.repo)}</p>
     <div class="card-bottom"><span>에이전트 ${d.agents.length}명</span><span>작업 중 ${busy}명</span>
       <span>답장 대기 ${d.thread_counts.open}건</span><span>직접 확인 ${d.needs_attn.length}건</span>
@@ -68,8 +72,8 @@ function projectHTML(d) {
 }
 
 function headHTML(d) {
-  return `<div class="clip"><a class="crumb" href="#">← 프로젝트</a><h1>${esc(d.team)}</h1><small>${esc(d.repo)}</small></div>
-    <button class="btn" data-act="toggle" aria-expanded="${!!ui.panel}" aria-controls="panel" ${d.agents.length ? "" : "disabled"}>${ui.panel ? "상세 닫기" : "상세 보기"}</button>`;
+  return `<div class="clip"><a class="crumb" href="#">${icon("left")}프로젝트</a><div class="line">${symbol(d.team)}<h1 class="clip">${esc(d.team)}</h1></div><small>${esc(d.repo)}</small></div>
+    <button class="btn" data-act="toggle" aria-expanded="${!!ui.panel}" aria-controls="panel" ${d.agents.length ? "" : "disabled"}>${icon("panel")}${ui.panel ? "상세 닫기" : "상세 보기"}</button>`;
 }
 
 function limitHTML(l, now) {
@@ -87,8 +91,8 @@ function statsHTML(d) {
   const items = limitItems(d);
   const at = items.some(l => l.windows.length) && d.usage.limits_at ? ` · ${clock(d.usage.limits_at)} 조회` : "";
   return `<div class="stat limits"><small>한도 사용률${at}</small><div class="limit-list">${items.map(l => limitHTML(l, d.now)).join("") || '<span class="muted">확인 불가</span>'}</div></div>
-    <button class="stat ${open ? "hot-wait" : ""}" data-act="filter" data-id="open"><small>답장 대기</small><b>${open}건</b></button>
-    <button class="stat ${attn ? "hot-bad" : ""}" data-act="filter" data-id="attn"><small>직접 확인 (NEEDS_ATTN)</small><b>${attn}건</b></button>`;
+    <button class="stat ${open ? "hot-wait" : ""}" data-act="filter" data-id="open"><small>${icon("clock")}답장 대기</small><b>${open}건</b></button>
+    <button class="stat ${attn ? "hot-bad" : ""}" data-act="filter" data-id="attn"><small>${icon("info")}직접 확인 (NEEDS_ATTN)</small><b>${attn}건</b></button>`;
 }
 
 function alertsHTML(d) {
@@ -106,9 +110,10 @@ function alertsHTML(d) {
 const task = a => a.pending.length ? `${a.pending[0].id} ${a.pending[0].subject || "(제목 없음)"}`
   : a.delegated.length ? `${a.delegated[0].id} 답장 대기 · ${a.delegated[0].to.join(", ")}` : "맡은 메일 없음";
 
+const AGENT_COLORS = ["purple", "blue", "teal", "indigo"];
 function agentHTML(d, a, extra = "", style = "") {
   const on = ui.panel?.kind === "agent" && ui.panel.id === a.name;
-  return `<button class="agent c${d.agents.indexOf(a) % 4} ${a.state === "off" ? "off" : ""} ${on ? "selected" : ""}" data-act="agent" data-id="${esc(a.name)}" style="${style}">
+  return `<button class="agent p-${AGENT_COLORS[d.agents.indexOf(a) % 4]} ${a.state === "off" ? "off" : ""} ${on ? "selected" : ""}" data-act="agent" data-id="${esc(a.name)}" style="${style}">
     <span class="agent-top"><strong class="clip" style="font-size:14px">${esc(a.name)}</strong><span class="state s-${a.state}"><i class="dot"></i>${esc(a.label)}</span></span>
     <small class="clip">${esc(a.cli)} · ${esc(a.model)}</small><span class="clip">${esc(task(a))}</span>${extra}</button>`;
 }
@@ -178,18 +183,18 @@ function graphHTML(d) {
 
 const logLines = lines => lines.map(l => /실패|타임아웃|알 수 없는|자동 배달 안 함/.test(l) ? `<span class="err">${esc(l)}</span>` : esc(l)).join("\n");
 const VIEWS = {
-  mail: ["메일 스레드", mailHTML],
-  agents: ["에이전트", d => `<div class="cards">${d.agents.map(a => agentHTML(d, a, agentFacts(d, a))).join("") || '<div class="empty">agents.conf에 에이전트가 없습니다.</div>'}</div>`],
-  graph: ["협업 그래프", graphHTML],
-  log: ["활동 기록", d => d.relay.length ? `<pre class="log">${logLines([...d.relay].reverse())}</pre>` : '<div class="empty">relay.log 기록이 없습니다.</div>'],
+  mail: ["메일 스레드", mailHTML, "mail"],
+  agents: ["에이전트", d => `<div class="cards">${d.agents.map(a => agentHTML(d, a, agentFacts(d, a))).join("") || '<div class="empty">agents.conf에 에이전트가 없습니다.</div>'}</div>`, "bot"],
+  graph: ["협업 그래프", graphHTML, "network"],
+  log: ["활동 기록", d => d.relay.length ? `<pre class="log">${logLines([...d.relay].reverse())}</pre>` : '<div class="empty">relay.log 기록이 없습니다.</div>', "activity"],
 };
-const tabsHTML = () => Object.entries(VIEWS).map(([k, [n]]) =>
-  `<button class="${ui.view === k ? "on" : ""}" aria-pressed="${ui.view === k}" data-act="view" data-id="${k}">${n}</button>`).join("");
+const tabsHTML = () => Object.entries(VIEWS).map(([k, [n, , i]]) =>
+  `<button class="${ui.view === k ? "on" : ""}" aria-pressed="${ui.view === k}" data-act="view" data-id="${k}">${icon(i)}${n}</button>`).join("");
 
 // ── 오른쪽 패널 ──────────────────────────────────────────────────────────────
 
-const PANEL_TABS = { term: "터미널", mail: "메일", log: "로그", ctx: "컨텍스트" };
-const closeBtn = `<button class="close" data-act="close" aria-label="상세 패널 닫기">${CLOSE}</button>`;
+const PANEL_TABS = { term: ["터미널", "terminal"], mail: ["메일", "mail"], log: ["로그", "activity"], ctx: ["컨텍스트", "list"] };
+const closeBtn = `<button class="close" data-act="close" aria-label="상세 패널 닫기">${icon("x")}</button>`;
 
 function msgHTML(m) {
   return `<article class="msg" style="margin-left:${Math.min(m.depth || 0, 3) * 12}px">
@@ -210,7 +215,7 @@ function panelParts(d) {
   if (!a) return { head: `<div class="line"><h3>${esc(ui.panel.id)}</h3>${closeBtn}</div>`, body: '<div class="empty">agents.conf에 없는 에이전트입니다.</div>', msgs: [] };
   const head = `<div class="line"><div class="clip"><h3>${esc(a.name)}</h3><small>${esc(a.cli)} · ${esc(a.model)}</small></div><span class="state s-${a.state}"><i class="dot"></i>${esc(a.label)}</span>${closeBtn}</div>
     <div class="line"><small class="clip">현재 작업: ${esc(task(a))}</small></div>
-    <div class="tabs">${Object.entries(PANEL_TABS).map(([k, n]) => `<button class="${ui.tab === k ? "on" : ""}" aria-pressed="${ui.tab === k}" data-act="tab" data-id="${k}">${n}</button>`).join("")}</div>`;
+    <div class="tabs">${Object.entries(PANEL_TABS).map(([k, [n, i]]) => `<button class="${ui.tab === k ? "on" : ""}" aria-pressed="${ui.tab === k}" data-act="tab" data-id="${k}">${icon(i)}${n}</button>`).join("")}</div>`;
   if (ui.tab === "term")
     return { head, body: a.state === "off" ? '<div class="empty">tmux 세션이 없습니다.</div>' : `<pre class="term">${esc(a.tail.join("\n")) || "(화면이 비어 있음)"}</pre>`, msgs: [], bottom: true };
   if (ui.tab === "mail") {

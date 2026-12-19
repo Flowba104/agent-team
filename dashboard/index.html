@@ -4,18 +4,19 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>agentstudio.</title>
+<link rel="icon" href="/static/brand/app-icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/design-tokens.css">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
 <header class="topbar">
-  <a class="brand" href="#" aria-label="agentstudio 홈"><span class="brand-mark" aria-hidden="true"><i></i><i></i></span>agentstudio.</a>
+  <a class="brand" href="#"><picture><source media="(max-width: 650px)" srcset="/static/brand/parallel-mark-light.svg"><img src="/static/brand/wordmark.svg" alt="agentstudio 홈"></picture></a>
   <div class="conn" id="conn" role="status"></div>
 </header>
 
 <main id="home" hidden>
   <section class="hero">
     <h1>All we need is AI.</h1>
-    <div class="hero-slashes" aria-hidden="true"><i></i><i></i></div>
   </section>
   <h2>프로젝트</h2>
   <div class="project-grid" id="project"></div>
