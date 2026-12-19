@@ -164,6 +164,26 @@ button.stat:hover { border-color: var(--accent); }
 .msg-head b { color: var(--accent); font-size: 13px; }
 .msg-body { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.7; color: #dde5f3; }
 
+/* 렌더링된 본문 (실패하면 .md 가 붙지 않고 위의 pre-wrap 원문이 그대로 보인다) */
+.md { white-space: normal; }
+.md > :first-child { margin-top: 0; }
+.md > :last-child { margin-bottom: 0; }
+.md p, .md ul, .md ol, .md pre, .md table, .md blockquote { margin: 0 0 12px; }
+.md h1, .md h2, .md h3, .md h4, .md h5, .md h6 { margin: 18px 0 8px; font-size: 15px; line-height: 1.4; }
+.md h1 { font-size: 18px; } .md h2 { font-size: 16px; }
+.md ul, .md ol { padding-left: 22px; }
+.md li > p { margin-bottom: 4px; }
+.md hr { border: 0; border-top: 1px solid var(--border); margin: 16px 0; }
+.md blockquote { padding-left: 12px; border-left: 3px solid var(--border); color: var(--muted); }
+.md code { padding: 1px 5px; border-radius: 5px; background: #26334c; font: 12.5px var(--mono); }
+.md pre { padding: 12px; overflow-x: auto; background: #101624; border: 1px solid #293951; border-radius: 9px; }
+.md pre code { padding: 0; background: none; line-height: 1.6; white-space: pre; overflow-wrap: normal; }
+.md table { display: block; width: max-content; max-width: 100%; overflow-x: auto; border-collapse: collapse; font-size: 13px; }
+.md th, .md td { padding: 7px 11px; border-bottom: 1px solid #3a4761; overflow-wrap: normal; }
+.md th { background: #26334c; }
+.md th:not([align]) { text-align: left; }
+.md p.math { overflow-x: auto; overflow-y: hidden; white-space: pre-wrap; }
+
 @media (max-width: 1000px) {
   .columns.open { grid-template-columns: minmax(0, 1fr); }
   .panel { position: fixed; inset: 0; height: auto; border-radius: 0; z-index: 10; }

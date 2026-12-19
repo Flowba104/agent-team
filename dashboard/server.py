@@ -343,7 +343,7 @@ def snapshot(repo, team, maildir, usage):
 # ── HTTP ─────────────────────────────────────────────────────────────────────
 
 PAGES = {"/": "index.html", "/index.html": "index.html", "/style.css": "style.css",
-         "/app.js": "app.js"}
+         "/app.js": "app.js", "/render.js": "render.js"}
 CTYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
           ".js": "text/javascript; charset=utf-8", ".woff2": "font/woff2",
           ".svg": "image/svg+xml"}

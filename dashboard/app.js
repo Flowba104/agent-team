@@ -260,7 +260,7 @@ function renderPanel(d) {
   const key = JSON.stringify([ui.panel, ui.panel.kind === "agent" && ui.tab]);
   const top = el.scrollTop, atBottom = el.scrollHeight - top - el.clientHeight < 8;
   put("panel-head", p.head);
-  put("panel-body", p.body);
+  if (put("panel-body", p.body)) el.querySelectorAll(".msg-body").forEach((x, i) => Rich.render(x, p.msgs[i].body));
   if (key !== panelKey) el.scrollTop = p.bottom ? el.scrollHeight : 0;
   else el.scrollTop = p.bottom && atBottom ? el.scrollHeight : top;
   panelKey = key;
