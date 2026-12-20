@@ -25,7 +25,7 @@ const clock = ts => new Date(ts * 1000).toLocaleTimeString("ko-KR", { hour12: fa
 function fmtTok(n) {
   return n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "k" : String(n);
 }
-const title = t => t.subject || t.body.split("\n").find(l => l.trim()) || "(제목 없음)";
+const title = t => t.subject || Rich.preview(t.body) || "(제목 없음)";
 const route = m => `${esc(m.from)} → ${esc(m.to.join(", "))}`;
 const messages = t => [t, ...t.replies];
 
@@ -133,8 +133,8 @@ function threadRow(d, t) {
   const on = ui.panel?.kind === "thread" && ui.panel.id === t.id;
   const wait = t.status === "open" ? `<span>대기: ${esc(t.missing.join(", "))}${t.ts ? ` (${dur(d.now - t.ts)}째)` : ""}</span>` : "";
   return `<button class="thread ${f[0]} ${on ? "selected" : ""}" data-act="thread" data-id="${esc(t.id)}">
-    <span class="line">${badges(t)}<span class="subject clip">${esc(title(t))}</span><span class="end">${esc(t.last)}</span></span>
-    <span class="line sub"><span class="route">${route(t)}</span><span class="clip">${last === t ? "" : `${esc(last.from)}: `}${esc(last.body.replace(/\s+/g, " ").slice(0, 200))}</span></span>
+    <span class="line">${badges(t)}<span class="subject">${esc(title(t))}</span><span class="end">${esc(t.last)}</span></span>
+    <span class="line sub"><span class="route">${route(t)}</span><span class="clip">${last === t ? "" : `${esc(last.from)}: `}${esc(Rich.preview(last.body).slice(0, 200))}</span></span>
     <span class="line facts"><span>${esc(t.id)} · 답장 ${t.replies.length}</span>${wait}<span>${esc(deliveryText(t))}</span></span>
     ${reasons.map(r => `<span class="reason">${esc(r)}</span>`).join("")}</button>`;
 }
@@ -303,6 +303,12 @@ async function tick() {
   try { render(); } finally { setTimeout(tick, 3000); }
 }
 
+// 패널 폭. 최소, 최대는 style.css의 clamp가 정하므로 실제 폭을 다시 읽어 쓴다.
+function resizePanel(px) {
+  $("columns").style.setProperty("--panel-w", `${px}px`);
+  $("resizer").setAttribute("aria-valuenow", Math.round(100 * $("panel").offsetWidth / $("columns").offsetWidth));
+}
+
 function closePanel() {
   const p = ui.panel;
   ui.panel = null;
@@ -331,6 +337,15 @@ if (typeof module !== "undefined") {
   });
   document.addEventListener("keydown", e => { if (e.key === "Escape" && ui.panel) closePanel(); });
   window.addEventListener("hashchange", () => { render(); window.scrollTo(0, 0); });
+  const bar = $("resizer");
+  bar.addEventListener("pointerdown", e => { e.preventDefault(); bar.focus(); bar.setPointerCapture(e.pointerId); });
+  bar.addEventListener("pointermove", e => {
+    if (bar.hasPointerCapture(e.pointerId)) resizePanel($("panel").getBoundingClientRect().right - e.clientX);
+  });
+  bar.addEventListener("keydown", e => {
+    const step = { ArrowLeft: 24, ArrowRight: -24 }[e.key];
+    if (step) { e.preventDefault(); resizePanel($("panel").offsetWidth + step); }
+  });
   render();
   tick();
 }

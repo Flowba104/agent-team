@@ -1,6 +1,6 @@
 // node dashboard/test_render.js  (DOM이 필요 없는 부분만 확인한다)
 const assert = require("assert");
-const { toHTML, chartConfig } = require("./render.js");
+const { toHTML, preview, chartConfig } = require("./render.js");
 const has = (src, part) => assert(toHTML(src).includes(part), `${src}\n=> ${toHTML(src)}`);
 const not = (src, part) => assert(!toHTML(src).includes(part), `${src}\n=> ${toHTML(src)}`);
 
@@ -20,6 +20,15 @@ not("![로고](https://example.com/a.png)", "<img");
 has("[결과]: 통과", "[결과]: 통과");
 not("1~3단계, 4~5단계", "<del>");
 has("~~취소~~", "<del>");
+
+for (const [src, want] of [
+  ["## 정상: mermaid와 chart\n\n```mermaid\nflowchart LR\n```", "정상: mermaid와 chart"],
+  ["```mermaid\nA --> B\n```\n\n**결과**는 `ok`\n둘째 줄", "결과는 ok"],
+  ["- [x] [문서](https://example.com) 확인", "문서 확인"],
+  ["| 항목 | 값 |\n| --- | --- |\n| a | 1 |", "항목 값"],
+  ["List<String> & \"a\" <b>", 'List<String> & "a" <b>'],
+  ["```\n<pre>\n```", "(코드 블록)"], ["", ""],
+]) assert.strictEqual(preview(src), want);
 
 const chart = o => chartConfig(JSON.stringify({ type: "bar", labels: ["a", "b"], series: [{ name: "n", data: [1, null] }], ...o }));
 assert.deepStrictEqual(chart({}).data.datasets[0].data, [1, null]);

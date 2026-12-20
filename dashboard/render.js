@@ -35,6 +35,14 @@ const Rich = (() => {
     return md.parse(text);
   }
 
+  // 목록용 평문 첫 줄. toHTML은 본문의 <, >를 모두 이스케이프하므로 남는 태그는 marked가 만든 것뿐이다.
+  const CHARS = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'" };
+  function preview(text) {
+    const plain = toHTML(text).replace(/<pre>[\s\S]*?<\/pre>/g, "\n").replace(/<br>/g, "\n").replace(/<\/t[hd]>\n/g, " ")
+      .replace(/<[^>]+>/g, "").replace(/&(?:amp|lt|gt|quot|#39);/g, c => CHARS[c]);
+    return plain.split("\n").map(l => l.trim()).find(Boolean) || (text.trim() ? "(코드 블록)" : "");
+  }
+
   const SAFE = {
     ALLOWED_TAGS: ["p", "br", "hr", "h1", "h2", "h3", "h4", "h5", "h6", "strong", "em", "del", "code", "pre", "blockquote",
       "ul", "ol", "li", "a", "table", "thead", "tbody", "tr", "th", "td", "span", "input"],
@@ -185,7 +193,7 @@ const Rich = (() => {
     el.querySelectorAll("pre > code").forEach(drawCode);
   }
 
-  return { render, toHTML, chartConfig };
+  return { render, toHTML, preview, chartConfig };
 })();
 
 if (typeof module !== "undefined") module.exports = Rich;
