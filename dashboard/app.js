@@ -70,8 +70,7 @@ function projectHTML(p) {
 }
 
 function headHTML(d) {
-  return `<div class="clip"><a class="crumb" href="#">${icon("left")}프로젝트</a><div class="line">${symbol(d.team)}<h1 class="clip">${esc(d.team)}</h1></div><small>${esc(d.repo)}</small></div>
-    <button class="btn" data-act="toggle" aria-expanded="${!!ui.panel}" aria-controls="panel" ${d.agents.length ? "" : "disabled"}>${icon("panel")}${ui.panel ? "상세 닫기" : "상세 보기"}</button>`;
+  return `<div class="clip"><a class="crumb" href="#">${icon("left")}프로젝트</a><div class="line">${symbol(d.team)}<h1 class="clip">${esc(d.team)}</h1></div><small>${esc(d.repo)}</small></div>`;
 }
 
 function limitHTML(l, now) {
@@ -109,11 +108,11 @@ const task = a => a.pending.length ? `${a.pending[0].subject || "(제목 없음)
   : a.delegated.length ? `답장 대기 · ${a.delegated[0].to.join(", ")}` : "맡은 메일 없음";
 
 const AGENT_COLORS = ["purple", "blue", "teal", "indigo"];
-function agentHTML(d, a, extra = "", style = "") {
+function agentHTML(d, a, style = "") {
   const on = ui.panel?.kind === "agent" && ui.panel.id === a.name;
-  return `<button class="agent p-${AGENT_COLORS[d.agents.indexOf(a) % 4]} ${a.state === "off" ? "off" : ""} ${on ? "selected" : ""}" data-act="agent" data-id="${esc(a.name)}" style="${style}">
+  return `<button class="agent p-${AGENT_COLORS[d.agents.indexOf(a) % 4]} ${a.state === "off" ? "off" : ""} ${on ? "selected" : ""}" data-act="agent" data-id="${esc(a.name)}" aria-pressed="${on}" style="${style}">
     <span class="agent-top"><strong class="clip" style="font-size:14px">${esc(a.name)}</strong><span class="state s-${a.state}"><i class="dot"></i>${esc(a.label)}</span></span>
-    <small class="clip">${esc(a.cli)} · ${esc(a.model)}</small><span class="clip">${esc(task(a))}</span>${extra}</button>`;
+    <small class="clip">${esc(a.cli)} · ${esc(a.model)}</small><span class="clip">${esc(task(a))}</span></button>`;
 }
 
 function agentFacts(d, a) {
@@ -175,14 +174,13 @@ function graphHTML(d) {
     labels.push(`<span class="edge-label ${e.live ? "live" : ""}" style="left:${at("x")}%;top:${at("y")}%">${e.n}통${e.live ? "<span> · 답장 대기</span>" : ""}</span>`);
   }
   return `<div class="graph"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">${lines.join("")}</svg>${labels.join("")}
-    ${d.agents.map(a => agentHTML(d, a, "", `left:${pos[a.name].x}%;top:${pos[a.name].y}%;width:${Math.min(40, 90 / pos[a.name].n)}%`)).join("")}</div>
+    ${d.agents.map(a => agentHTML(d, a, `left:${pos[a.name].x}%;top:${pos[a.name].y}%;width:${Math.min(40, 90 / pos[a.name].n)}%`)).join("")}</div>
     <small>표시된 스레드 ${d.threads.length}개 기준. 실선은 아직 답장을 기다리는 연결입니다.</small>`;
 }
 
 const logLines = lines => lines.map(l => /실패|타임아웃|알 수 없는|자동 배달 안 함/.test(l) ? `<span class="err">${esc(l)}</span>` : esc(l)).join("\n");
 const VIEWS = {
-  mail: ["메일 스레드", mailHTML, "mail"],
-  agents: ["에이전트", d => `<div class="cards">${d.agents.map(a => agentHTML(d, a, agentFacts(d, a))).join("") || '<div class="empty">agents.conf에 에이전트가 없습니다.</div>'}</div>`, "bot"],
+  mail: ["팀 대화", mailHTML, "mail"],
   graph: ["협업 그래프", graphHTML, "network"],
   log: ["활동 기록", d => d.relay.length ? `<pre class="log">${logLines([...d.relay].reverse())}</pre>` : '<div class="empty">relay.log 기록이 없습니다.</div>', "activity"],
 };
@@ -212,7 +210,7 @@ function panelParts(d) {
   const a = d.agents.find(x => x.name === ui.panel.id);
   if (!a) return { head: `<div class="line"><h3>${esc(ui.panel.id)}</h3>${closeBtn}</div>`, body: '<div class="empty">agents.conf에 없는 에이전트입니다.</div>', msgs: [] };
   const head = `<div class="line"><div class="clip"><h3>${esc(a.name)}</h3><small>${esc(a.cli)} · ${esc(a.model)}</small></div><span class="state s-${a.state}"><i class="dot"></i>${esc(a.label)}</span>${closeBtn}</div>
-    <div class="line"><small class="clip">현재 작업: ${esc(task(a))}</small></div>
+    ${agentFacts(d, a)}
     <div class="tabs">${Object.entries(PANEL_TABS).map(([k, [n, i]]) => `<button class="${ui.tab === k ? "on" : ""}" aria-pressed="${ui.tab === k}" data-act="tab" data-id="${k}">${icon(i)}${n}</button>`).join("")}</div>`;
   if (ui.tab === "term")
     return { head, body: a.state === "off" ? '<div class="empty">tmux 세션이 없습니다.</div>' : a.tail.length ? `<pre class="term">${esc(a.tail.join("\n"))}</pre>` : '<div class="empty">터미널 화면이 비어 있습니다.</div>', msgs: [], bottom: true };
@@ -336,13 +334,17 @@ function closePanel() {
   if (p) focusOn($("detail"), p.kind, p.id);
 }
 
+// 열려 있는 항목을 다시 누르면 닫는다
+function toggle(kind, id) {
+  ui.panel = ui.panel?.kind === kind && ui.panel.id === id ? null : { kind, id };
+}
+
 const ACTIONS = {
   view: id => ui.view = id,
   filter: id => { ui.view = "mail"; ui.filter = id; },
   tab: id => ui.tab = id,
-  thread: id => ui.panel = { kind: "thread", id },
-  agent: id => ui.panel = { kind: "agent", id },
-  toggle: () => ui.panel = ui.panel ? null : { kind: "agent", id: last.agents[0].name },
+  thread: id => toggle("thread", id),
+  agent: id => toggle("agent", id),
   close: closePanel,
 };
 

@@ -29,14 +29,12 @@ a { color: var(--accent); }
 .clip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .icon { display: inline-block; width: 17px; height: 17px; flex: none; background: currentColor; -webkit-mask: var(--i) center/contain no-repeat; mask: var(--i) center/contain no-repeat; }
 .i-activity { --i: url(/static/icons/activity.svg); }
-.i-bot { --i: url(/static/icons/bot.svg); }
 .i-clock { --i: url(/static/icons/clock.svg); }
 .i-info { --i: url(/static/icons/info.svg); }
 .i-left { --i: url(/static/icons/left.svg); }
 .i-list { --i: url(/static/icons/list.svg); }
 .i-mail { --i: url(/static/icons/mail.svg); }
 .i-network { --i: url(/static/icons/network.svg); }
-.i-panel { --i: url(/static/icons/panel.svg); }
 .i-terminal { --i: url(/static/icons/terminal.svg); }
 .i-x { --i: url(/static/icons/x.svg); }
 .empty { padding: 40px 20px; text-align: center; color: var(--muted); border: 1px dashed var(--border); border-radius: 12px; }
@@ -72,9 +70,6 @@ body.stale main { opacity: .6; }
 .detail-head .symbol { font-size: 24px; }
 .crumb { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; color: var(--muted); text-decoration: none; }
 .crumb:hover { color: var(--text); }
-.btn { display: inline-flex; align-items: center; gap: 7px; padding: 7px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); font-size: 13px; white-space: nowrap; }
-.btn:hover { background: var(--project-gray-end); }
-.btn:disabled { opacity: .5; cursor: default; }
 .stat small { display: inline-flex; align-items: center; gap: 5px; }
 .stat .icon { width: 14px; height: 14px; }
 .stats { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }
@@ -133,11 +128,7 @@ button.stat:hover { border-color: var(--accent); }
 .b-attn { color: var(--bad); } .b-failed { color: var(--fail); } .b-open { color: var(--wait); } .b-done { color: var(--ok); }
 .reason { color: var(--bad); font-size: 12px; overflow-wrap: anywhere; }
 
-/* 에이전트 탭, 활동 기록 */
-.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
-.cards .agent { display: flex; flex-direction: column; padding: 16px; }
-.facts-list { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 12px; margin-top: 10px; font-size: 12px; }
-.facts-list span:nth-child(odd) { color: var(--project-gray-accent); }
+/* 활동 기록 */
 .log { margin: 0; padding: 12px 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; font: 12px/1.75 var(--mono); color: var(--project-gray-accent); white-space: pre-wrap; overflow-wrap: anywhere; }
 .log .err { color: var(--bad); }
 
@@ -157,6 +148,9 @@ button.stat:hover { border-color: var(--accent); }
 .resizer:hover, .resizer:focus-visible { background: var(--accent); opacity: .5; }
 .panel-head { padding: 13px 16px 0; border-bottom: 1px solid var(--border); }
 .panel-head .line { padding-bottom: 11px; }
+.facts-list { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 14px; margin-bottom: 12px; font-size: 13px; }
+.facts-list span { overflow-wrap: anywhere; }
+.facts-list span:nth-child(odd) { color: var(--muted); }
 .panel-head h3 { font-size: 16px; overflow-wrap: anywhere; }
 .panel-head .tabs { margin-bottom: 8px; }
 .close { margin-left: auto; padding: 5px; border-radius: 7px; color: var(--muted); }
