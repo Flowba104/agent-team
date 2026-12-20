@@ -1,6 +1,6 @@
 # 대시보드 개편 진행 상황
 
-요구사항: `design-ref/README.md`, 디자인: `design-ref/ui-reference/`. 팀 하나만 지원한다.
+요구사항: `design-ref/README.md`, 디자인: `design-ref/ui-reference/`.
 
 | 단계 | 상태 |
 | --- | --- |
@@ -8,11 +8,13 @@
 | 1-2. 디자인 에셋(`static/`), 이름으로 정해지는 프로젝트 색 | 완료 |
 | 2. 메일 본문 Markdown, 표, 코드, 수식 (`render.js`) | 완료 |
 | 3. mermaid, chart (`render.js`), `ROLE_RULES.md` 초안 | 완료 |
+| 4. 여러 팀 홈 화면 (`--repo` 여러 번, `/api/projects`, `/api/state?team=`) | 완료 |
 
 ## 데이터 매핑
 
 | 화면 | 출처 (`/api/state`) |
 | --- | --- |
+| 홈 카드 | `/api/projects`의 `agents`, `busy`, `limited`, `open`, `needs_attn`. 읽지 못한 팀은 `error` |
 | 한도 | `usage.limits[cli].windows`, 조회 시각 `usage.limits_at`. 팀이 쓰는 CLI만 표시하고 값이 없으면 "확인 불가" |
 | 답장 대기 건수 | `thread_counts.open` (스레드 단위, `status.py`와 같은 판정) |
 | 직접 확인 건수 | `needs_attn` 줄 수 |
@@ -37,18 +39,13 @@
 
 ## 검증
 
-- `python3 dashboard/test_server.py`: 파서와 정적 파일 경로
+- `python3 dashboard/test_server.py`: 파서, 정적 파일 경로, 팀 간 분리
 - 가짜 `.agent-mail`과 분리된 tmux 소켓을 `/tmp`에 만들고, 실제 `send.py`/`reply.py`/`watch.py`로 메일을 만든 뒤 curl로 `/api/state`와 페이지 확인: 통과
   (3단계에서는 `server.py`가 바뀌지 않았고 tmux 실행이 승인되지 않아, 손으로 쓴 가짜 메일함으로 세션이 없는 상태만 다시 확인했다)
 - 3단계: `/api/state`에 mermaid, chart 블록 원문이 그대로 담기고 페이지, `vendor/`, `static/` 파일이 모두 200, `/vendor/../server.py`는 404
 - `node dashboard/test_render.js`: Markdown, 미리보기, chart 검증
-- 이 환경에서는 브라우저와 node 실행이 승인되지 않아 **JS 실행과 화면은 확인하지 못했다**
+- 4단계: 팀 두 개를 띄우고 Chromium으로 홈, 팀 전환(늦게 온 응답 포함), 미리보기, 패널 폭 조절, 모바일 폭 확인
 
 ## 남은 일
 
-`Flowba104/agent-team`의 이슈 기능이 꺼져 있어 이슈를 만들지 못했다. 켜면 아래를 이슈로 옮긴다.
-
-- [ ] `node dashboard/test_render.js` 실행
-- [ ] 브라우저에서 확인: 표, 코드, 수식, mermaid, chart, 형식이 틀린 블록의 원문 표시, 패널 열고 닫기, 모바일 폭
-- [ ] `ROLE_RULES.md` 초안을 검토하고 role 파일에 반영
-- [ ] 다음 작업: 여러 팀 홈 화면, 메시지 입력 (`#panel-foot`)
+GitHub 이슈로 관리한다: #2 `ROLE_RULES.md` 반영, #4 메시지 입력 (`#panel-foot`).

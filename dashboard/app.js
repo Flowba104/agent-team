@@ -1,5 +1,5 @@
 "use strict";
-// /api/state 를 주기적으로 읽어 화면을 그린다. 화면에 나오는 값은 모두 그 응답에서만 온다.
+// 홈은 /api/projects, 상세는 /api/state?team= 을 주기적으로 읽어 그린다. 화면에 나오는 값은 모두 그 응답에서만 온다.
 
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const icon = name => `<i class="icon i-${name}" aria-hidden="true"></i>`;   // static/icons/*.svg
@@ -60,15 +60,13 @@ function limitItems(d) {
 
 // ── HTML 조각 ────────────────────────────────────────────────────────────────
 
-function projectHTML(d) {
-  const busy = d.agents.filter(a => a.state === "busy").length;
-  const limited = d.agents.filter(a => a.state === "limit").length;
-  return `<a class="project-card p-${projectColor(d.team)}" href="#team">
-    ${symbol(d.team)}
-    <h3>${esc(d.team)}</h3><p class="clip">${esc(d.repo)}</p>
-    <div class="card-bottom"><span>에이전트 ${d.agents.length}명</span><span>작업 중 ${busy}명</span>
-      <span>답장 대기 ${d.thread_counts.open}건</span><span>직접 확인 ${d.needs_attn.length}건</span>
-      ${limited ? `<span>한도 소진 ${limited}명</span>` : ""}</div></a>`;
+function projectHTML(p) {
+  return `<a class="project-card p-${projectColor(p.team)}" href="#team=${encodeURIComponent(p.team)}">
+    ${symbol(p.team)}
+    <h3>${esc(p.team)}</h3><p class="clip">${esc(p.repo)}</p>
+    <div class="card-bottom">${p.error ? `<span>상태를 읽지 못함: ${esc(p.error)}</span>` : `<span>에이전트 ${p.agents}명</span><span>작업 중 ${p.busy}명</span>
+      <span>답장 대기 ${p.open}건</span><span>직접 확인 ${p.needs_attn}건</span>
+      ${p.limited ? `<span>한도 소진 ${p.limited}명</span>` : ""}`}</div></a>`;
 }
 
 function headHTML(d) {
@@ -266,9 +264,10 @@ function renderPanel(d) {
   panelKey = key;
 }
 
-let last = null, conn = { state: "loading" };
+const routeTeam = () => new URLSearchParams(location.hash.slice(1)).get("team");   // 없으면 홈
+let last = null, conn = { state: "loading" };   // last: 지금 화면(홈 또는 팀 하나)의 응답
 function render() {
-  const detail = location.hash === "#team";
+  const team = routeTeam(), detail = !!team;
   document.body.classList.toggle("detail", detail);
   document.body.classList.toggle("stale", !!last && conn.state !== "ok");
   const seen = last ? ` · ${clock(last.now)} 값 표시 중` : "";
@@ -278,10 +277,16 @@ function render() {
   put("conn", `<span class="dot"></span>${esc(text)}`);
   $("home").hidden = detail;
   $("detail").hidden = !detail;
-  if (!last) { put(detail ? "view" : "project", `<div class="empty">${esc(text)}</div>`); return; }
+  document.title = detail ? `${team} · agentstudio.` : "agentstudio.";
+  if (!last) {
+    // 앞에 보던 팀의 내용이 남지 않게 비운다
+    for (const id of ["detail-head", "stats", "alerts", "agents", "tabs"]) put(id, "");
+    renderPanel(null);
+    put(detail ? "view" : "project", `<div class="empty">${esc(text)}</div>`);
+    return;
+  }
   const d = last;
-  document.title = `${d.team} · agentstudio.`;
-  if (!detail) { put("project", projectHTML(d)); return; }
+  if (!detail) { put("project", d.projects.map(projectHTML).join("")); return; }
   put("detail-head", headHTML(d));
   put("stats", statsHTML(d));
   put("alerts", alertsHTML(d));
@@ -291,16 +296,31 @@ function render() {
   renderPanel(d);
 }
 
+let timer, turn = 0;
 async function tick() {
+  clearTimeout(timer);
+  const mine = ++turn, team = routeTeam();
+  let d = null;
   try {
-    const r = await fetch("/api/state", { cache: "no-store", signal: AbortSignal.timeout(45000) });
-    const d = await r.json();
-    if (d.error) conn = { state: "error", msg: d.error };
-    else { last = d; conn = { state: "ok" }; }
-  } catch {
-    conn = { state: "lost" };
-  }
-  try { render(); } finally { setTimeout(tick, 3000); }
+    const r = await fetch(team ? `/api/state?team=${encodeURIComponent(team)}` : "/api/projects", { cache: "no-store", signal: AbortSignal.timeout(45000) });
+    d = await r.json();
+  } catch { /* d가 null이면 연결 끊김 */ }
+  if (mine !== turn) return;   // 기다리는 사이 다른 팀으로 옮겼다. 늦게 온 응답은 버린다
+  if (!d) conn = { state: "lost" };
+  else if (d.error) conn = { state: "error", msg: d.error };
+  else { last = d; conn = { state: "ok" }; }
+  try { render(); } finally { timer = setTimeout(tick, 3000); }
+}
+
+// 메일 번호와 에이전트 이름은 팀마다 겹치므로 선택도 함께 비운다
+function navigate() {
+  last = null;
+  conn = { state: "loading" };
+  ui.panel = null;
+  ui.filter = "all";
+  render();
+  window.scrollTo(0, 0);
+  tick();
 }
 
 // 패널 폭. 최소, 최대는 style.css의 clamp가 정하므로 실제 폭을 다시 읽어 쓴다.
@@ -336,7 +356,7 @@ if (typeof module !== "undefined") {
     render();
   });
   document.addEventListener("keydown", e => { if (e.key === "Escape" && ui.panel) closePanel(); });
-  window.addEventListener("hashchange", () => { render(); window.scrollTo(0, 0); });
+  window.addEventListener("hashchange", navigate);
   const bar = $("resizer");
   bar.addEventListener("pointerdown", e => { e.preventDefault(); bar.focus(); bar.setPointerCapture(e.pointerId); });
   bar.addEventListener("pointermove", e => {

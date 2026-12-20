@@ -6,6 +6,7 @@
 
   python3 dashboard/server.py                 # cwd에서 위로 올라가며 .agent-mail 을 찾음
   python3 dashboard/server.py --repo ~/proj   # 대상 프로젝트 지정
+  python3 dashboard/server.py --repo ~/a --repo ~/b   # 여러 팀을 한 화면에서
   python3 dashboard/server.py --team featureA # 같은 저장소의 다른 팀(.agent-mail-featureA)
 
 그다음 브라우저에서 http://localhost:7777 (WSL이면 Windows 브라우저에서 그대로 열림).
@@ -19,8 +20,10 @@ import subprocess
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 HERE = Path(__file__).resolve().parent
 
@@ -238,6 +241,9 @@ class Usage:
             return
         os.environ.update(MAILDIR=str(maildir), TEAM=team, REPO_ROOT=str(repo))
         sys.path.insert(0, str(script_dir))
+        # usage와 lib는 import할 때의 환경변수에 묶인다. 팀마다 새로 불러와야 다른 팀 메일함을 보지 않는다.
+        for name in ("usage", "lib"):
+            sys.modules.pop(name, None)
         try:
             import usage  # noqa: E402  (lib.MAILDIR가 위 환경변수를 읽음)
             self.mod = usage
@@ -340,6 +346,34 @@ def snapshot(repo, team, maildir, usage):
     }
 
 
+def project(team):
+    """홈 카드 한 장. 한 팀을 읽지 못해도 나머지 팀은 보이게 오류를 카드에 담는다."""
+    out = {"team": team[1], "repo": str(team[0])}
+    try:
+        s = snapshot(*team)
+    except Exception as e:
+        return {**out, "error": repr(e)}
+    states = [a["state"] for a in s["agents"]]
+    return {**out, "agents": len(states), "busy": states.count("busy"), "limited": states.count("limit"),
+            "open": s["thread_counts"]["open"], "needs_attn": len(s["needs_attn"])}
+
+
+def load_teams(repos, team):
+    """{팀 이름: (repo, team, maildir)}. repo가 여럿이면 팀 이름은 폴더명이다 (환경변수 TEAM도 쓰지 않는다)."""
+    if len(repos) < 2:
+        found = [resolve(repos[0] if repos else None, team)]
+    elif team:
+        sys.exit("--team 은 --repo 가 하나일 때만 쓸 수 있습니다.")
+    else:
+        found = [resolve(r, Path(r).expanduser().resolve().name) for r in repos]
+    teams = {}
+    for t in found:
+        if t[1] in teams:   # tmux 세션 이름(<팀>/<에이전트>)도 겹쳐서 구분할 수 없다
+            sys.exit(f"팀 이름이 겹칩니다: {t[1]} ({teams[t[1]][0]}, {t[0]})")
+        teams[t[1]] = t
+    return teams
+
+
 # ── HTTP ─────────────────────────────────────────────────────────────────────
 
 PAGES = {"/": "index.html", "/index.html": "index.html", "/style.css": "style.css",
@@ -361,7 +395,8 @@ def static_file(path):
     return f if ok else None
 
 
-def make_handler(repo, team, maildir, usage):
+def make_handler(teams):
+    """teams: {팀 이름: (repo, team, maildir, usage)}"""
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):
             pass
@@ -376,14 +411,27 @@ def make_handler(repo, team, maildir, usage):
             self.end_headers()
             self.wfile.write(body)
 
+        def send_json(self, code, data):
+            self.send(code, json.dumps(data, ensure_ascii=False).encode(), "application/json")
+
         def do_GET(self):
-            path = self.path.split("?")[0]
+            path, query = urlsplit(self.path).path, parse_qs(urlsplit(self.path).query)
+            if path == "/api/projects":
+                with ThreadPoolExecutor(8) as pool:   # 한도 조회가 느린 팀이 있어도 시간이 더해지지 않게
+                    self.send_json(200, {"now": time.time(), "projects": list(pool.map(project, teams.values()))})
+                return
             if path == "/api/state":
+                name = query.get("team", [None])[0]
+                if name is None and len(teams) > 1:
+                    return self.send_json(400, {"error": "팀이 여러 개입니다. ?team=<이름>을 지정하세요."})
+                team = next(iter(teams.values())) if name is None else teams.get(name)
+                if team is None:
+                    return self.send_json(404, {"error": f"없는 팀입니다: {name}"})
                 try:
-                    data = snapshot(repo, team, maildir, usage)
-                    self.send(200, json.dumps(data, ensure_ascii=False).encode(), "application/json")
+                    data = snapshot(*team)
                 except Exception as e:
-                    self.send(500, json.dumps({"error": repr(e)}).encode(), "application/json")
+                    return self.send_json(500, {"error": repr(e)})
+                self.send_json(200, data)
                 return
             f = static_file(path)
             if f:
@@ -396,16 +444,16 @@ def make_handler(repo, team, maildir, usage):
 
 def main():
     ap = argparse.ArgumentParser(description="agent-team 웹 대시보드 (읽기 전용)")
-    ap.add_argument("--repo", help="팀이 도는 프로젝트 경로 (기본: cwd에서 위로 탐색)")
+    ap.add_argument("--repo", action="append", default=[], help="팀이 도는 프로젝트 경로. 여러 번 쓸 수 있다 (기본: cwd에서 위로 탐색)")
     ap.add_argument("--team", help="팀 이름 (기본: 저장소 폴더명)")
     ap.add_argument("--port", type=int, default=int(os.environ.get("DASH_PORT", 7777)))
     ap.add_argument("--host", default="127.0.0.1", help="기본은 이 PC에서만 접속 가능")
     args = ap.parse_args()
 
-    repo, team, maildir = resolve(args.repo, args.team)
-    usage = Usage(repo, team, maildir)
-    srv = ThreadingHTTPServer((args.host, args.port), make_handler(repo, team, maildir, usage))
-    print(f"팀 {team} ({maildir})")
+    teams = {name: (*t, Usage(*t)) for name, t in load_teams(args.repo, args.team).items()}
+    srv = ThreadingHTTPServer((args.host, args.port), make_handler(teams))
+    for _, team, maildir, _ in teams.values():
+        print(f"팀 {team} ({maildir})")
     print(f"대시보드: http://localhost:{args.port}   (Ctrl-C로 종료)")
     try:
         srv.serve_forever()

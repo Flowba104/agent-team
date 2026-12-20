@@ -1,5 +1,13 @@
 """python3 dashboard/test_server.py"""
 
+import json
+import shutil
+import tempfile
+import threading
+import urllib.error
+import urllib.request
+from pathlib import Path
+
 import server
 
 RELAY = """[2026-01-02 03:04:05] watch.py 시작
@@ -20,4 +28,61 @@ assert server.static_file("/") == server.HERE / "index.html"
 assert server.static_file("/static/icons/mail.svg") == server.HERE / "static/icons/mail.svg"
 for bad in ("/static", "/static/../server.py", "/server.py", "/vendor", "/vendor/../server.py", "/vendor/../app.js", "/../README.md", "//etc/passwd", "/design-ref/ui-reference/app.js"):
     assert server.static_file(bad) is None, bad
+
+def fails(fn, *a):
+    try:
+        fn(*a)
+    except SystemExit:
+        return True
+
+
+# 팀 두 개: 메일 번호와 에이전트 이름이 같아도 섞이지 않아야 한다
+class NoUsage:
+    def get(self):
+        return {}
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    repos = []
+    for name, subject in (("alpha", "A의 일"), ("베타 1", "B의 일")):
+        mail = Path(tmp).resolve() / name / ".agent-mail"
+        mail.mkdir(parents=True)
+        repos.append(str(mail.parent))
+        (mail / "agents.conf").write_text("main-claude:claude:opus\ncode1:claude:sonnet\n")
+        (mail / "inbox.md").write_text(f"## MSG-0001\nFrom: main-claude\nTo: code1\nSubject: {subject}\nTime: 2026-01-02 03:04\n\n본문\n\n---\n")
+    (Path(repos[0]) / ".agent-mail/NEEDS_ATTN").write_text("MSG-0001: 이유\n")
+
+    teams = server.load_teams(repos, None)
+    assert list(teams) == ["alpha", "베타 1"]
+    assert fails(server.load_teams, repos, "alpha") and fails(server.load_teams, [repos[0]] * 2, None)
+    assert fails(server.load_teams, [tmp + "/없음"], None)
+
+    # usage.py는 전역 변수로 메일함을 기억하므로 팀마다 따로 불러와야 한다
+    for r in repos:
+        shutil.copytree(server.HERE.parent / "scripts/agent-team", Path(r) / "scripts/agent-team")
+    mods = [server.Usage(*t).mod for t in teams.values()]
+    assert [m.CACHE.parent.parent for m in mods] == [m.REPO_ROOT for m in mods] == [Path(r) for r in repos]
+
+    def serve(teams):
+        srv = server.ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler({k: (*t, NoUsage()) for k, t in teams.items()}))
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+        def get(path):
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{srv.server_port}{path}") as r:
+                    return r.status, json.load(r)
+            except urllib.error.HTTPError as e:
+                return e.code, json.load(e)
+        return get
+
+    get = serve(teams)
+    cards = get("/api/projects")[1]["projects"]
+    assert [(c["team"], c["agents"], c["busy"], c["open"], c["needs_attn"]) for c in cards] == [("alpha", 2, 0, 1, 1), ("베타 1", 2, 0, 1, 0)], cards
+    a, b = get("/api/state?team=alpha")[1], get("/api/state?team=%EB%B2%A0%ED%83%80%201")[1]
+    assert [t["subject"] for t in a["threads"]] == ["A의 일"] and [t["subject"] for t in b["threads"]] == ["B의 일"]
+    assert a["threads"][0]["attn"] == ["이유"] and b["threads"][0]["attn"] == [] and b["needs_attn"] == []
+    assert get("/api/state")[0] == 400 and get("/api/state?team=ghost")[0] == 404
+
+    one = serve({"alpha": teams["alpha"]})
+    assert one("/api/state")[1]["team"] == "alpha" and len(one("/api/projects")[1]["projects"]) == 1
 print("ok")
