@@ -118,7 +118,7 @@ const Rich = (() => {
 
   // 어두운 배경용으로 검증된 순서. 순서를 바꾸거나 돌려 쓰지 않는다 (그래서 계열은 8개까지).
   const SERIES = ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#9887ef", "#eb6263"];
-  const INK = "#a6b3ce", GRID = "#2c3850", SURFACE = "#151e2e";
+  const INK = "#a6b3ce", GRID = "#303b50", SURFACE = "#10121d";
 
   // 에이전트가 쓴 JSON -> Chart.js 설정. 정해진 세 필드만 읽고 나머지는 버린다.
   function chartConfig(src) {
@@ -134,7 +134,7 @@ const Rich = (() => {
     }
     const pie = type === "pie";
     need(!pie || (series.length === 1 && labels.length <= 8 && series[0].data.every(v => v >= 0)), "pie는 series 1개, labels 8개 이하, 0 이상의 값이어야 합니다");
-    const axis = { grid: { color: GRID }, border: { color: "#474747" }, ticks: { color: INK } };
+    const axis = { grid: { color: GRID }, border: { color: GRID }, ticks: { color: INK } };
     return {
       type,
       data: {
