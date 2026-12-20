@@ -5,7 +5,7 @@
 :root {
   color-scheme: dark;
   /* 기본 색은 static/design-tokens.css. 거기 없는 값은 경고 3색(--wait, --fail, --bad)뿐이다 */
-  --surface-2: var(--project-gray-start); --accent: var(--project-blue-accent);
+  --raised: color-mix(in srgb, var(--surface), var(--project-gray-start) 60%); --surface-2: var(--project-gray-start); --accent: var(--project-blue-accent);
   --busy: var(--cyan); --ok: var(--project-teal-shine); --wait: #f0c878; --fail: #f3a26d; --bad: #ff8a8a; --off: var(--project-gray-edge);
   --mono: "JetBrains Mono", "D2Coding", Consolas, "Pretendard", monospace;
   font: 14px/1.55 Inter, var(--font-family);
@@ -90,16 +90,22 @@ button.stat:hover { border-color: var(--accent); }
 .alert.info { border-color: var(--wait); background: var(--surface); }
 
 /* 에이전트 요약 */
-.agents { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; margin-bottom: 18px; }
-.agent { display: block; width: 100%; min-width: 0; padding: 11px 14px; border-radius: 11px; border: 1px solid transparent; background: linear-gradient(135deg, var(--start), var(--end)); }
-.agent:hover, .agent.selected { border-color: var(--accent); }
+.agents { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-bottom: 24px; }
+.agent { display: flex; flex-direction: column; width: 100%; min-width: 0; padding: 16px; border-radius: 12px; border: 1px solid transparent; background: var(--raised); }
+.agent:hover { background: var(--surface-2); }
+.agent.selected { background: var(--project-blue-start); border-color: var(--primary); }
+.agent strong { font-size: 16px; font-weight: 600; }
+.agent-rows { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; margin-top: 12px; font-size: 14px; }
+.agent-rows span:nth-child(odd) { color: var(--muted); font-size: 13px; line-height: 22px; }
+.task { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; word-break: keep-all; overflow-wrap: anywhere; }
+.need { display: flex; align-items: center; gap: 6px; margin-top: 10px; font-size: 13px; font-weight: 600; color: var(--bad); }
+.need .icon { width: 15px; height: 15px; }
 .agent-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.agent .clip { display: block; font-size: 12px; }
-.agent small { color: var(--project-gray-accent); }
-.state { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; }
+.agent small { font-size: 13px; }
+.state { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; white-space: nowrap; }
+.s-busy { color: var(--busy); } .s-waiting { color: var(--wait); } .s-limit { color: var(--bad); } .s-off { color: var(--muted); }
 .s-busy .dot { background: var(--busy); } .s-waiting .dot { background: var(--wait); }
 .s-limit .dot { background: var(--bad); } .s-idle .dot { background: var(--project-gray-accent); }
-.agent.off { opacity: .6; }
 
 /* 탭, 본문 열 */
 .columns { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
@@ -138,7 +144,8 @@ button.stat:hover { border-color: var(--accent); }
 .graph svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 .graph path { fill: none; stroke: var(--primary); stroke-opacity: .5; stroke-width: 1.5; stroke-dasharray: 5 5; vector-effect: non-scaling-stroke; }
 .graph path.live { stroke: var(--wait); stroke-opacity: .95; stroke-width: 2; stroke-dasharray: none; }
-.graph .agent { position: absolute; transform: translate(-50%, -50%); max-width: 230px; }
+.graph .agent { position: absolute; transform: translate(-50%, -50%); max-width: 230px; padding: 12px; }
+.graph .agent strong { font-size: 14px; }
 .edge-label { position: absolute; transform: translate(-50%, -50%); padding: 1px 7px; border-radius: 6px; background: var(--background); font-size: 12px; color: var(--muted); white-space: nowrap; }
 .edge-label.live { color: var(--wait); }
 
@@ -205,8 +212,7 @@ button.stat:hover { border-color: var(--accent); }
   .thread .line:first-child { flex-wrap: wrap; }
   .thread .subject { order: 1; flex-basis: 100%; }
   .edge-label span { display: none; }
-  .agents { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .agent-top { flex-direction: column; align-items: flex-start; gap: 2px; }
+  .graph .agent-top { flex-direction: column; align-items: flex-start; gap: 2px; }
   .hero { padding: 0 20px; background-position: right -70px center; }
   .hero h1 { font-size: 23px; }
 }

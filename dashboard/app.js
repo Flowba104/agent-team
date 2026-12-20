@@ -34,7 +34,7 @@ function flags(t) {
   const ms = messages(t);
   const f = [];
   if (ms.some(m => m.attn.length)) f.push("attn");
-  if (ms.some(m => m.delivery.some(x => x.state === "failed" || x.state === "unknown"))) f.push("failed");
+  if (ms.some(m => undelivered(m).length)) f.push("failed");
   f.push(t.status === "open" ? "open" : "done");
   return f;
 }
@@ -47,6 +47,11 @@ function deliveryText(m) {
   const say = { sent: "알림 전송", failed: "알림 실패", unknown: "알 수 없는 수신자", held: "자동 배달 안 함" };
   return m.delivery.map(x => say[x.state] + (x.to ? `: ${x.to}` : "")).join(" · ") || "알림 기록 없음";
 }
+
+const undelivered = m => m.delivery.filter(x => x.state === "failed" || x.state === "unknown");
+// 이 에이전트 앞 메일 가운데 전달되지 않아 사람이 봐야 하는 스레드. 이미 답한 요청은 뺀다.
+const blocked = (d, name) => d.threads.filter(t => messages(t).some(m => m.to.includes(name) && (m !== t || t.missing.includes(name))
+  && (undelivered(m).length ? undelivered(m).some(x => x.to === name) : m.attn.length)));
 
 const limitKey = cli => cli === "antigravity" ? "agy" : cli;
 function limitItems(d) {
@@ -104,15 +109,22 @@ function alertsHTML(d) {
   return out.join("");
 }
 
-const task = a => a.pending.length ? `${a.pending[0].subject || "(제목 없음)"}`
-  : a.delegated.length ? `답장 대기 · ${a.delegated[0].to.join(", ")}` : "맡은 메일 없음";
+// 받은 일이 먼저, 없으면 남에게 맡기고 기다리는 일
+function task(a) {
+  const jobs = a.pending.length ? a.pending : a.delegated;
+  return jobs.length ? (jobs[0].subject || "(제목 없음)") + (jobs.length > 1 ? ` 외 ${jobs.length - 1}건` : "") : "맡은 일 없음";
+}
+const waitingFor = a => [...new Set(a.delegated.flatMap(x => x.to))].join(", ");
 
-const AGENT_COLORS = ["purple", "blue", "teal", "indigo"];
-function agentHTML(d, a, style = "") {
-  const on = ui.panel?.kind === "agent" && ui.panel.id === a.name;
-  return `<button class="agent p-${AGENT_COLORS[d.agents.indexOf(a) % 4]} ${a.state === "off" ? "off" : ""} ${on ? "selected" : ""}" data-act="agent" data-id="${esc(a.name)}" aria-pressed="${on}" style="${style}">
-    <span class="agent-top"><strong class="clip" style="font-size:14px">${esc(a.name)}</strong><span class="state s-${a.state}"><i class="dot"></i>${esc(a.label)}</span></span>
-    <small class="clip">${esc(a.cli)} · ${esc(a.model)}</small><span class="clip">${esc(task(a))}</span></button>`;
+// style을 주면 그래프 위에 놓는 작은 카드
+function agentHTML(d, a, style) {
+  const on = ui.panel?.kind === "agent" && ui.panel.id === a.name, stuck = blocked(d, a.name).length;
+  return `<button class="agent ${on ? "selected" : ""}" data-act="agent" data-id="${esc(a.name)}" aria-pressed="${on}" style="${style || ""}">
+    <span class="agent-top"><strong class="clip">${esc(a.name)}</strong><span class="state s-${a.state}"><i class="dot"></i>${esc(a.label)}</span></span>
+    <small class="clip">${esc(a.cli)} · ${esc(a.model)}</small>${style ? "" : `<span class="agent-rows">
+      <span>작업</span><span class="task">${esc(task(a))}</span>
+      <span>대기</span><span class="clip">${a.delegated.length ? `${esc(waitingFor(a))}의 답장` : "없음"}</span></span>`}
+    ${stuck ? `<span class="need">${icon("info")}직접 확인 필요${stuck > 1 ? ` ${stuck}건` : ""}</span>` : ""}</button>`;
 }
 
 function agentFacts(d, a) {
