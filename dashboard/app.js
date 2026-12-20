@@ -105,8 +105,8 @@ function alertsHTML(d) {
   return out.join("");
 }
 
-const task = a => a.pending.length ? `${a.pending[0].id} ${a.pending[0].subject || "(제목 없음)"}`
-  : a.delegated.length ? `${a.delegated[0].id} 답장 대기 · ${a.delegated[0].to.join(", ")}` : "맡은 메일 없음";
+const task = a => a.pending.length ? `${a.pending[0].subject || "(제목 없음)"}`
+  : a.delegated.length ? `답장 대기 · ${a.delegated[0].to.join(", ")}` : "맡은 메일 없음";
 
 const AGENT_COLORS = ["purple", "blue", "teal", "indigo"];
 function agentHTML(d, a, extra = "", style = "") {
@@ -118,7 +118,7 @@ function agentHTML(d, a, extra = "", style = "") {
 
 function agentFacts(d, a) {
   const t = a.tokens;
-  const mail = xs => xs.map(p => `${p.id} ${p.subject || "(제목 없음)"}`).join(", ") || "없음";
+  const mail = xs => xs.map(p => p.subject || "(제목 없음)").join(", ") || "없음";
   const rows = [["받은 일", mail(a.pending)], ["맡긴 일", mail(a.delegated)], ["마지막 출력", ago(a.last_output, d.now)],
     ["토큰", t ? `입력 ${fmtTok(t.inp)} · 출력 ${fmtTok(t.out)} · 캐시 ${fmtTok(t.cache_r + t.cache_w)}` : "확인 불가"], ["tmux", a.session]];
   return `<span class="facts-list">${rows.map(([k, v]) => `<span>${k}</span><span>${esc(v)}</span>`).join("")}</span>`;
@@ -127,13 +127,13 @@ function agentFacts(d, a) {
 function threadRow(d, t) {
   const ms = messages(t), f = flags(t);
   const last = ms.reduce((a, b) => parseInt(b.id.slice(4)) > parseInt(a.id.slice(4)) ? b : a);
-  const reasons = ms.flatMap(m => m.attn.map(r => `${m.id}: ${r}`));
+  const reasons = ms.flatMap(m => m.attn);
   const on = ui.panel?.kind === "thread" && ui.panel.id === t.id;
   const wait = t.status === "open" ? `<span>대기: ${esc(t.missing.join(", "))}${t.ts ? ` (${dur(d.now - t.ts)}째)` : ""}</span>` : "";
   return `<button class="thread ${f[0]} ${on ? "selected" : ""}" data-act="thread" data-id="${esc(t.id)}">
     <span class="line">${badges(t)}<span class="subject">${esc(title(t))}</span><span class="end">${esc(t.last)}</span></span>
     <span class="line sub"><span class="route">${route(t)}</span><span class="clip">${last === t ? "" : `${esc(last.from)}: `}${esc(Rich.preview(last.body).slice(0, 200))}</span></span>
-    <span class="line facts"><span>${esc(t.id)} · 답장 ${t.replies.length}</span>${wait}<span>${esc(deliveryText(t))}</span></span>
+    <span class="line facts"><span>답장 ${t.replies.length}</span>${wait}<span>${esc(deliveryText(t))}</span></span>
     ${reasons.map(r => `<span class="reason">${esc(r)}</span>`).join("")}</button>`;
 }
 
@@ -206,7 +206,7 @@ function panelParts(d) {
   if (ui.panel.kind === "thread") {
     const t = d.threads.find(x => x.id === ui.panel.id);
     if (!t) return { head: `<div class="line"><h3>${esc(ui.panel.id)}</h3>${closeBtn}</div>`, body: '<div class="empty">이 스레드는 더 이상 목록에 없습니다.</div>', msgs: [] };
-    return { head: `<div class="line"><h3>${esc(title(t))}</h3>${closeBtn}</div><div class="line">${badges(t)}${t.missing.length ? `<small>대기: ${esc(t.missing.join(", "))}</small>` : ""}</div>`,
+    return { head: `<div class="line"><h3>${esc(title(t))}</h3>${closeBtn}</div><div class="line">${badges(t)}<small>${esc(t.id)}</small>${t.missing.length ? `<small>대기: ${esc(t.missing.join(", "))}</small>` : ""}</div>`,
              body: messages(t).map(msgHTML).join(""), msgs: messages(t) };
   }
   const a = d.agents.find(x => x.name === ui.panel.id);
