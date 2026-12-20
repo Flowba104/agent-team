@@ -10,6 +10,8 @@
   --mono: "JetBrains Mono", "D2Coding", Consolas, "Pretendard", monospace;
   font: 14px/1.55 Inter, var(--font-family);
 }
+/* ->, != 를 원문 그대로 보인다. 아래의 font 단축 속성이 되돌리므로 !important */
+pre, code { font-variant-ligatures: none !important; }
 .p-blue { --start: var(--project-blue-start); --end: var(--project-blue-end); --edge: var(--project-blue-edge); --accent: var(--project-blue-accent); }
 .p-purple { --start: var(--project-purple-start); --end: var(--project-purple-end); --edge: var(--project-purple-edge); --accent: var(--project-purple-accent); }
 .p-teal { --start: var(--project-teal-start); --end: var(--project-teal-end); --edge: var(--project-teal-edge); --accent: var(--project-teal-accent); }
@@ -84,7 +86,7 @@ button.stat:hover { border-color: var(--accent); }
 .stat.hot-bad b { color: var(--bad); }
 .stat.limits { flex: 1; min-width: 280px; }
 .limit-list { display: flex; flex-wrap: wrap; gap: 5px 20px; }
-.limit { display: inline-flex; align-items: center; gap: 7px; }
+.limit { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 7px; white-space: nowrap; }
 .bar { width: 60px; height: 5px; border-radius: 3px; background: var(--border); overflow: hidden; }
 .bar i { display: block; height: 100%; background: var(--ok); }
 .bar i.warn { background: var(--wait); }
@@ -123,7 +125,7 @@ button.stat:hover { border-color: var(--accent); }
 .thread.attn { border-left-color: var(--bad); } .thread.failed { border-left-color: var(--fail); } .thread.open { border-left-color: var(--wait); }
 .line { display: flex; align-items: center; gap: 9px; min-width: 0; }
 .line .end { margin-left: auto; flex: none; font-size: 12px; color: var(--muted); }
-.thread .subject { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.thread .subject { font-weight: 600; min-width: 0; word-break: keep-all; overflow-wrap: anywhere; }
 .thread .sub { font-size: 13px; color: var(--project-gray-accent); }
 .thread .facts { font-size: 12px; color: var(--muted); flex-wrap: wrap; gap: 2px 14px; }
 .route { color: var(--accent); flex: none; }
@@ -133,7 +135,7 @@ button.stat:hover { border-color: var(--accent); }
 
 /* 에이전트 탭, 활동 기록 */
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
-.cards .agent { padding: 16px; }
+.cards .agent { display: flex; flex-direction: column; padding: 16px; }
 .facts-list { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 12px; margin-top: 10px; font-size: 12px; }
 .facts-list span:nth-child(odd) { color: var(--project-gray-accent); }
 .log { margin: 0; padding: 12px 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; font: 12px/1.75 var(--mono); color: var(--project-gray-accent); white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -205,7 +207,10 @@ button.stat:hover { border-color: var(--accent); }
 }
 @media (max-width: 650px) {
   .topbar, main { padding-left: 16px; padding-right: 16px; }
-  .project-grid { grid-template-columns: 1fr; }
+  .project-grid { grid-template-columns: minmax(0, 1fr); }
+  .thread .line:first-child { flex-wrap: wrap; }
+  .thread .subject { order: 1; flex-basis: 100%; }
+  .edge-label span { display: none; }
   .agents { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .agent-top { flex-direction: column; align-items: flex-start; gap: 2px; }
   .hero { padding: 0 20px; background-position: right -70px center; }

@@ -172,7 +172,7 @@ function graphHTML(d) {
     const c1 = { x: a.x, y: bend ? a.y + bend : 50 }, c2 = { x: b.x, y: bend ? b.y + bend : 50 };
     const s = .35, at = k => (1 - s) ** 3 * a[k] + 3 * (1 - s) ** 2 * s * c1[k] + 3 * (1 - s) * s * s * c2[k] + s ** 3 * b[k];
     lines.push(`<path class="${e.live ? "live" : ""}" d="M${a.x} ${a.y} C${c1.x} ${c1.y} ${c2.x} ${c2.y} ${b.x} ${b.y}"/>`);
-    labels.push(`<span class="edge-label ${e.live ? "live" : ""}" style="left:${at("x")}%;top:${at("y")}%">${e.n}통${e.live ? " · 답장 대기" : ""}</span>`);
+    labels.push(`<span class="edge-label ${e.live ? "live" : ""}" style="left:${at("x")}%;top:${at("y")}%">${e.n}통${e.live ? "<span> · 답장 대기</span>" : ""}</span>`);
   }
   return `<div class="graph"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">${lines.join("")}</svg>${labels.join("")}
     ${d.agents.map(a => agentHTML(d, a, "", `left:${pos[a.name].x}%;top:${pos[a.name].y}%;width:${Math.min(40, 90 / pos[a.name].n)}%`)).join("")}</div>
@@ -215,7 +215,7 @@ function panelParts(d) {
     <div class="line"><small class="clip">현재 작업: ${esc(task(a))}</small></div>
     <div class="tabs">${Object.entries(PANEL_TABS).map(([k, [n, i]]) => `<button class="${ui.tab === k ? "on" : ""}" aria-pressed="${ui.tab === k}" data-act="tab" data-id="${k}">${icon(i)}${n}</button>`).join("")}</div>`;
   if (ui.tab === "term")
-    return { head, body: a.state === "off" ? '<div class="empty">tmux 세션이 없습니다.</div>' : `<pre class="term">${esc(a.tail.join("\n")) || "(화면이 비어 있음)"}</pre>`, msgs: [], bottom: true };
+    return { head, body: a.state === "off" ? '<div class="empty">tmux 세션이 없습니다.</div>' : a.tail.length ? `<pre class="term">${esc(a.tail.join("\n"))}</pre>` : '<div class="empty">터미널 화면이 비어 있습니다.</div>', msgs: [], bottom: true };
   if (ui.tab === "mail") {
     const msgs = d.threads.flatMap(messages).filter(m => m.from === a.name || m.to.includes(a.name))
       .sort((x, y) => parseInt(y.id.slice(4)) - parseInt(x.id.slice(4))).map(m => ({ ...m, depth: 0 }));

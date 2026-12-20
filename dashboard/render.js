@@ -108,7 +108,7 @@ const Rich = (() => {
     if (!svgs.has(src)) {
       await load("mermaid.min.js");
       // stricter: 링크를 만들지 않는다. 다이어그램 안의 설정(%%{init}%%)으로는 바꿀 수 없다.
-      mermaid.initialize({ startOnLoad: false, securityLevel: "stricter", suppressErrorRendering: true, theme: "dark" });
+      mermaid.initialize({ startOnLoad: false, securityLevel: "stricter", suppressErrorRendering: true, theme: "dark", fontFamily: getComputedStyle(document.body).fontFamily });
       const { svg } = await mermaid.render(`mermaid-${++svgId}`, src);
       svgs.set(src, DOMPurify.sanitize(svg, { USE_PROFILES: { svg: true, svgFilters: true }, FORBID_TAGS: ["a", "image"] }));
     }
@@ -163,6 +163,7 @@ const Rich = (() => {
   async function drawChart(src, box) {
     const config = chartConfig(src);
     await load("chart.umd.min.js");
+    Chart.defaults.font.family = getComputedStyle(document.body).fontFamily;
     if (!box.isConnected) return;   // 기다리는 사이 패널이 바뀌었다
     const canvas = document.createElement("canvas");
     canvas.setAttribute("role", "img");
