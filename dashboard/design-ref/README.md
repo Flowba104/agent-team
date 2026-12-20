@@ -70,3 +70,14 @@
 ## 참고 파일 실행
 
 ui-reference/index.html을 브라우저에서 열면 최신 디자인 데모를 볼 수 있다. 빌드나 패키지 설치가 필요 없다. 당시 디자인대로 배너가 더 크고 네트워크가 기본 탭이므로, 위 개선 요구 사항으로 수정해야 한다. 이 ZIP에는 서버, Git 인증정보, 서비스 배포 설정이 포함되어 있지 않다.
+
+## 디자인 에셋 인수인계 (assets/)
+
+현재 데모는 원래 CSS 및 인라인 SVG만으로 그려지며 외부 이미지 의존성이 없다. 별도 SVG/PNG는 Claude가 재사용하기 쉽게 제공하는 파생 에셋이다. CSS 원본의 시각적 기하를 바탕으로 변환했으며, D/W 글리프와 워드마크, 배너 사선은 폰트/가로세로 비율에 의한 차이를 최소화하도록 재구성한 근사본이다. 정확한 화면 재현이 필요할 때는 ui-reference의 원래 CSS를 우선한다.
+
+- assets/brand/: 두 사선 심볼(밝은/어두운 버전), 워드마크, 앱 아이콘, 텍스트 없는 배너 배경 (SVG 및 PNG). 슬로건은 HTML로 삽입하며 PNG에 굽지 않는다.
+- assets/projects/: agent-team / dootris / web-project / research-lab의 프로젝트 마크 (SVG 및 투명 PNG).
+- assets/icons/: 데모 앱에서 사용한 UI 아이콘의 SVG 원본. currentColor를 사용하므로 inline SVG 또는 CSS mask와 색상 지정 방식으로 사용한다.
+- assets/tokens/: 프로젝트 색상 JSON과 CSS 디자인 토큰.
+- assets/preview.html: 브라우저에서 에셋을 한눈에 볼 수 있는 오프라인 미리보기.
+- Pretendard, Noto Sans KR, Inter 등은 원래 CSS의 폰트 fallback 목록이며, 폰트 바이너리는 제공하지 않는다. 사용 가능한 시스템 글꼴을 이용하거나 배포 시 라이선스를 확인한 후 폰트를 설치한다.

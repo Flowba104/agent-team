@@ -1,0 +1,38 @@
+/* Primary tokens extracted from the Agent Studio reference. */
+:root {
+  --background: #10121d;
+  --surface: #191f2f;
+  --border: #303b50;
+  --text: #f6f7fb;
+  --muted: #a6b3ce;
+  --primary: #6c98ff;
+  --cyan: #76e5f2;
+  --card-radius: 15px;
+  --banner-radius: 17px;
+  --font-family: "Pretendard", "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", Inter, "Segoe UI", system-ui, sans-serif;
+  --project-blue-start: #294361;
+  --project-blue-end: #304764;
+  --project-blue-edge: #6888ad;
+  --project-blue-accent: #b7d9ff;
+  --project-blue-shine: #8bbcff;
+  --project-purple-start: #443853;
+  --project-purple-end: #4f3e60;
+  --project-purple-edge: #826d95;
+  --project-purple-accent: #e1caff;
+  --project-purple-shine: #c1a5ff;
+  --project-teal-start: #22494d;
+  --project-teal-end: #275254;
+  --project-teal-edge: #4d8193;
+  --project-teal-accent: #b9f6f8;
+  --project-teal-shine: #92e6f2;
+  --project-indigo-start: #393d65;
+  --project-indigo-end: #42476d;
+  --project-indigo-edge: #7180b7;
+  --project-indigo-accent: #d6dfff;
+  --project-indigo-shine: #a8b7ff;
+  --project-gray-start: #26364f;
+  --project-gray-end: #40516d;
+  --project-gray-edge: #61748e;
+  --project-gray-accent: #d0d9e8;
+  --project-gray-shine: #a9bed9;
+}

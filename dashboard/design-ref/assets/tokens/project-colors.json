@@ -1,0 +1,37 @@
+{
+  "blue": {
+    "start": "#294361",
+    "end": "#304764",
+    "edge": "#6888ad",
+    "accent": "#b7d9ff",
+    "shine": "#8bbcff"
+  },
+  "purple": {
+    "start": "#443853",
+    "end": "#4f3e60",
+    "edge": "#826d95",
+    "accent": "#e1caff",
+    "shine": "#c1a5ff"
+  },
+  "teal": {
+    "start": "#22494d",
+    "end": "#275254",
+    "edge": "#4d8193",
+    "accent": "#b9f6f8",
+    "shine": "#92e6f2"
+  },
+  "indigo": {
+    "start": "#393d65",
+    "end": "#42476d",
+    "edge": "#7180b7",
+    "accent": "#d6dfff",
+    "shine": "#a8b7ff"
+  },
+  "gray": {
+    "start": "#26364f",
+    "end": "#40516d",
+    "edge": "#61748e",
+    "accent": "#d0d9e8",
+    "shine": "#a9bed9"
+  }
+}
