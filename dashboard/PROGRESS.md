@@ -1,6 +1,6 @@
 # 대시보드 개편 진행 상황
 
-요구사항: `design-ref/README.md`, 디자인: `design-ref/ui-reference/`.
+요구사항: `design-ref/README.md`, `design-ref/UIUX_REQUIREMENTS.md`, 디자인: `design-ref/ui-reference/`.
 
 | 단계 | 상태 |
 | --- | --- |
@@ -9,8 +9,8 @@
 | 2. 메일 본문 Markdown, 표, 코드, 수식 (`render.js`) | 완료 |
 | 3. mermaid, chart (`render.js`), `ROLE_RULES.md` | 완료 |
 | 4. 여러 팀 홈 화면 (`--repo` 여러 번, `/api/projects`, `/api/state?team=`) | 완료 |
-| 5. 폰트, 토큰 색, MSG 번호 정리, 모바일 폭 (#6) | 일부 완료. 요구사항 섹션 1~7 본문을 받지 못해 이슈를 열어 둠 |
-| 6. 메일 본문 형식 규칙을 `agent-mail-template/roles/`에 반영 (#2) | 템플릿 완료. 이미 깔린 프로젝트는 확인 뒤 반영 |
+| 5. 폰트, 토큰 색, MSG 번호 정리, 모바일 폭, 요구사항 섹션 1~7 (#6) | 완료 |
+| 6. 메일 본문 형식 규칙을 `agent-mail-template/roles/`에 반영 (#2) | 완료. 이미 깔린 9곳도 `switch.sh`로 교체 (이전 구성은 각 메일함의 `prev-team/`) |
 
 ## 데이터 매핑
 
@@ -20,12 +20,13 @@
 | 한도 | `usage.limits[cli].windows`, 조회 시각 `usage.limits_at`. 팀이 쓰는 CLI만 표시하고 값이 없으면 "확인 불가" |
 | 답장 대기 건수 | `thread_counts.open` (스레드 단위, `status.py`와 같은 판정) |
 | 직접 확인 건수 | `needs_attn` 줄 수 |
-| 스레드의 "직접 확인" | 추가 필드 `attn` (NEEDS_ATTN의 `MSG-id: 이유`) |
+| 스레드의 "직접 확인" | 추가 필드 `attn` (NEEDS_ATTN의 `MSG-id: 이유`). 목록에서는 `reasonText()`가 사람 말로 바꾸고 원문은 패널에 보인다 |
+| 에이전트 카드의 "직접 확인 필요" | 그 에이전트 앞 메일에 `attn`이나 전송 실패가 있을 때 (이미 답한 요청은 제외) |
 | 전송 상태 | 추가 필드 `delivery` (`relay.log` 전체에서 읽음: sent / failed / held / unknown). 기록이 없으면 "알림 기록 없음" |
 | 대기 시간 | `now - ts` (추가 필드 `ts`는 메일 `Time`을 서버 시간대로 바꾼 값) |
-| 에이전트 카드 | `agents[].state/label/pending/delegated/tokens/last_output` |
+| 에이전트 카드 | `agents[].state/label/pending/delegated`. 토큰과 마지막 출력은 패널 머리 |
 | 협업 그래프 | `threads`의 발신자와 수신자. 답장을 기다리는 쌍만 실선 |
-| 활동 기록 | `relay` (마지막 60줄) |
+| 활동 기록 | `threads`의 메일과 `delivery`의 실패, 최근 60개. 개발자 로그는 `relay` (마지막 60줄) |
 | 패널 | 터미널 `agents[].tail`, 메일 `threads`, 로그 `relay`, 컨텍스트 `context` |
 
 - 기존 응답 필드는 그대로 두고 메시지마다 `ts`, `attn`, `delivery`만 추가했다.
@@ -47,8 +48,12 @@
 - 3단계: `/api/state`에 mermaid, chart 블록 원문이 그대로 담기고 페이지, `vendor/`, `static/` 파일이 모두 200, `/vendor/../server.py`는 404
 - `node dashboard/test_render.js`: Markdown, 미리보기, chart 검증
 - 4단계: 팀 두 개를 띄우고 Chromium으로 홈, 팀 전환(늦게 온 응답 포함), 미리보기, 패널 폭 조절, 모바일 폭 확인
-- 5: 가짜 팀으로 1440, 1024, 390px 화면을 찍어 확인 (`dashboard/screenshots/`, 커밋하지 않음)
+- `node dashboard/test_app.js`: 직접 확인 대상 판정, 이유 문구, 모르는 한도, 목록의 내부 식별자 노출
+- 5: 가짜 팀으로 1440, 1024, 390px 화면을 찍어 확인 (`dashboard/screenshots/`, 커밋하지 않음). 카드 토글, 경고에서 메시지로 이동, 새 답장이 온 뒤의 스크롤과 탭과 차트 유지, 가로 넘침, 콘솔 오류도 확인
+- 6: 9곳의 메일 파일 해시가 전후로 같고, `prev-team/`이 이전 구성과 같고, 새 role이 템플릿과 같은지 확인
 
 ## 남은 일
 
-GitHub 이슈로 관리한다: #2 이미 깔린 프로젝트의 role 반영, #4 메시지 입력 (`#panel-foot`), #6 요구사항 섹션 1~7.
+GitHub 이슈로 관리한다: #4 메시지 입력 (`#panel-foot`).
+
+`~/repo/agent-team-template`은 이 저장소를 가리키는 심볼릭 링크다. 그래서 `agt init`, `agt switch`, `agt upgrade`는 지금 체크아웃된 브랜치의 파일을 쓴다.
