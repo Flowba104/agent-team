@@ -105,7 +105,7 @@ function limitHTML(l, now) {
     const pct = Math.round(w.pct), cls = pct >= 100 ? "full" : pct >= 80 ? "warn" : "";
     const reset = w.resets ? (w.resets > now ? `${dur(w.resets - now)} 뒤 초기화` : "곧 초기화") : "";
     return `<span class="window">${esc(w.label)} <span class="bar" aria-hidden="true"><i class="${cls}" style="width:${Math.max(0, Math.min(100, pct))}%"></i></span>${pct}% <small>${reset}</small></span>`;
-  }).join("")}${top >= 80 ? `<span class="window ${top >= 100 ? "full" : "warn"}">${top >= 100 ? "한도 소진" : "한도 임박"}: ${l.agents.map(n => `<button class="link" data-act="agent" data-id="${esc(n)}">${esc(n)}</button>`).join(", ")}</span>` : ""}</div>`;
+  }).join("")}${top >= 80 ? `<span class="window ${top >= 100 ? "full" : "warn"}">${top >= 100 ? "한도 소진" : "한도 임박"}: <span>${l.agents.map(n => `<button class="link" data-act="agent" data-id="${esc(n)}">${esc(n)}</button>`).join(", ")}</span></span>` : ""}</div>`;
 }
 
 // 숫자 카드. 누르면 목록을 거르고, 먼저 볼 메시지(target)를 패널에 연다.

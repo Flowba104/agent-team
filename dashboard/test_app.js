@@ -23,7 +23,7 @@ assert.deepStrictEqual(["2026-12-20 09:05", "2026-12-19 09:05:11", "2025-01-02 0
 const agent = (name, cli) => ({ name, cli, model: "m", state: "idle", label: "", pending: [], delegated: [] });
 const limits = { claude: { windows: [{ label: "주간", pct: 83, resets: null }] } };
 const stats = statsHTML({ ...d, agents: [agent("main", "claude"), agent("r1", "antigravity")], needs_attn: ["x"], usage: { limits } });
-assert.match(stats, /한도 임박: <button[^>]*data-id="main"/);
+assert.match(stats, /한도 임박: <span><button[^>]*data-id="main"/);
 assert.match(stats, /agy.*확인 불가/);
 assert.doesNotMatch(stats, /data-id="r1"/);
 
