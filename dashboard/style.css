@@ -173,7 +173,8 @@ button.stat:hover { border-color: var(--accent); }
 .close:hover { background: var(--project-gray-end); }
 .panel-body { overflow: auto; padding: 14px 16px; }
 .panel-foot { border-top: 1px solid var(--border); padding: 12px 16px; }
-.term { margin: 0; padding: 12px; min-height: 100%; background: var(--background); border: 1px solid var(--border); border-radius: 9px; font: 12px/1.6 var(--mono); color: var(--project-gray-accent); white-space: pre-wrap; overflow-wrap: anywhere; }
+.term { margin: 0; padding: 12px; background: var(--background); border: 1px solid var(--border); border-radius: 9px; font: 12px/1.6 var(--mono); color: var(--project-gray-accent); white-space: pre-wrap; overflow-wrap: anywhere; }
+.session { margin-top: 12px; }
 .ctx h4 { margin: 0 0 6px; font-size: 13px; }
 .ctx + .ctx { margin-top: 16px; }
 .msg { border: 1px solid var(--border); border-radius: 11px; background: var(--background); padding: 13px 15px; min-width: 0; }

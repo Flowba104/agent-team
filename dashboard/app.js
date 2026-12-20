@@ -147,9 +147,9 @@ function agentHTML(d, a, style) {
 
 function agentFacts(d, a) {
   const t = a.tokens;
-  const mail = xs => xs.map(p => p.subject || "(제목 없음)").join(", ") || "없음";
+  const mail = xs => xs.map(p => p.subject || "(제목 없음)").join(" / ") || "없음";
   const rows = [["받은 일", mail(a.pending)], ["맡긴 일", mail(a.delegated)], ["마지막 출력", ago(a.last_output, d.now)],
-    ["토큰", t ? `입력 ${fmtTok(t.inp)} · 출력 ${fmtTok(t.out)} · 캐시 ${fmtTok(t.cache_r + t.cache_w)}` : "확인 불가"], ["tmux", a.session]];
+    ["토큰", t ? `입력 ${fmtTok(t.inp)} · 출력 ${fmtTok(t.out)} · 캐시 ${fmtTok(t.cache_r + t.cache_w)}` : "확인 불가"]];
   return `<span class="facts-list">${rows.map(([k, v]) => `<span>${k}</span><span>${esc(v)}</span>`).join("")}</span>`;
 }
 
@@ -243,34 +243,34 @@ function msgHTML(m) {
     <div class="msg-body">${esc(m.body)}</div></article>`;
 }
 
-// {head, body, msgs, bottom}. msgs 는 body 안 .msg-body 와 순서가 같다.
+// {head, body, msgs, bottom}. msgs 가 있으면 body 대신 메일을 그린다.
 function panelParts(d) {
   if (ui.panel.kind === "thread") {
     const t = d.threads.find(x => x.id === ui.panel.id);
-    if (!t) return { head: `<div class="line"><h3>${esc(ui.panel.id)}</h3>${closeBtn}</div>`, body: '<div class="empty">이 스레드는 더 이상 목록에 없습니다.</div>', msgs: [] };
+    if (!t) return { head: `<div class="line"><h3>${esc(ui.panel.id)}</h3>${closeBtn}</div>`, body: '<div class="empty">이 스레드는 더 이상 목록에 없습니다.</div>' };
     return { head: `<div class="line"><h3>${esc(title(t))}</h3>${closeBtn}</div><div class="line">${badges(t)}<small>${esc(t.id)}</small>${t.missing.length ? `<small>대기: ${esc(t.missing.join(", "))}</small>` : ""}</div>`,
-             body: messages(t).map(msgHTML).join(""), msgs: messages(t) };
+             msgs: messages(t) };
   }
   const a = d.agents.find(x => x.name === ui.panel.id);
-  if (!a) return { head: `<div class="line"><h3>${esc(ui.panel.id)}</h3>${closeBtn}</div>`, body: '<div class="empty">agents.conf에 없는 에이전트입니다.</div>', msgs: [] };
+  if (!a) return { head: `<div class="line"><h3>${esc(ui.panel.id)}</h3>${closeBtn}</div>`, body: '<div class="empty">agents.conf에 없는 에이전트입니다.</div>' };
   const head = `<div class="line"><div class="clip"><h3>${esc(a.name)}</h3><small>${esc(a.cli)} · ${esc(a.model)}</small></div><span class="state s-${a.state}"><i class="dot"></i>${esc(a.label)}</span>${closeBtn}</div>
     ${agentFacts(d, a)}
     <div class="tabs">${Object.entries(PANEL_TABS).map(([k, [n, i]]) => `<button class="${ui.tab === k ? "on" : ""}" aria-pressed="${ui.tab === k}" data-act="tab" data-id="${k}">${icon(i)}${n}</button>`).join("")}</div>`;
   if (ui.tab === "term")
-    return { head, body: a.state === "off" ? '<div class="empty">tmux 세션이 없습니다.</div>' : a.tail.length ? `<pre class="term">${esc(a.tail.join("\n"))}</pre>` : '<div class="empty">터미널 화면이 비어 있습니다.</div>', msgs: [], bottom: true };
+    return { head, body: a.state === "off" ? '<div class="empty">tmux 세션이 없습니다.</div>' : a.tail.length ? `<pre class="term">${esc(a.tail.join("\n"))}</pre>` : '<div class="empty">터미널 화면이 비어 있습니다.</div>', bottom: true };
   if (ui.tab === "mail") {
     const msgs = d.threads.flatMap(messages).filter(m => m.from === a.name || m.to.includes(a.name))
       .sort((x, y) => parseInt(y.id.slice(4)) - parseInt(x.id.slice(4))).map(m => ({ ...m, depth: 0 }));
-    return { head, body: msgs.map(msgHTML).join("") || '<div class="empty">이 에이전트의 메일이 없습니다.</div>', msgs };
+    return { head, body: '<div class="empty">이 에이전트의 메일이 없습니다.</div>', msgs };
   }
   if (ui.tab === "log") {
     const ids = new Set(d.threads.flatMap(messages).filter(m => m.from === a.name || m.to.includes(a.name)).map(m => m.id));
     const lines = d.relay.filter(l => ids.has(l.match(/MSG-\d+/)?.[0]));
-    return { head, body: lines.length ? `<pre class="term">${logLines(lines)}</pre>` : '<div class="empty">최근 relay.log에 이 에이전트의 기록이 없습니다.</div>', msgs: [], bottom: true };
+    return { head, body: (lines.length ? `<pre class="term">${logLines(lines)}</pre>` : '<div class="empty">최근 relay.log에 이 에이전트의 기록이 없습니다.</div>') + `<p class="session"><small>tmux 세션: ${esc(a.session)}</small></p>`, bottom: true };
   }
   // 자기 섹션을 먼저, 나머지 섹션은 그 아래에
   const ctx = Object.entries(d.context).sort(([x], [y]) => (y === a.name) - (x === a.name));
-  return { head, body: ctx.map(([k, v]) => `<section class="ctx"><h4>${esc(k)}</h4><pre class="term" style="min-height:0">${esc(v) || "(비어 있음)"}</pre></section>`).join("") || '<div class="empty">context.md가 없거나 비어 있습니다.</div>', msgs: [] };
+  return { head, body: ctx.map(([k, v]) => `<section class="ctx"><h4>${esc(k)}</h4><pre class="term">${esc(v) || "(비어 있음)"}</pre></section>`).join("") || '<div class="empty">context.md가 없거나 비어 있습니다.</div>' };
 }
 
 // ── 그리기 ───────────────────────────────────────────────────────────────────
@@ -291,6 +291,26 @@ function focusOn(root, act, id) {
   [...root.querySelectorAll(`[data-act="${act}"]`)].find(x => x.dataset.id === id)?.focus({ preventScroll: true });
 }
 
+// 이미 그린 메일은 노드를 그대로 쓴다. 새 답장이 와도 차트가 다시 그려지거나 스크롤이 튀지 않는다.
+let shown = new Map();   // msgHTML -> 노드
+function putMsgs(el, msgs) {
+  const next = new Map(msgs.map(m => {
+    const html = msgHTML(m);
+    let node = shown.get(html);
+    if (!node) {
+      const box = document.createElement("div");
+      box.innerHTML = html;
+      node = box.firstElementChild;
+      Rich.render(node.querySelector(".msg-body"), m.body);
+    }
+    return [html, node];
+  }));
+  const nodes = [...next.values()];
+  if (nodes.length !== el.children.length || nodes.some((n, i) => n !== el.children[i])) el.replaceChildren(...nodes);
+  shown = next;
+  delete drawn["panel-body"];
+}
+
 let panelKey = null;
 function renderPanel(d) {
   $("panel").hidden = !ui.panel;
@@ -300,7 +320,8 @@ function renderPanel(d) {
   const key = JSON.stringify([ui.panel, ui.panel.kind === "agent" && ui.tab]);
   const top = el.scrollTop, atBottom = el.scrollHeight - top - el.clientHeight < 8;
   put("panel-head", p.head);
-  if (put("panel-body", p.body)) el.querySelectorAll(".msg-body").forEach((x, i) => Rich.render(x, p.msgs[i].body));
+  if (p.msgs?.length) putMsgs(el, p.msgs);
+  else { put("panel-body", p.body); shown.clear(); }
   if (key !== panelKey) el.scrollTop = p.bottom ? el.scrollHeight : 0;
   else el.scrollTop = p.bottom && atBottom ? el.scrollHeight : top;
   panelKey = key;
