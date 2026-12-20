@@ -25,6 +25,14 @@ const clock = ts => new Date(ts * 1000).toLocaleTimeString("ko-KR", { hour12: fa
 function fmtTok(n) {
   return n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "k" : String(n);
 }
+// 메일 시각("2026-12-20 19:05")을 짧게. 오늘이면 시각만
+function shortTime(s, now) {
+  const m = /^(\d+)-(\d+)-(\d+) (\d+:\d+)/.exec(s);
+  if (!m) return s;
+  const n = new Date(now * 1000), [, y, mo, d, hm] = m;
+  if (+y !== n.getFullYear()) return `${y}년 ${+mo}월 ${+d}일`;
+  return +mo === n.getMonth() + 1 && +d === n.getDate() ? hm : `${+mo}월 ${+d}일 ${hm}`;
+}
 const title = t => t.subject || Rich.preview(t.body) || "(제목 없음)";
 const route = m => `${esc(m.from)} → ${esc(m.to.join(", "))}`;
 const messages = t => [t, ...t.replies];
@@ -41,6 +49,16 @@ function flags(t) {
 const FLAG = { attn: "직접 확인", failed: "전송 실패", open: "답장 대기", done: "완료" };
 const rank = t => Object.keys(FLAG).indexOf(flags(t)[0]);
 const badges = t => flags(t).map(f => `<span class="badge b-${f}">${FLAG[f]}</span>`).join("");
+
+// watch.py가 NEEDS_ATTN에 남기는 이유를 사람 말로. 모르는 문구는 그대로 둔다 (원문은 상세 패널에도 있다)
+function reasonText(r) {
+  if (r.startsWith("depth=")) return "답장이 여러 번 오가서 자동으로 전달되지 않았습니다";
+  const to = /^=[^/\s]+\/([^:\s]+):/.exec(r);
+  return to ? `${to[1]}에게 알림을 전달하지 못했습니다` : r;
+}
+// 이 메일을 사람이 봐야 하는 이유들
+const problems = m => m.attn.length ? m.attn.map(reasonText)
+  : undelivered(m).map(x => x.state === "unknown" ? `${x.to}는 팀에 없는 수신자입니다` : `${x.to || "받는 쪽"}에게 알림을 전달하지 못했습니다`);
 
 // relay.log 에 남은 알림 결과. 기록이 없으면 없다고만 말한다.
 function deliveryText(m) {
@@ -94,7 +112,7 @@ function statsHTML(d) {
   const at = items.some(l => l.windows.length) && d.usage.limits_at ? ` · ${clock(d.usage.limits_at)} 조회` : "";
   return `<div class="stat limits"><small>한도 사용률${at}</small><div class="limit-list">${items.map(l => limitHTML(l, d.now)).join("") || '<span class="muted">확인 불가</span>'}</div></div>
     <button class="stat ${open ? "hot-wait" : ""}" data-act="filter" data-id="open"><small>${icon("clock")}답장 대기</small><b>${open}건</b></button>
-    <button class="stat ${attn ? "hot-bad" : ""}" data-act="filter" data-id="attn"><small>${icon("info")}직접 확인 (NEEDS_ATTN)</small><b>${attn}건</b></button>`;
+    <button class="stat ${attn ? "hot-bad" : ""}" data-act="filter" data-id="attn"><small>${icon("info")}직접 확인 필요</small><b>${attn}건</b></button>`;
 }
 
 function alertsHTML(d) {
@@ -138,14 +156,15 @@ function agentFacts(d, a) {
 function threadRow(d, t) {
   const ms = messages(t), f = flags(t);
   const last = ms.reduce((a, b) => parseInt(b.id.slice(4)) > parseInt(a.id.slice(4)) ? b : a);
-  const reasons = ms.flatMap(m => m.attn);
+  const why = [...new Set(ms.flatMap(problems))];
   const on = ui.panel?.kind === "thread" && ui.panel.id === t.id;
-  const wait = t.status === "open" ? `<span>대기: ${esc(t.missing.join(", "))}${t.ts ? ` (${dur(d.now - t.ts)}째)` : ""}</span>` : "";
-  return `<button class="thread ${f[0]} ${on ? "selected" : ""}" data-act="thread" data-id="${esc(t.id)}">
-    <span class="line">${badges(t)}<span class="subject">${esc(title(t))}</span><span class="end">${esc(t.last)}</span></span>
-    <span class="line sub"><span class="route">${route(t)}</span><span class="clip">${last === t ? "" : `${esc(last.from)}: `}${esc(Rich.preview(last.body).slice(0, 200))}</span></span>
-    <span class="line facts"><span>답장 ${t.replies.length}</span>${wait}<span>${esc(deliveryText(t))}</span></span>
-    ${reasons.map(r => `<span class="reason">${esc(r)}</span>`).join("")}</button>`;
+  const wait = t.status === "open" ? `${esc(t.missing.join(", "))}의 답장 대기${t.ts ? ` · ${dur(d.now - t.ts)}째` : ""}` : "완료";
+  return `<button class="thread ${on ? "selected" : ""}" data-act="thread" data-id="${esc(t.id)}" aria-pressed="${on}">
+    <span class="line"><span class="route">${route(t)}</span>${t.replies.length ? `<small>답장 ${t.replies.length}개</small>` : ""}<span class="end" title="${esc(t.last)}">${esc(shortTime(t.last, d.now))}</span></span>
+    <span class="subject">${esc(title(t))}</span>
+    <span class="preview">${last === t ? "" : `<b>${esc(last.from)}</b> `}${esc(Rich.preview(last.body).slice(0, 200))}</span>
+    <span class="facts"><span class="state b-${t.status}"><i class="dot"></i>${wait}</span>
+      ${why.map(r => `<span class="state b-${f[0]}">${icon("info")}${esc(r)}</span>`).join("")}</span></button>`;
 }
 
 function mailHTML(d) {
@@ -191,10 +210,23 @@ function graphHTML(d) {
 }
 
 const logLines = lines => lines.map(l => /실패|타임아웃|알 수 없는|자동 배달 안 함/.test(l) ? `<span class="err">${esc(l)}</span>` : esc(l)).join("\n");
+function logHTML(d) {
+  const rows = d.threads.flatMap(t => messages(t).flatMap(m => [
+    { time: m.time, t, text: `${route(m)}`, kind: m === t ? "메일" : "답장" },
+    ...m.delivery.filter(x => x.state !== "sent").map(x => ({ time: x.time, t, bad: true, kind: "전달 안 됨",
+      text: esc(x.state === "held" ? reasonText("depth=") : problems({ attn: [], delivery: [x] })[0]) })),
+  ])).sort((a, b) => b.time < a.time ? -1 : b.time > a.time ? 1 : 0).slice(0, 60);
+  return `${rows.length ? `<div class="threads">${rows.map(r => `<button class="event ${r.bad ? "bad" : ""}" data-act="thread" data-id="${esc(r.t.id)}">
+      <small title="${esc(r.time)}">${esc(shortTime(r.time, d.now))}</small><small>${r.kind}</small><span><b>${r.text}</b> ${esc(title(r.t))}</span></button>`).join("")}</div>`
+      : '<div class="empty">아직 활동 기록이 없습니다.</div>'}
+    <button class="more" data-act="raw" aria-expanded="${!!ui.raw}">개발자 로그 ${ui.raw ? "닫기" : "보기"}</button>
+    ${ui.raw ? `<pre class="log">${logLines([...d.relay].reverse()) || "relay.log 기록이 없습니다."}</pre>` : ""}`;
+}
+
 const VIEWS = {
   mail: ["팀 대화", mailHTML, "mail"],
   graph: ["협업 그래프", graphHTML, "network"],
-  log: ["활동 기록", d => d.relay.length ? `<pre class="log">${logLines([...d.relay].reverse())}</pre>` : '<div class="empty">relay.log 기록이 없습니다.</div>', "activity"],
+  log: ["활동 기록", logHTML, "activity"],
 };
 const tabsHTML = () => Object.entries(VIEWS).map(([k, [n, , i]]) =>
   `<button class="${ui.view === k ? "on" : ""}" aria-pressed="${ui.view === k}" data-act="view" data-id="${k}">${icon(i)}${n}</button>`).join("");
@@ -206,8 +238,8 @@ const closeBtn = `<button class="close" data-act="close" aria-label="상세 패�
 
 function msgHTML(m) {
   return `<article class="msg" style="margin-left:${Math.min(m.depth || 0, 3) * 12}px">
-    <div class="msg-head"><b>${route(m)}</b><span>${esc(m.id)}</span><span>${esc(m.time)}</span><span>${esc(deliveryText(m))}</span></div>
-    ${m.attn.map(r => `<div class="reason">직접 확인: ${esc(r)}</div>`).join("")}
+    <div class="msg-head"><b>${route(m)}</b><span>${esc(m.time)}</span><span>${esc(m.id)}</span><span>${esc(deliveryText(m))}</span></div>
+    ${m.attn.map(r => `<div class="reason">직접 확인: ${esc(reasonText(r))}${reasonText(r) === r ? "" : ` <small>${esc(r)}</small>`}</div>`).join("")}
     <div class="msg-body">${esc(m.body)}</div></article>`;
 }
 
@@ -355,13 +387,14 @@ const ACTIONS = {
   view: id => ui.view = id,
   filter: id => { ui.view = "mail"; ui.filter = id; },
   tab: id => ui.tab = id,
+  raw: () => ui.raw = !ui.raw,
   thread: id => toggle("thread", id),
   agent: id => toggle("agent", id),
   close: closePanel,
 };
 
 if (typeof module !== "undefined") {
-  module.exports = { ui, flags, limitItems, projectHTML, statsHTML, alertsHTML, VIEWS, PANEL_TABS, panelParts };
+  module.exports = { ui, blocked, reasonText, shortTime, flags, limitItems, projectHTML, statsHTML, alertsHTML, VIEWS, PANEL_TABS, panelParts };
 } else {
   document.addEventListener("click", e => {
     const el = e.target.closest("[data-act]");

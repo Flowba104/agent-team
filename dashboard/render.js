@@ -17,11 +17,21 @@ const Rich = (() => {
     renderer: t => level === "block" ? `<p class="math">${esc(t.raw.trim())}</p>` : `<span class="math">${esc(t.raw)}</span>`,
   });
 
+  // "**0.8%**로"처럼 기호 뒤에 바로 한글이 붙으면 표준 규칙으로는 굵게 되지 않고 **가 그대로 보인다
+  const STRONG = /^\*\*(?=\S)([^*\n]+)(?<=\S)\*\*/;
+  const strong = {
+    name: "strongKo", level: "inline",
+    start(src) { const i = src.indexOf("**"); return i < 0 ? undefined : i; },
+    tokenizer(src) { const m = STRONG.exec(src); return m ? { type: "strongKo", raw: m[0], tokens: this.lexer.inlineTokens(m[1]) } : undefined; },
+    renderer(t) { return `<strong>${this.parser.parseInline(t.tokens)}</strong>`; },
+  };
+
   let md;
   function toHTML(text) {
     md ??= new lib.Marked({
       breaks: true,
       extensions: [
+        strong,
         math("mathBlock", "block", BLOCK_MATH, src => { const m = /\n {0,3}(?:\$\$|\\\[)/.exec(src); return m ? m.index + 1 : undefined; }),
         math("mathInline", "inline", INLINE_MATH, src => { const i = src.search(/(?<![\w\\$])\$/); return i < 0 ? undefined : i; }),
       ],

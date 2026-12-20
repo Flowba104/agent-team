@@ -119,18 +119,27 @@ button.stat:hover { border-color: var(--accent); }
 
 /* 스레드 목록 */
 .threads { border: 1px solid var(--border); border-radius: 12px; overflow: hidden; background: var(--surface); }
-.thread { display: grid; gap: 4px; width: 100%; padding: 12px 16px; border-bottom: 1px solid var(--border); border-left: 3px solid transparent; }
-.thread:last-child { border-bottom: 0; }
-.thread:hover { background: var(--project-gray-start); }
+.thread { display: grid; gap: 4px; width: 100%; padding: 16px 20px; }
+.thread + .thread, .event + .event { border-top: 1px solid var(--border); }
+.thread:hover, .event:hover { background: var(--raised); }
 .thread.selected { background: var(--project-blue-start); }
-.thread.attn { border-left-color: var(--bad); } .thread.failed { border-left-color: var(--fail); } .thread.open { border-left-color: var(--wait); }
 .line { display: flex; align-items: center; gap: 9px; min-width: 0; }
 .line .end { margin-left: auto; flex: none; font-size: 12px; color: var(--muted); }
-.thread .subject { font-weight: 600; min-width: 0; word-break: keep-all; overflow-wrap: anywhere; }
-.thread .sub { font-size: 13px; color: var(--project-gray-accent); }
-.thread .facts { font-size: 12px; color: var(--muted); flex-wrap: wrap; gap: 2px 14px; }
-.route { color: var(--accent); flex: none; }
-.badge { flex: none; padding: 1px 8px; border-radius: 6px; font-size: 12px; border: 1px solid currentColor; }
+.route { color: var(--accent); font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.thread .subject { font-size: 16px; font-weight: 600; line-height: 1.45; word-break: keep-all; overflow-wrap: anywhere; }
+.thread .preview { color: var(--project-gray-accent); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; max-width: 90ch; overflow-wrap: anywhere; }
+.thread .preview b { font-weight: 600; }
+.thread .facts { display: flex; flex-wrap: wrap; gap: 2px 18px; margin-top: 4px; }
+.thread .facts .state { white-space: normal; }
+.thread .facts .dot { background: currentColor; }
+.thread .facts .icon { width: 14px; height: 14px; }
+.event { display: grid; grid-template-columns: 110px 76px minmax(0, 1fr); gap: 2px 12px; align-items: baseline; width: 100%; padding: 10px 20px; overflow-wrap: anywhere; }
+.event small { font-size: 13px; }
+.event b { margin-right: 8px; font-weight: 600; color: var(--accent); }
+.event.bad b { color: var(--bad); }
+.more { margin: 12px 0; font-size: 13px; color: var(--muted); text-decoration: underline; text-underline-offset: 3px; }
+.more:hover { color: var(--text); }
+.badge { flex: none; font-size: 13px; font-weight: 600; }
 .b-attn { color: var(--bad); } .b-failed { color: var(--fail); } .b-open { color: var(--wait); } .b-done { color: var(--ok); }
 .reason { color: var(--bad); font-size: 12px; overflow-wrap: anywhere; }
 
@@ -209,8 +218,9 @@ button.stat:hover { border-color: var(--accent); }
 @media (max-width: 650px) {
   .topbar, main { padding-left: 16px; padding-right: 16px; }
   .project-grid { grid-template-columns: minmax(0, 1fr); }
-  .thread .line:first-child { flex-wrap: wrap; }
-  .thread .subject { order: 1; flex-basis: 100%; }
+  .thread { padding: 16px; }
+  .event { grid-template-columns: auto 1fr; padding: 12px 16px; }
+  .event span { grid-column: 1 / -1; }
   .edge-label span { display: none; }
   .graph .agent-top { flex-direction: column; align-items: flex-start; gap: 2px; }
   .hero { padding: 0 20px; background-position: right -70px center; }

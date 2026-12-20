@@ -20,6 +20,9 @@ not("![로고](https://example.com/a.png)", "<img");
 has("[결과]: 통과", "[결과]: 통과");
 not("1~3단계, 4~5단계", "<del>");
 has("~~취소~~", "<del>");
+has("**4.1%에서 0.8%**로, 값은**`x`**이다", "<strong>4.1%에서 0.8%</strong>로, 값은<strong><code>x</code></strong>이다");
+has("***둘 다*** 2 ** 3 ** 4", "<em><strong>둘 다</strong></em> 2 ** 3 ** 4");
+not("`**x**` \\*\\*y\\*\\*", "<strong>");
 
 for (const [src, want] of [
   ["## 정상: mermaid와 chart\n\n```mermaid\nflowchart LR\n```", "정상: mermaid와 chart"],
