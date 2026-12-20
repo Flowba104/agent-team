@@ -76,7 +76,7 @@ function limitItems(d) {
   const limits = d.usage.limits || {};
   return [...new Set(d.agents.map(a => limitKey(a.cli)))].map(cli => {
     const v = limits[cli];
-    return { cli, plan: v?.plan, windows: v?.windows || [],
+    return { cli, agents: d.agents.filter(a => limitKey(a.cli) === cli).map(a => a.name), plan: v?.plan, windows: v?.windows || [],
              why: v?.error || d.usage.error || (v ? "한도 창 정보 없음" : "이 CLI는 한도를 제공하지 않음") };
   });
 }
@@ -96,33 +96,43 @@ function headHTML(d) {
   return `<div class="clip"><a class="crumb" href="#">${icon("left")}프로젝트</a><div class="line">${symbol(d.team)}<h1 class="clip">${esc(d.team)}</h1></div><small>${esc(d.repo)}</small></div>`;
 }
 
+// CLI 하나가 한 줄. 80%를 넘으면 그 한도를 같이 쓰는 에이전트로 바로 갈 수 있게 한다.
 function limitHTML(l, now) {
-  const name = `<b style="font-size:13px">${esc(l.cli)}${l.plan ? ` (${esc(l.plan)})` : ""}</b>`;
-  if (!l.windows.length) return `<span class="limit" title="${esc(l.why)}">${name} <span class="muted">확인 불가</span></span>`;
-  return l.windows.map(w => {
+  const name = `<b>${esc(l.cli)}${l.plan ? ` <small>${esc(l.plan)}</small>` : ""}</b>`;
+  if (!l.windows.length) return `<div class="limit">${name}<span class="muted">확인 불가 <small>${esc(l.why)}</small></span></div>`;
+  const top = Math.max(...l.windows.map(w => Math.round(w.pct)));
+  return `<div class="limit">${name}${l.windows.map(w => {
     const pct = Math.round(w.pct), cls = pct >= 100 ? "full" : pct >= 80 ? "warn" : "";
-    const reset = w.resets ? (w.resets > now ? `${dur(w.resets - now)} 뒤 리셋` : "곧 리셋") : "";
-    return `<span class="limit">${name} ${esc(w.label)} <span class="bar" aria-hidden="true"><i class="${cls}" style="width:${Math.max(0, Math.min(100, pct))}%"></i></span>${pct}% <small>${reset}</small></span>`;
-  }).join("");
+    const reset = w.resets ? (w.resets > now ? `${dur(w.resets - now)} 뒤 초기화` : "곧 초기화") : "";
+    return `<span class="window">${esc(w.label)} <span class="bar" aria-hidden="true"><i class="${cls}" style="width:${Math.max(0, Math.min(100, pct))}%"></i></span>${pct}% <small>${reset}</small></span>`;
+  }).join("")}${top >= 80 ? `<span class="window ${top >= 100 ? "full" : "warn"}">${top >= 100 ? "한도 소진" : "한도 임박"}: ${l.agents.map(n => `<button class="link" data-act="agent" data-id="${esc(n)}">${esc(n)}</button>`).join(", ")}</span>` : ""}</div>`;
+}
+
+// 숫자 카드. 누르면 목록을 거르고, 먼저 볼 메시지(target)를 패널에 연다.
+const target = (d, flag) => d.threads.filter(t => flags(t).includes(flag)).sort((a, b) => (a.ts ?? Infinity) - (b.ts ?? Infinity))[0];
+function jumpHTML(d, flag, n, name, hint) {
+  const t = target(d, flag);
+  return `<button class="stat ${n ? `hot-${flag}` : ""}" data-act="jump" data-id="${flag}">
+    <small>${name}</small><b>${n}건</b><span class="hint">${t ? `${esc(title(t))}<br><small>${hint(t)}</small>` : "<small>지금은 없습니다</small>"}</span></button>`;
 }
 
 function statsHTML(d) {
   const open = d.thread_counts.open, attn = d.needs_attn.length;
   const items = limitItems(d);
   const at = items.some(l => l.windows.length) && d.usage.limits_at ? ` · ${clock(d.usage.limits_at)} 조회` : "";
-  return `<div class="stat limits"><small>한도 사용률${at}</small><div class="limit-list">${items.map(l => limitHTML(l, d.now)).join("") || '<span class="muted">확인 불가</span>'}</div></div>
-    <button class="stat ${open ? "hot-wait" : ""}" data-act="filter" data-id="open"><small>${icon("clock")}답장 대기</small><b>${open}건</b></button>
-    <button class="stat ${attn ? "hot-bad" : ""}" data-act="filter" data-id="attn"><small>${icon("info")}직접 확인 필요</small><b>${attn}건</b></button>`;
+  return `<div class="stat limits"><small>API 사용량${at}</small><div class="limit-list">${items.map(l => limitHTML(l, d.now)).join("") || '<span class="muted">확인 불가</span>'}</div></div>
+    ${jumpHTML(d, "open", open, "답장 대기", t => `${esc(t.missing.join(", "))}${t.ts ? ` · ${dur(d.now - t.ts)}째` : ""}`)}
+    ${jumpHTML(d, "attn", attn, "직접 확인 필요", t => esc(messages(t).flatMap(problems)[0]))}`;
 }
 
 function alertsHTML(d) {
   const out = [];
   if (!d.tmux_ok) out.push('<div class="alert">tmux를 실행할 수 없습니다. 대시보드를 팀과 같은 WSL 안에서 실행하세요.</div>');
-  if (d.handoff) out.push(`<div class="alert info"><b>${esc(d.handoff[0])}</b> 앞 알림을 <b>${esc(d.handoff[1])}</b>에게 돌리는 중 (handoff)</div>`);
+  if (d.handoff) out.push(`<div class="alert info"><b>${esc(d.handoff[0])}</b> 앞 알림을 <b>${esc(d.handoff[1])}</b>에게 돌리는 중</div>`);
   // 스레드에 붙일 수 없는 NEEDS_ATTN 줄만 여기에. 나머지는 해당 스레드에 이유와 함께 나온다.
   const shown = new Set(d.threads.flatMap(messages).map(m => m.id));
   for (const l of d.needs_attn) {
-    if (!shown.has(l.split(":")[0])) out.push(`<div class="alert">직접 확인: ${esc(l)}</div>`);
+    if (!shown.has(l.split(":")[0])) out.push(`<div class="alert">직접 확인 필요: ${esc(reasonText(l.replace(/^MSG-\d+:\s*/, "")))} <small>${esc(l)}</small></div>`);
   }
   return out.join("");
 }
@@ -237,7 +247,7 @@ const PANEL_TABS = { term: ["터미널", "terminal"], mail: ["메일", "mail"], 
 const closeBtn = `<button class="close" data-act="close" aria-label="상세 패널 닫기">${icon("x")}</button>`;
 
 function msgHTML(m) {
-  return `<article class="msg" style="margin-left:${Math.min(m.depth || 0, 3) * 12}px">
+  return `<article class="msg ${problems(m).length ? "flagged" : ""}" style="margin-left:${Math.min(m.depth || 0, 3) * 12}px">
     <div class="msg-head"><b>${route(m)}</b><span>${esc(m.time)}</span><span>${esc(m.id)}</span><span>${esc(deliveryText(m))}</span></div>
     ${m.attn.map(r => `<div class="reason">직접 확인: ${esc(reasonText(r))}${reasonText(r) === r ? "" : ` <small>${esc(r)}</small>`}</div>`).join("")}
     <div class="msg-body">${esc(m.body)}</div></article>`;
@@ -322,7 +332,10 @@ function renderPanel(d) {
   put("panel-head", p.head);
   if (p.msgs?.length) putMsgs(el, p.msgs);
   else { put("panel-body", p.body); shown.clear(); }
-  if (key !== panelKey) el.scrollTop = p.bottom ? el.scrollHeight : 0;
+  if (key !== panelKey) {
+    el.scrollTop = p.bottom ? el.scrollHeight : 0;
+    if (ui.panel.kind === "thread") el.querySelector(".msg.flagged")?.scrollIntoView({ block: "nearest" });
+  }
   else el.scrollTop = p.bottom && atBottom ? el.scrollHeight : top;
   panelKey = key;
 }
@@ -407,6 +420,12 @@ function toggle(kind, id) {
 const ACTIONS = {
   view: id => ui.view = id,
   filter: id => { ui.view = "mail"; ui.filter = id; },
+  jump: id => {
+    const t = target(last, id);
+    ui.view = "mail";
+    ui.filter = id;
+    if (t) ui.panel = { kind: "thread", id: t.id };
+  },
   tab: id => ui.tab = id,
   raw: () => ui.raw = !ui.raw,
   thread: id => toggle("thread", id),
