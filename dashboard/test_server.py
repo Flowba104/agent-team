@@ -5,6 +5,7 @@ import shutil
 import tempfile
 import threading
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -85,4 +86,49 @@ with tempfile.TemporaryDirectory() as tmp:
 
     one = serve({"alpha": teams["alpha"]})
     assert one("/api/state")[1]["team"] == "alpha" and len(one("/api/projects")[1]["projects"]) == 1
+
+    # --scan: 실행 중에 팀이 늘고 줄어도 서로 섞이지 않는다. 한도는 실제로 조회하지 않는다
+    server.Usage.get = lambda self: {"tokens": {"code1": {"maildir": str(self.mod.lib.MAILDIR)}}}
+
+    def add(path, subject):
+        mail = Path(tmp).resolve() / path
+        mail.mkdir(parents=True)
+        (mail / "agents.conf").write_text("code1:claude:sonnet\n")
+        (mail / "inbox.md").write_text(f"## MSG-0001\nFrom: main-claude\nTo: code1\nSubject: {subject}\nTime: 2026-01-02 03:04\n\n본문\n\n---\n")
+        return mail
+
+    (Path(repos[0]) / "scripts/agent-team/usage.py").write_text("raise SystemExit('찾은 프로젝트의 코드를 실행했다')")
+    add("a/b/너무깊음/.agent-mail", "")
+    live, scan = {}, ([Path(tmp).resolve()], set(), set())
+    server.refresh(live, *scan)
+    assert sorted(live) == ["alpha", "베타 1"], live
+    before = dict(live)
+    srv = server.ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler(live))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    def state(team):
+        url = f"http://127.0.0.1:{srv.server_port}/api/state?team={urllib.parse.quote(team)}"
+        try:
+            with urllib.request.urlopen(url) as r:
+                d = json.load(r)
+        except urllib.error.HTTPError as e:
+            return e.code
+        assert d["agents"][-1]["tokens"]["maildir"] == d["maildir"], d   # 사용량도 자기 메일함 것
+        return [t["subject"] for t in d["threads"]], len(d["needs_attn"])
+
+    gamma = add("group/gamma/.agent-mail", "C의 일")
+    add("alpha/.agent-mail-feat", "D의 일")
+    add("group/alpha/.agent-mail", "이름이 겹침")
+    server.refresh(live, *scan)
+    assert {n: state(n) for n in live} == {"alpha": (["A의 일"], 1), "베타 1": (["B의 일"], 0), "gamma": (["C의 일"], 0), "feat": (["D의 일"], 0)}
+    assert all(live[n] is t for n, t in before.items())   # 보고 있던 팀은 그대로 (사용량 캐시 유지)
+
+    shutil.rmtree(gamma)
+    server.refresh(live, *scan)
+    assert state("gamma") == 404 and state("feat") == (["D의 일"], 0) and live["alpha"] is before["alpha"]
+    shutil.rmtree(Path(repos[0]) / ".agent-mail")   # 이름이 겹치던 팀이 사라지면 남은 팀이 그 자리에 온다
+    server.refresh(live, *scan)
+    assert state("alpha") == (["이름이 겹침"], 0)
+    server.refresh(live, [], {"베타 1"}, set())   # --repo로 준 팀은 빼지 않는다
+    assert list(live) == ["베타 1"]
 print("ok")

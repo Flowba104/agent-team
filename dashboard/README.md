@@ -12,11 +12,19 @@ cd ~/projects/<팀이 도는 프로젝트>
 python3 ~/agent-team/dashboard/server.py
 ```
 
+`~/projects` 아래의 프로젝트를 모두 보려면 `run.sh`를 쓴다. 떠 있는 대시보드를 끄고 tmux 세션 `agentstudio`에서 새로 띄우므로 터미널을 닫아도 계속 돈다.
+포트는 `DASH_PORT`로 바꾼다. 끌 때는 `tmux kill-session -t =agentstudio`.
+
+```bash
+bash ~/agent-team/dashboard/run.sh
+```
+
 그다음 Windows 브라우저에서 http://localhost:7777 을 연다.
 
 | 옵션 | 설명 |
 | --- | --- |
 | `--repo <경로>` | 프로젝트 경로 지정 (기본: 현재 폴더에서 위로 올라가며 `.agent-mail` 탐색). 여러 번 쓰면 홈에 팀이 모두 나온다. 폴더명이 팀 이름이므로 서로 달라야 한다 |
+| `--scan <폴더>` | 폴더 아래 2단계 깊이까지 `.agent-mail`, `.agent-mail-*`가 있는 프로젝트를 찾고 10초마다 다시 찾는다. 여러 번 쓸 수 있고 `--repo`와 같이 쓸 수 있다. 팀 이름이 겹치면 먼저 찾은 팀만 보이고 나머지는 서버 로그에 남는다. 사용량은 찾은 프로젝트의 `usage.py`가 아니라 이 저장소의 것으로 읽는다 |
 | `--team <이름>` | 같은 저장소의 다른 팀 (`.agent-mail-<이름>`). `--repo`가 여럿이면 쓸 수 없다 |
 | `--port <번호>` | 기본 7777 |
 | `--host <주소>` | 기본 127.0.0.1 (이 PC에서만 접속 가능) |

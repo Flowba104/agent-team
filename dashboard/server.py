@@ -7,6 +7,7 @@
   python3 dashboard/server.py                 # cwd에서 위로 올라가며 .agent-mail 을 찾음
   python3 dashboard/server.py --repo ~/proj   # 대상 프로젝트 지정
   python3 dashboard/server.py --repo ~/a --repo ~/b   # 여러 팀을 한 화면에서
+  python3 dashboard/server.py --scan ~/projects       # 폴더 아래 프로젝트를 자동으로 찾음
   python3 dashboard/server.py --team featureA # 같은 저장소의 다른 팀(.agent-mail-featureA)
 
 그다음 브라우저에서 http://localhost:7777 (WSL이면 Windows 브라우저에서 그대로 열림).
@@ -31,6 +32,7 @@ HERE = Path(__file__).resolve().parent
 BUSY_RE = re.compile(r"esc to interrupt|esc to cancel|working \(|thinking…|thinking\.\.\.", re.I)
 ACTIVE_SEC = 8          # 마지막 출력이 이 안이면 "작업 중"으로 본다
 TAIL_LINES = 40         # 카드에 실어 보낼 화면 줄 수
+SCAN_SEC = 10           # --scan 폴더를 다시 찾는 간격
 USAGE_TTL = 30          # usage.py 결과 캐시 (세션 로그를 통째로 읽어서 비쌈)
 
 
@@ -230,12 +232,12 @@ def capture(session):
 # ── usage.py 재사용 ──────────────────────────────────────────────────────────
 
 class Usage:
-    def __init__(self, repo, team, maildir):
+    def __init__(self, repo, team, maildir, script_dir=None):
         self.mod = None
         self.err = None
         self.cache = (0, None)
         self.lock = threading.Lock()
-        script_dir = repo / "scripts" / "agent-team"
+        script_dir = script_dir or repo / "scripts" / "agent-team"
         if not (script_dir / "usage.py").exists():
             self.err = "scripts/agent-team/usage.py 없음"
             return
@@ -374,6 +376,43 @@ def load_teams(repos, team):
     return teams
 
 
+def scan_teams(folders):
+    """폴더 아래 1~2단계 깊이의 프로젝트에 있는 메일함 -> [(repo, team, maildir)]"""
+    found = {}
+    for folder in folders:
+        for pattern in ("*/.agent-mail", "*/.agent-mail-?*", "*/*/.agent-mail", "*/*/.agent-mail-?*"):
+            for d in sorted(folder.glob(pattern)):
+                if os.path.isdir(d):
+                    repo = d.parent.resolve()   # 링크로 들어와도 같은 팀으로 본다 (_resolve.sh 와 같은 규칙)
+                    found[repo / d.name] = (repo, d.name.removeprefix(".agent-mail-") if d.name != ".agent-mail" else repo.name, repo / d.name)
+    return list(found.values())
+
+
+def refresh(teams, folders, fixed, clashes):
+    """teams를 찾은 결과에 맞춘다. 그대로 있는 팀의 항목은 건드리지 않고, fixed(--repo로 준 팀)는 빼지 않는다."""
+    found = scan_teams(folders)
+    maildirs = {t[2] for t in found}
+    for name in [n for n, t in teams.items() if n not in fixed and t[2] not in maildirs]:
+        print(f"팀 빠짐: {name} ({teams.pop(name)[2]})", flush=True)
+    for t in found:
+        if t[1] not in teams:
+            # 찾았다는 이유만으로 남의 폴더에 있는 코드를 실행하지 않는다. usage.py는 이 저장소 것을 쓴다
+            teams[t[1]] = (*t, Usage(*t, HERE.parent / "scripts" / "agent-team"))
+            print(f"팀 {t[1]} ({t[2]})", flush=True)
+        elif teams[t[1]][2] != t[2] and t[2] not in clashes:   # tmux 세션 이름도 겹쳐서 구분할 수 없다
+            clashes.add(t[2])
+            print(f"팀 이름이 겹쳐서 뺍니다: {t[1]} ({t[2]}, 이미 있는 팀: {teams[t[1]][2]})", file=sys.stderr, flush=True)
+
+
+def keep_scanning(*args):
+    while True:
+        time.sleep(SCAN_SEC)
+        try:
+            refresh(*args)
+        except Exception as e:   # 한 번 실패해도 다음 차례에 다시 찾는다
+            print(f"프로젝트 찾기 실패: {e!r}", file=sys.stderr, flush=True)
+
+
 # ── HTTP ─────────────────────────────────────────────────────────────────────
 
 PAGES = {"/": "index.html", "/index.html": "index.html", "/style.css": "style.css",
@@ -395,8 +434,8 @@ def static_file(path):
     return f if ok else None
 
 
-def make_handler(teams):
-    """teams: {팀 이름: (repo, team, maildir, usage)}"""
+def make_handler(live):
+    """live: {팀 이름: (repo, team, maildir, usage)}. --scan이면 실행 중에 바뀐다."""
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):
             pass
@@ -416,6 +455,7 @@ def make_handler(teams):
 
         def do_GET(self):
             path, query = urlsplit(self.path).path, parse_qs(urlsplit(self.path).query)
+            teams = dict(live)   # 요청을 처리하는 동안 목록이 바뀌지 않게
             if path == "/api/projects":
                 with ThreadPoolExecutor(8) as pool:   # 한도 조회가 느린 팀이 있어도 시간이 더해지지 않게
                     self.send_json(200, {"now": time.time(), "projects": list(pool.map(project, teams.values()))})
@@ -424,7 +464,7 @@ def make_handler(teams):
                 name = query.get("team", [None])[0]
                 if name is None and len(teams) > 1:
                     return self.send_json(400, {"error": "팀이 여러 개입니다. ?team=<이름>을 지정하세요."})
-                team = next(iter(teams.values())) if name is None else teams.get(name)
+                team = next(iter(teams.values()), None) if name is None else teams.get(name)
                 if team is None:
                     return self.send_json(404, {"error": f"없는 팀입니다: {name}"})
                 try:
@@ -445,15 +485,28 @@ def make_handler(teams):
 def main():
     ap = argparse.ArgumentParser(description="agent-team 웹 대시보드 (읽기 전용)")
     ap.add_argument("--repo", action="append", default=[], help="팀이 도는 프로젝트 경로. 여러 번 쓸 수 있다 (기본: cwd에서 위로 탐색)")
+    ap.add_argument("--scan", action="append", default=[], metavar="폴더",
+                    help=f"이 폴더 아래 2단계 깊이까지 프로젝트를 찾고 {SCAN_SEC}초마다 다시 찾는다. 여러 번 쓸 수 있다")
     ap.add_argument("--team", help="팀 이름 (기본: 저장소 폴더명)")
     ap.add_argument("--port", type=int, default=int(os.environ.get("DASH_PORT", 7777)))
     ap.add_argument("--host", default="127.0.0.1", help="기본은 이 PC에서만 접속 가능")
     args = ap.parse_args()
 
-    teams = {name: (*t, Usage(*t)) for name, t in load_teams(args.repo, args.team).items()}
+    folders = [Path(f).expanduser().resolve() for f in args.scan]
+    for f in folders:
+        if not f.is_dir():
+            sys.exit(f"--scan 폴더가 없습니다: {f}")
+    if folders and args.team and not args.repo:
+        sys.exit("--team 은 --repo 가 하나일 때만 쓸 수 있습니다.")
+    found = load_teams(args.repo, args.team) if args.repo or not folders else {}
+    teams = {name: (*t, Usage(*t)) for name, t in found.items()}
     srv = ThreadingHTTPServer((args.host, args.port), make_handler(teams))
     for _, team, maildir, _ in teams.values():
         print(f"팀 {team} ({maildir})")
+    if folders:
+        scan = (teams, folders, set(teams), set())
+        refresh(*scan)
+        threading.Thread(target=keep_scanning, args=scan, daemon=True).start()
     print(f"대시보드: http://localhost:{args.port}   (Ctrl-C로 종료)")
     try:
         srv.serve_forever()

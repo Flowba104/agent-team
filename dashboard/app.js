@@ -362,7 +362,7 @@ function render() {
     return;
   }
   const d = last;
-  if (!detail) { put("project", d.projects.map(projectHTML).join("")); return; }
+  if (!detail) { put("project", d.projects.map(projectHTML).join("") || `<div class="empty">아직 찾은 프로젝트가 없습니다</div>`); return; }
   put("detail-head", headHTML(d));
   put("stats", statsHTML(d));
   put("alerts", alertsHTML(d));
