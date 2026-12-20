@@ -1,10 +1,14 @@
+/* 라틴은 Inter, 한글은 Pretendard, 코드와 터미널은 JetBrains Mono */
+@font-face { font-family: "Pretendard"; src: url(/vendor/fonts/PretendardVariable.woff2) format("woff2"); font-weight: 45 920; font-display: swap; }
+@font-face { font-family: "Inter"; src: url(/vendor/fonts/InterVariable.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "JetBrains Mono"; src: url(/vendor/fonts/JetBrainsMono-Regular.woff2) format("woff2"); font-weight: 400; font-display: swap; }
 :root {
   color-scheme: dark;
   /* 기본 색은 static/design-tokens.css. 여기는 거기 없는 것만 */
   --surface-2: #252e41; --deep: #151e2e; --accent: var(--project-blue-accent);
   --busy: var(--cyan); --ok: #92dcc6; --wait: #f0c878; --fail: #f3a26d; --bad: #ff8a8a; --off: #6f7b92;
-  --mono: ui-monospace, "JetBrains Mono", "D2Coding", Consolas, monospace;
-  font: 14px/1.55 var(--font-family);
+  --mono: "JetBrains Mono", "D2Coding", Consolas, "Pretendard", monospace;
+  font: 14px/1.55 Inter, var(--font-family);
 }
 .p-blue { --start: var(--project-blue-start); --end: var(--project-blue-end); --accent: var(--project-blue-accent); }
 .p-purple { --start: var(--project-purple-start); --end: var(--project-purple-end); --accent: var(--project-purple-accent); }
