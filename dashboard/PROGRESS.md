@@ -7,8 +7,10 @@
 | 1. 디자인, 메일 스레드 탭, 상단 상태, 오른쪽 패널 | 완료 |
 | 1-2. 디자인 에셋(`static/`), 이름으로 정해지는 프로젝트 색 | 완료 |
 | 2. 메일 본문 Markdown, 표, 코드, 수식 (`render.js`) | 완료 |
-| 3. mermaid, chart (`render.js`), `ROLE_RULES.md` 초안 | 완료 |
+| 3. mermaid, chart (`render.js`), `ROLE_RULES.md` | 완료 |
 | 4. 여러 팀 홈 화면 (`--repo` 여러 번, `/api/projects`, `/api/state?team=`) | 완료 |
+| 5. 폰트, 토큰 색, MSG 번호 정리, 모바일 폭 (#6) | 일부 완료. 요구사항 섹션 1~7 본문을 받지 못해 이슈를 열어 둠 |
+| 6. 메일 본문 형식 규칙을 `agent-mail-template/roles/`에 반영 (#2) | 템플릿 완료. 이미 깔린 프로젝트는 확인 뒤 반영 |
 
 ## 데이터 매핑
 
@@ -45,7 +47,8 @@
 - 3단계: `/api/state`에 mermaid, chart 블록 원문이 그대로 담기고 페이지, `vendor/`, `static/` 파일이 모두 200, `/vendor/../server.py`는 404
 - `node dashboard/test_render.js`: Markdown, 미리보기, chart 검증
 - 4단계: 팀 두 개를 띄우고 Chromium으로 홈, 팀 전환(늦게 온 응답 포함), 미리보기, 패널 폭 조절, 모바일 폭 확인
+- 5: 가짜 팀으로 1440, 1024, 390px 화면을 찍어 확인 (`dashboard/screenshots/`, 커밋하지 않음)
 
 ## 남은 일
 
-GitHub 이슈로 관리한다: #2 `ROLE_RULES.md` 반영, #4 메시지 입력 (`#panel-foot`).
+GitHub 이슈로 관리한다: #2 이미 깔린 프로젝트의 role 반영, #4 메시지 입력 (`#panel-foot`), #6 요구사항 섹션 1~7.
