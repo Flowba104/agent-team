@@ -28,17 +28,19 @@ HERE = Path(__file__).resolve().parent
 
 if __package__:
     from .core.limits import BACKOFF, LIMITS, LIMITS_TTL, USAGE_TTL, Limits, Usage, rate_limited, retry_after
+    from .modules import repo as repo_module
     from .modules.agent_team import (
         ACTIVE_SEC, ATTN_RE, BUSY_RE, FIELD_RE, MSG_RE, RELAY_RE, SCAN_SEC, TAIL_LINES,
-        agent_state, build_threads, capture, epoch, find_repo, keep_scanning, load_teams,
+        agent_state, build_threads, capture, epoch, find_repo, keep_scanning, load_teams, overview,
         parse_agents, parse_attn, parse_context, parse_inbox, parse_relay, project, read,
         refresh, resolve, scan_teams, snapshot, tmux, tmux_sessions,
     )
 else:
     from core.limits import BACKOFF, LIMITS, LIMITS_TTL, USAGE_TTL, Limits, Usage, rate_limited, retry_after
+    from modules import repo as repo_module
     from modules.agent_team import (
         ACTIVE_SEC, ATTN_RE, BUSY_RE, FIELD_RE, MSG_RE, RELAY_RE, SCAN_SEC, TAIL_LINES,
-        agent_state, build_threads, capture, epoch, find_repo, keep_scanning, load_teams,
+        agent_state, build_threads, capture, epoch, find_repo, keep_scanning, load_teams, overview,
         parse_agents, parse_attn, parse_context, parse_inbox, parse_relay, project, read,
         refresh, resolve, scan_teams, snapshot, tmux, tmux_sessions,
     )
@@ -47,7 +49,9 @@ else:
 
 PAGES = {"/": "index.html", "/index.html": "index.html", "/style.css": "style.css",
          "/app.js": "app.js", "/render.js": "render.js", "/report.js": "report.js",
-         "/views/agent-team.js": "views/agent-team.js"}
+         "/views/agent-team.js": "views/agent-team.js", "/views/overview.js": "views/overview.js",
+         "/views/settings.js": "views/settings.js"}
+ISSUES = repo_module.IssueCache()
 SAMPLES = HERE / "design-ref" / "report-samples"
 SAMPLE_NAMES = ("progress", "bottleneck", "invalid", "healthy", "stalled", "parallel")
 CTYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
@@ -67,8 +71,10 @@ def static_file(path):
     return f if ok else None
 
 
-def make_handler(live):
+def make_handler(live, issue_cache=None):
     """live: {팀 이름: (repo, team, maildir, usage)}. --scan이면 실행 중에 바뀐다."""
+    if issue_cache is None:
+        issue_cache = ISSUES
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):
             pass
@@ -135,6 +141,42 @@ def make_handler(live):
                 with ThreadPoolExecutor(8) as pool:   # 한도 조회가 느린 팀이 있어도 시간이 더해지지 않게
                     self.send_json(200, {"now": time.time(), "projects": list(pool.map(project, teams.values()))})
                 return
+            if path == "/api/settings":
+                projects = [{"team": name, "repo": str(team[0]), "maildir": str(team[2])}
+                            for name, team in teams.items()]
+                self.send_json(200, {"projects": projects})
+                return
+            if path == "/api/overview":
+                def local(team):
+                    try:
+                        return overview(team)
+                    except Exception as e:
+                        return {"team": team[1], "repo": str(team[0]), "error": repr(e),
+                                "attention": [], "threads": [], "agents": []}
+                with ThreadPoolExecutor(max_workers=max(1, min(8, len(teams)))) as pool:
+                    cards = list(pool.map(local, teams.values()))
+                data = {"now": time.time(), "teams": cards}
+                for key in ("attention", "threads", "agents"):
+                    data[key] = [{**item, "team": card["team"], "repo": card["repo"]}
+                                 for card in cards for item in card[key]]
+                self.send_json(200, data)
+                return
+            if path == "/api/issues":
+                groups = {}
+                for name, team in teams.items():
+                    repo = Path(team[0]).resolve()
+                    group = groups.setdefault(str(repo), {"repo": str(repo), "teams": [], "path": repo})
+                    group["teams"].append(name)
+                def issues(group):
+                    try:
+                        result = issue_cache.get(group["path"])
+                        return {"repo": group["repo"], "teams": group["teams"], **result}
+                    except Exception as e:
+                        return {"repo": group["repo"], "teams": group["teams"], "issues": [], "error": repr(e)}
+                with ThreadPoolExecutor(max_workers=max(1, min(8, len(groups)))) as pool:
+                    results = list(pool.map(issues, groups.values()))
+                self.send_json(200, {"repositories": results})
+                return
             if path == "/api/state":
                 name = query.get("team", [None])[0]
                 if name is None and len(teams) > 1:
@@ -143,7 +185,7 @@ def make_handler(live):
                 if team is None:
                     return self.send_json(404, {"error": f"없는 팀입니다: {name}"})
                 try:
-                    data = snapshot(*team)
+                    data = snapshot(*team, thread_id=query.get("thread", [None])[0])
                 except Exception as e:
                     return self.send_json(500, {"error": repr(e)})
                 self.send_json(200, data)

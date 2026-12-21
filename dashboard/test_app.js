@@ -1,7 +1,24 @@
 // node dashboard/test_app.js  (DOM이 필요 없는 부분만 확인한다)
 const assert = require("assert");
 global.Rich = require("./render.js");
-const { ui, blocked, reasonText, shortTime, statsHTML, VIEWS } = require("./app.js");
+const { ui, blocked, reasonText, shortTime, statsHTML, VIEWS, parseRoute, projectHref } = require("./app.js");
+const Overview = require("./views/overview.js");
+
+assert.deepStrictEqual(parseRoute("#/p/alpha?view=mail&thread=MSG-0061"), {
+  page: "project", team: "alpha", view: "mail", thread: "MSG-0061", agent: null,
+});
+assert.deepStrictEqual(parseRoute("#team=베타%201"), {
+  page: "project", team: "베타 1", view: "mail", thread: null, agent: null,
+});
+assert.strictEqual(projectHref("Team #1"), "#/p/Team%20%231");
+assert.strictEqual(projectHref("Team #1", { view: "mail", thread: "MSG-0061" }), "#/p/Team%20%231?view=mail&thread=MSG-0061");
+assert.strictEqual(Overview.linkFor({ kind: "thread", team: "Team #1", id: "MSG-0061" }), "#/p/Team%20%231?view=mail&thread=MSG-0061");
+assert.strictEqual(Overview.linkFor({ kind: "attention", team: "Team #1", id: "MSG-0062", thread: "MSG-0061" }), "#/p/Team%20%231?view=mail&thread=MSG-0061");
+assert.strictEqual(Overview.linkFor({ kind: "agent", team: "Team #1", id: "code1" }), "#/p/Team%20%231?view=graph&agent=code1");
+assert.deepStrictEqual(Overview.issueRows({ repositories: [
+  { repo: "/one", teams: ["alpha"], issues: [{ number: 1, title: "결정", url: "https://github.com/a/b/issues/1" }], error: null },
+  { repo: "/two", teams: ["beta"], issues: [], error: "gh 권한 없음" },
+] }).map(x => x.kind), ["issue", "error"]);
 
 const mail = (id, from, to, o = {}) => ({ id, from, to, subject: "제목", body: "본문", time: "2026-12-20 10:00", last: "2026-12-20 10:00",
   ts: 1000, attn: [], delivery: [], replies: [], missing: to, status: "open", ...o });

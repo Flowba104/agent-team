@@ -223,6 +223,8 @@ def agent_state(a, sess_act, lines, pending, limits, now):
     if any(w.get("pct", 0) >= 100 for w in lim.get("windows", [])):
         return "limit", "한도 소진"
     tail_txt = "\n".join(lines[-6:])
+    if a["cli"] == "codex" and codex_approval(lines):
+        return "waiting", "직접 확인 필요"
     if a["cli"] == "claude":
         if WORK_RE.search(tail_txt):
             return "busy", "작업 중"
@@ -245,7 +247,22 @@ def agent_state(a, sess_act, lines, pending, limits, now):
     return "idle", "쉬는 중"
 
 
-def snapshot(repo, team, maildir, usage):
+def codex_approval(lines):
+    """Recognize Codex's explicit command approval screen, not a bare input prompt."""
+    screen = lines[-TAIL_LINES:]
+    title_at = next((i for i in range(len(screen) - 1, -1, -1)
+                     if re.search(r"(?:Would you like to run (?:the following )?command|Do you want to allow this command|Allow this command\?)", screen[i], re.I)), None)
+    if title_at is None:
+        return False
+    tail = screen[title_at + 1:]
+    option_at = next((i for i, line in enumerate(tail)
+                      if re.match(r"^[ \t ]*(?:❯[ \t ]*)?\d+[.)][ \t ]*(?:yes|allow|no|reject)\b", line, re.I)), None)
+    footer_at = next((i for i, line in enumerate(tail) if re.search(r"(?:esc to cancel|enter to confirm|press enter.*confirm)", line, re.I)), None)
+    return (option_at is not None and footer_at is not None and footer_at > option_at
+            and not any(line.strip() for line in tail[footer_at + 1:]))
+
+
+def snapshot(repo, team, maildir, usage, thread_id=None):
     now = time.time()
     agents = parse_agents(read(maildir / "agents.conf"))
     msgs = parse_inbox(read(maildir / "inbox.md"))
@@ -257,6 +274,10 @@ def snapshot(repo, team, maildir, usage):
     threads = build_threads(msgs)
     # 오래된 스레드는 자르되, 직접 확인이 필요한 것은 잘리지 않게 남긴다
     shown = threads[:60] + [t for t in threads[60:] if any(m["attn"] for m in [t, *t["replies"]])]
+    if thread_id:
+        selected = next((t for t in threads if t["id"] == thread_id or any(m["id"] == thread_id for m in t["replies"])), None)
+        if selected is not None and selected not in shown:
+            shown.append(selected)
     sessions = tmux_sessions()
     u = usage.get()
     limits = u.get("limits", {}) if isinstance(u, dict) else {}
@@ -291,6 +312,40 @@ def snapshot(repo, team, maildir, usage):
         "handoff": handoff[:2] if len(handoff) >= 2 else None,
         "usage": u,
     }
+
+
+def overview(team_info):
+    """Return compact local attention data; deliberately does not call Usage.get()."""
+    repo, team, maildir = team_info[:3]
+    msgs = parse_inbox(read(maildir / "inbox.md"))
+    threads = build_threads(msgs)
+    attention = []
+    message_ids = {message["id"] for message in msgs}
+    thread_by_message = {message["id"]: thread["id"] for thread in threads for message in [thread, *thread["replies"]]}
+    for line_no, line in enumerate(read(maildir / "NEEDS_ATTN").splitlines()):
+        if not line.strip():
+            continue
+        match = ATTN_RE.match(line)
+        message_id = match.group(1) if match and match.group(1) in message_ids else None
+        attention.append({"key": str(line_no), "id": message_id,
+                          "thread": thread_by_message.get(message_id), "text": line})
+    open_threads = [{"id": t["id"], "subject": t["subject"] or "(제목 없음)",
+                     "to": t["missing"], "time": t["time"]}
+                    for t in threads if t["status"] == "open"]
+
+    now = time.time()
+    sessions = tmux_sessions()
+    human = []
+    for a in parse_agents(read(maildir / "agents.conf")):
+        sess = f"{team}/{a['name']}"
+        act = sessions.get(sess)
+        lines = capture(sess) if act is not None else []
+        pending = [{"id": t["id"], "subject": t["subject"]} for t in threads if a["name"] in t["missing"]]
+        state, label = agent_state(a, act, lines, pending, {}, now)
+        if state != "waiting" or label != "직접 확인 필요":
+            continue
+        human.append({"name": a["name"], "cli": a["cli"], "label": label})
+    return {"team": team, "repo": str(repo), "attention": attention, "threads": open_threads, "agents": human}
 
 
 def project(team):

@@ -56,6 +56,13 @@
 - 7: 가짜 홈 폴더와 분리된 tmux 소켓으로 `run.sh`의 교체 실행, 다른 프로그램이 쓰는 포트 거절, Chromium에서 새로고침 없이 카드가 늘고 주는 것 확인
 - 8: `node dashboard/test_report.js` (report-invalid.json의 expected 중 렌더러 몫: x1, x2, x3, x8, x9, x10. x4~x7은 3단계 검증기). 가짜 팀으로 세 샘플을 1440, 1024, 390px로 찍어 가로 넘침, 콘솔 오류, 근거 칩에서 패널 열기 확인
 
+## 2026-12-22 Control Center
+
+- [#13 C2](https://github.com/Flowba104/agent-team/issues/13): Overview, 프로젝트 사이드바, Usage 자리, 읽기 전용 Settings를 연결했다. 기존 팀 화면은 `#/p/<팀>`과 기존 `#team=<팀>` 주소에서 열린다.
+- Overview는 직접 확인, 답장 대기, 사람 확인이 필요한 에이전트, 각 저장소의 열린 `결정 필요` 이슈를 표시한다. GitHub 결과는 저장소별로 60초 캐시하며, 조회가 늦거나 실패해도 로컬 항목을 표시한다.
+- 테스트 4개와 `git diff --check`가 통과했다. 임시 팀으로 Chromium 1440·1024·390px에서 메일·에이전트 패널, 새로고침, Settings, 키보드 탐색, 가로 넘침과 콘솔 오류를 확인했다. 검수 이미지는 #13에 첨부했다.
+- Settings는 `--repo`와 `--scan`의 현재 팀 목록을 사용한다. 별도 프로젝트 등록 파일 도입 여부는 [#14 결정 필요](https://github.com/Flowba104/agent-team/issues/14)에 남겼다.
+
 ## 남은 일
 
 GitHub 이슈로 관리한다: #4 메시지 입력 (`#panel-foot`).

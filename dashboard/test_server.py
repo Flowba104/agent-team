@@ -3,8 +3,10 @@
 import json
 import os
 import shutil
+import subprocess
 import tempfile
 import threading
+import time
 import types
 import urllib.error
 import urllib.parse
@@ -13,6 +15,8 @@ from pathlib import Path
 
 import server
 import core.limits as limit_module
+import modules.agent_team as agent_team
+import modules.repo as repo_module
 
 RELAY = """[2026-01-02 03:04:05] watch.py 시작
 [2026-01-02 03:04:06] MSG-0001 -> =team/code1: 알림 전송 (depth=0)
@@ -54,7 +58,68 @@ assert server.agent_state({"cli": "codex"}, 99, ["❯ "], [], {}, 100) == ("busy
 assert server.agent_state({"cli": "claude"}, None, [], [], {}, 100) == ("off", "꺼짐")
 assert server.agent_state({"cli": "claude"}, 99, [], [], {"claude": {"windows": [{"pct": 100}]}}, 100) == ("limit", "한도 소진")
 
+codex_approval = ["Would you like to run the following command?", "$ git status", "", "❯ 1. Yes, proceed", "  2. No, and tell Codex what to do differently", "Esc to cancel"]
+assert agent_team.codex_approval(codex_approval)
+assert server.agent_state({"cli": "codex"}, 99, codex_approval, [], {}, 100) == ("waiting", "직접 확인 필요")
+assert not agent_team.codex_approval(["Would you like to run the following command?", "$ git status", "❯ "])
+assert not agent_team.codex_approval(["Would you like to run the following command?", "1. Yes", "Esc to cancel", "Command finished", "❯ "])
+assert not agent_team.codex_approval(["❯ ", "  bypass approvals on"])
+
+clock, calls = [0.0], []
+issues_json = json.dumps([
+    {"number": 13, "title": "결정이 필요한 변경", "url": "https://github.com/acme/demo/issues/13", "labels": [{"name": "결정 필요"}]},
+    {"number": 14, "title": "외부 링크 제외", "url": "https://example.com/issues/14", "labels": [{"name": "결정 필요"}]},
+    {"number": 15, "title": "일반 이슈 제외", "url": "https://github.com/acme/demo/issues/15", "labels": [{"name": "bug"}]},
+    {"number": 16, "title": "잘못된 포트 제외", "url": "https://github.com:bad/acme/demo/issues/16", "labels": [{"name": "결정 필요"}]},
+])
+
+def gh_ok(argv, *, cwd, timeout, text, capture_output):
+    calls.append((argv, cwd, timeout))
+    return subprocess.CompletedProcess(argv, 0, issues_json, "")
+
+repo_clock = repo_module.IssueCache(run=gh_ok, clock=lambda: clock[0])
+got = repo_clock.get(Path("/tmp/demo"))
+assert [i["number"] for i in got["issues"]] == [13] and got["error"] is None, got
+assert repo_clock.get(Path("/tmp/demo")) == got and len(calls) == 1
+assert "--state" in calls[0][0] and "open" in calls[0][0] and "결정 필요" in calls[0][0]
+assert calls[0][1] == str(Path("/tmp/demo").resolve()) and calls[0][2] == 8
+clock[0] = 60
+repo_clock.get(Path("/tmp/demo"))
+assert len(calls) == 2
+
+empty_calls = []
+def gh_empty(argv, **kwargs):
+    empty_calls.append(argv)
+    return subprocess.CompletedProcess(argv, 0, "[]", "")
+
+empty_cache = repo_module.IssueCache(run=gh_empty, clock=lambda: clock[0])
+assert empty_cache.get(Path("/tmp/empty")) == {"issues": [], "error": None}
+assert empty_cache.get(Path("/tmp/empty")) == {"issues": [], "error": None} and len(empty_calls) == 1
+
+concurrent_calls = []
+def gh_slow(argv, **kwargs):
+    concurrent_calls.append(argv)
+    time.sleep(0.02)
+    return subprocess.CompletedProcess(argv, 0, "[]", "")
+
+concurrent_cache = repo_module.IssueCache(run=gh_slow)
+workers = [threading.Thread(target=concurrent_cache.get, args=(Path("/tmp/shared"),)) for _ in range(6)]
+for worker in workers: worker.start()
+for worker in workers: worker.join()
+assert len(concurrent_calls) == 1
+
+failure_calls = []
+def gh_fail(argv, **kwargs):
+    failure_calls.append(argv)
+    return subprocess.CompletedProcess(argv, 1, "", "authentication required")
+
+failed_cache = repo_module.IssueCache(run=gh_fail, clock=lambda: clock[0])
+failed = failed_cache.get(Path("/tmp/no-auth"))
+assert failed["error"] and failed_cache.get(Path("/tmp/no-auth")) == failed and len(failure_calls) == 1
+
 assert server.static_file("/") == server.HERE / "index.html"
+assert server.static_file("/views/overview.js") == server.HERE / "views/overview.js"
+assert server.static_file("/views/settings.js") == server.HERE / "views/settings.js"
 assert server.static_file("/static/icons/mail.svg") == server.HERE / "static/icons/mail.svg"
 for bad in ("/static", "/static/../server.py", "/server.py", "/vendor", "/vendor/../server.py", "/vendor/../app.js", "/../README.md", "//etc/passwd", "/design-ref/ui-reference/app.js"):
     assert server.static_file(bad) is None, bad
@@ -151,8 +216,8 @@ with tempfile.TemporaryDirectory() as tmp:
     mods = [server.Usage(*t).mod for t in teams.values()]
     assert [m.CACHE.parent.parent for m in mods] == [m.REPO_ROOT for m in mods] == [Path(r) for r in repos]
 
-    def serve(teams):
-        srv = server.ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler({k: (*t, NoUsage()) for k, t in teams.items()}))
+    def serve(teams, issue_cache=None):
+        srv = server.ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler({k: (*t, NoUsage()) for k, t in teams.items()}, issue_cache))
         threading.Thread(target=srv.serve_forever, daemon=True).start()
 
         def get(path):
@@ -171,6 +236,37 @@ with tempfile.TemporaryDirectory() as tmp:
     assert [t["subject"] for t in a["threads"]] == ["A의 일"] and [t["subject"] for t in b["threads"]] == ["B의 일"]
     assert a["threads"][0]["attn"] == ["이유"] and b["threads"][0]["attn"] == [] and b["needs_attn"] == []
     assert get("/api/state")[0] == 400 and get("/api/state?team=ghost")[0] == 404
+    (Path(repos[1]) / ".agent-mail/NEEDS_ATTN").write_text("NEW malformed check line\n")
+    overview = get("/api/overview")[1]
+    assert [x["team"] for x in overview["teams"]] == ["alpha", "베타 1"]
+    assert [(x["team"], x["id"], x["text"]) for x in overview["attention"]] == [("alpha", "MSG-0001", "MSG-0001: 이유"), ("베타 1", None, "NEW malformed check line")]
+    assert [(x["team"], x["to"], x["subject"]) for x in overview["threads"]] == [("alpha", ["code1"], "A의 일"), ("베타 1", ["code1"], "B의 일")]
+    assert "본문" not in json.dumps(overview) and '"tail"' not in json.dumps(overview)
+    assert len({f"{item['team']}:{item['key']}" for item in overview["attention"]}) == 2
+    old_overview = server.overview
+    def fails_for_beta(team):
+        if team[1] == "베타 1": raise OSError("fixture read failed")
+        return old_overview(team)
+    server.overview = fails_for_beta
+    try:
+        isolated = get("/api/overview")[1]
+        assert [x["team"] for x in isolated["teams"] if not x.get("error")] == ["alpha"]
+        assert next(x for x in isolated["teams"] if x["team"] == "베타 1")["error"]
+    finally:
+        server.overview = old_overview
+    settings = get("/api/settings")[1]
+    assert [(x["team"], x["repo"]) for x in settings["projects"]] == [("alpha", repos[0]), ("베타 1", repos[1])]
+
+    class FakeIssues:
+        def __init__(self): self.calls = []
+        def get(self, repo):
+            self.calls.append(str(repo))
+            return {"issues": [{"number": 31, "title": "결정", "url": "https://github.com/a/b/issues/31"}], "error": None}
+    fake_issues = FakeIssues()
+    same_repo = serve({"alpha": teams["alpha"], "alpha-alt": teams["alpha"]}, fake_issues)
+    issue_data = same_repo("/api/issues")[1]["repositories"]
+    assert len(issue_data) == 1 and issue_data[0]["teams"] == ["alpha", "alpha-alt"] and len(fake_issues.calls) == 1
+    (Path(repos[1]) / ".agent-mail/NEEDS_ATTN").unlink()
 
     # 보고서 샘플 스트림: sample, status, 블록을 순서대로, done. 모르는 샘플 이름은 404 (파일 경로로 쓰지 않는다)
     assert get("/api/report/stream?sample=../datasets")[0] == 404
@@ -229,4 +325,39 @@ with tempfile.TemporaryDirectory() as tmp:
     assert state("alpha") == (["이름이 겹침"], 0)
     server.refresh(live, [], {"베타 1"}, set())   # --repo로 준 팀은 빼지 않는다
     assert list(live) == ["베타 1"]
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    maildir = root / ".agent-mail"
+    maildir.mkdir()
+    (maildir / "agents.conf").write_text("")
+    (maildir / "inbox.md").write_text("".join(
+        f"## MSG-{i:04d}\nFrom: main-gpt\nTo: code1\nSubject: Request {i}\nTime: 2026-12-21 08:00\n\nPrivate body {i}\n\n---\n"
+        for i in range(1, 62)))
+    old_sessions = agent_team.tmux_sessions
+    agent_team.tmux_sessions = lambda: {}
+    try:
+        usage = types.SimpleNamespace(get=lambda: {})
+        normal = agent_team.snapshot(root, root.name, maildir, usage)
+        linked = agent_team.snapshot(root, root.name, maildir, usage, "MSG-0061")
+        assert "MSG-0061" not in {thread["id"] for thread in normal["threads"]}
+        assert "MSG-0061" in {thread["id"] for thread in linked["threads"]}
+    finally:
+        agent_team.tmux_sessions = old_sessions
+
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    maildir = root / ".agent-mail"
+    maildir.mkdir()
+    (maildir / "agents.conf").write_text("")
+    (maildir / "inbox.md").write_text(
+        "## MSG-0001\nFrom: main-gpt\nTo: code1\nSubject: Check\nTime: 2026-12-21 08:00\n\nBody\n\n---\n"
+        "## MSG-0002\nFrom: code1\nTo: main-gpt\nReply-To: MSG-0001\nSubject: Reply\nTime: 2026-12-21 08:01\n\nBody\n\n---\n")
+    (maildir / "NEEDS_ATTN").write_text("MSG-0002: needs human\n")
+    old_sessions = agent_team.tmux_sessions
+    agent_team.tmux_sessions = lambda: {}
+    try:
+        local = agent_team.overview((root, root.name, maildir))
+        assert local["attention"] == [{"key": "0", "id": "MSG-0002", "thread": "MSG-0001", "text": "MSG-0002: needs human"}]
+    finally:
+        agent_team.tmux_sessions = old_sessions
 print("ok")

@@ -87,7 +87,7 @@ function limitItems(d) {
 // ── HTML 조각 ────────────────────────────────────────────────────────────────
 
 function projectHTML(p) {
-  return `<a class="project-card p-${projectColor(p.team)}" href="#team=${encodeURIComponent(p.team)}">
+  return `<a class="project-card p-${projectColor(p.team)}" href="#/p/${encodeURIComponent(p.team)}">
     ${symbol(p.team)}
     <h3>${esc(p.team)}</h3><p class="clip">${esc(p.repo)}</p>
     <div class="card-bottom">${p.error ? `<span>상태를 읽지 못함: ${esc(p.error)}</span>` : `<span>에이전트 ${p.agents}명</span><span>작업 중 ${p.busy}명</span>
@@ -96,7 +96,7 @@ function projectHTML(p) {
 }
 
 function headHTML(d) {
-  return `<div class="clip"><a class="crumb" href="#">${icon("left")}프로젝트</a><div class="line">${symbol(d.team)}<h1 class="clip">${esc(d.team)}</h1></div><small>${esc(d.repo)}</small></div>`;
+  return `<div class="clip"><a class="crumb" href="#/overview">${icon("left")}프로젝트</a><div class="line">${symbol(d.team)}<h1 class="clip">${esc(d.team)}</h1></div><small>${esc(d.repo)}</small></div>`;
 }
 
 // CLI 하나가 한 줄. 80%를 넘으면 그 한도를 같이 쓰는 에이전트로 바로 갈 수 있게 한다.
@@ -372,7 +372,10 @@ function render(last, conn, team) {
   if (!last) {
     // 앞에 보던 팀의 내용이 남지 않게 비운다
     for (const id of ["detail-head", "stats", "alerts", "agents", "tabs"]) put(id, "");
-    renderPanel(null);
+    // hash로 지정된 패널 선택은 보존하고, 응답이 도착하면 그때 내용을 만든다.
+    $("panel").hidden = true;
+    $("columns").classList.remove("open");
+    panelKey = null;
     put(detail ? "view" : "project", `<div class="empty">${esc(text)}</div>`);
     return;
   }

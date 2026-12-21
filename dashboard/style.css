@@ -52,6 +52,55 @@ body.detail .topbar, body.detail main { max-width: 1640px; }
 .conn.lost .dot, .conn.error .dot { background: var(--bad); }
 body.stale main { opacity: .6; }
 
+/* App Shell navigation and compact Overview */
+.app-shell { min-height: 100vh; display: grid; grid-template-columns: 224px minmax(0, 1fr); }
+.sidebar { position: sticky; top: 0; height: 100vh; overflow-y: auto; padding: 18px 12px; background: var(--surface); border-right: 1px solid var(--border); }
+.sidebar-label { padding: 4px 12px 18px; color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .12em; }
+.primary-nav { min-height: calc(100% - 38px); display: flex; flex-direction: column; gap: 5px; }
+.nav-item { min-height: 44px; display: flex; align-items: center; gap: 9px; padding: 8px 12px; border-radius: 8px; color: var(--muted); text-decoration: none; font-size: 14px; transition: background .18s, color .18s; }
+.nav-item:hover { background: var(--raised); color: var(--text); }
+.nav-item[aria-current="page"] { background: var(--project-blue-start); color: var(--accent); font-weight: 600; }
+.nav-group { margin-top: 18px; }
+.nav-group h2 { margin: 0 12px 6px; color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .07em; }
+.nav-projects { list-style: none; margin: 0; padding: 0; }
+.nav-project { width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-project::before { content: ""; width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--project-blue-accent); }
+.nav-placeholder { justify-content: space-between; color: var(--muted); opacity: .72; cursor: default; }
+.nav-placeholder small { font-size: 11px; }
+.nav-bottom { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--border); }
+.shell-main { min-width: 0; }
+.shell-main > .topbar { width: 100%; max-width: 1180px; margin: 0 auto; border-bottom: 1px solid var(--border); }
+.nav-toggle { display: none; min-width: 44px; min-height: 44px; padding: 0 10px; border-radius: 8px; color: var(--text); }
+.nav-toggle:hover { background: var(--raised); }
+.skip-link { position: fixed; z-index: 30; top: 8px; left: 8px; transform: translateY(-150%); padding: 8px 12px; border-radius: 7px; background: var(--surface); color: var(--text); }
+.skip-link:focus { transform: translateY(0); }
+.overview-page, .settings-page { padding-top: 22px; }
+.page-head { display: flex; align-items: end; justify-content: space-between; gap: 16px; margin: 0 0 14px; }
+.page-head h1 { font-size: 21px; line-height: 1.35; letter-spacing: -.35px; }
+.page-head p { margin-top: 2px; color: var(--muted); font-size: 13px; }
+.page-head > small { flex: none; }
+.overview-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 34px; }
+.overview-section { min-width: 0; }
+.overview-section h2, .settings-section h2 { display: flex; align-items: baseline; gap: 8px; margin: 14px 0 2px; padding-bottom: 7px; border-bottom: 1px solid var(--border); font-size: 15px; }
+.overview-section h2 span { color: var(--muted); font-size: 12px; font-weight: 500; }
+.overview-list, .settings-projects { list-style: none; margin: 0; padding: 0; }
+.overview-list > li { border-bottom: 1px solid var(--border); }
+.overview-list a { display: grid; gap: 1px; padding: 8px 4px; color: var(--text); text-decoration: none; overflow-wrap: anywhere; }
+.overview-list a:hover { background: var(--raised); }
+.overview-list a b { color: var(--accent); font-size: 12px; font-weight: 600; }
+.overview-list a span { font-size: 13px; line-height: 1.45; }
+.overview-list > li > span { display: grid; gap: 1px; padding: 8px 4px; font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.overview-list > li > span b { color: var(--bad); font-size: 12px; }
+.overview-list > li.overview-empty { padding: 9px 4px; color: var(--muted); font-size: 13px; }
+.overview-warnings { margin: 0 0 6px; padding: 0; list-style: none; color: var(--bad); font-size: 12px; }
+.overview-warnings:empty { display: none; }
+.settings-section { max-width: 900px; }
+.settings-projects > li { padding: 10px 4px; border-bottom: 1px solid var(--border); }
+.settings-projects > li > div { display: grid; gap: 1px; min-width: 0; }
+.settings-projects b { font-size: 14px; }
+.settings-projects small { overflow-wrap: anywhere; font: 12px/1.5 var(--mono); }
+.settings-empty { color: var(--muted); font-size: 13px; }
+
 /* 홈 */
 .hero { height: 112px; padding: 0 30px; display: flex; align-items: center; border-radius: var(--banner-radius); background: url(/static/brand/banner-background.svg) right center/cover; }
 .hero h1 { font-size: 28px; letter-spacing: -1px; }
@@ -311,6 +360,19 @@ button.stat > b { font-size: 20px; line-height: 1.3; }
 }
 @media (max-width: 650px) {
   .topbar, main { padding-left: 16px; padding-right: 16px; }
+  .app-shell { display: block; }
+  .sidebar { display: none; position: absolute; z-index: 15; top: 58px; left: 0; width: min(84vw, 290px); height: calc(100vh - 58px); box-shadow: 8px 12px 28px color-mix(in srgb, var(--background), transparent 35%); }
+  .app-shell.nav-open .sidebar { display: block; }
+  .shell-main > .topbar { height: 58px; gap: 8px; }
+  .nav-toggle { display: inline-flex; align-items: center; justify-content: center; flex: none; }
+  .brand { margin-right: auto; }
+  .brand img { height: 30px; }
+  .conn { max-width: 42%; font-size: 11px; }
+  .overview-page, .settings-page { padding-top: 18px; }
+  .page-head { align-items: start; }
+  .page-head > small { text-align: right; }
+  .overview-grid { grid-template-columns: minmax(0, 1fr); gap: 5px; }
+  .overview-section h2, .settings-section h2 { margin-top: 12px; }
   .project-grid { grid-template-columns: minmax(0, 1fr); }
   .thread { padding: 16px; }
   .event { grid-template-columns: auto 1fr; padding: 12px 16px; }
@@ -327,4 +389,8 @@ button.stat > b { font-size: 20px; line-height: 1.3; }
   .rb-chart .chart { height: 220px; }
   .rb-timeline li { grid-template-columns: 44px minmax(0, 1fr); gap: 12px; }
   .rb-timeline li::before { left: 51px; } .rb-timeline li::after { left: 48px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; }
 }

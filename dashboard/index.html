@@ -11,20 +11,48 @@
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<header class="topbar">
-  <a class="brand" href="#"><picture><source media="(max-width: 650px)" srcset="/static/brand/parallel-mark-light.svg"><img src="/static/brand/wordmark.svg" alt="agentstudio 홈"></picture></a>
-  <div class="conn" id="conn" role="status"></div>
-</header>
+<a class="skip-link" id="skip-link" href="#workspace">본문으로 건너뛰기</a>
+<div class="app-shell" id="app-shell">
+  <aside class="sidebar" id="sidebar" aria-label="기본 탐색">
+    <div class="sidebar-label">CONTROL CENTER</div>
+    <nav class="primary-nav" aria-label="주 메뉴">
+      <a class="nav-item" id="nav-overview" href="#/overview">Overview</a>
+      <div class="nav-group">
+        <h2>프로젝트</h2>
+        <ul class="nav-projects" id="nav-projects"></ul>
+      </div>
+      <div class="nav-group nav-bottom">
+        <span class="nav-item nav-placeholder" aria-disabled="true">Usage <small>준비 중</small></span>
+        <a class="nav-item" id="nav-settings" href="#/settings">Settings</a>
+      </div>
+    </nav>
+  </aside>
 
-<main id="home" hidden>
-  <section class="hero">
-    <h1>All we need is AI.</h1>
-  </section>
-  <h2>프로젝트</h2>
-  <div class="project-grid" id="project"></div>
-</main>
+  <div class="shell-main">
+    <header class="topbar">
+      <button class="nav-toggle" id="nav-toggle" type="button" aria-controls="sidebar" aria-expanded="false">메뉴</button>
+      <a class="brand" href="#/overview"><picture><source media="(max-width: 650px)" srcset="/static/brand/parallel-mark-light.svg"><img src="/static/brand/wordmark.svg" alt="agentstudio 홈"></picture></a>
+      <div class="conn" id="conn" role="status"></div>
+    </header>
 
-<main id="detail" hidden>
+    <div id="workspace">
+      <main id="home" class="overview-page" tabindex="-1" hidden>
+        <header class="page-head"><div><h1>Overview</h1><p>지금 사람의 확인이 필요한 작업</p></div><small id="overview-status" role="status">불러오는 중</small></header>
+        <ul class="overview-warnings" id="overview-warnings" aria-live="polite"></ul>
+        <div class="overview-grid">
+          <section class="overview-section"><h2>직접 확인 <span id="count-attention">0</span></h2><ul class="overview-list" id="overview-attention"></ul></section>
+          <section class="overview-section"><h2>답장 대기 <span id="count-threads">0</span></h2><ul class="overview-list" id="overview-threads"></ul></section>
+          <section class="overview-section"><h2>에이전트 확인 <span id="count-agents">0</span></h2><ul class="overview-list" id="overview-agents"></ul></section>
+          <section class="overview-section"><h2>결정 필요 이슈 <span id="count-issues">0</span></h2><ul class="overview-list" id="overview-issues"></ul></section>
+        </div>
+      </main>
+
+      <main id="settings" class="settings-page" tabindex="-1" hidden>
+        <header class="page-head"><div><h1>Settings</h1><p>현재 실행 옵션에서 찾은 등록 팀</p></div><small id="settings-status" role="status">불러오는 중</small></header>
+        <section class="settings-section"><h2>등록된 팀</h2><ul class="settings-projects" id="settings-projects"></ul></section>
+      </main>
+
+      <main id="detail" tabindex="-1" hidden>
   <div class="detail-head" id="detail-head"></div>
   <div class="stats" id="stats"></div>
   <div id="alerts"></div>
@@ -44,6 +72,9 @@
     </aside>
   </div>
 </main>
+    </div>
+  </div>
+</div>
 
 <script src="/vendor/marked.umd.js"></script>
 <script src="/vendor/purify.min.js"></script>
@@ -52,6 +83,8 @@
 <script src="/render.js"></script>
 <script src="/report.js"></script>
 <script src="/views/agent-team.js"></script>
+<script src="/views/overview.js"></script>
+<script src="/views/settings.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>
