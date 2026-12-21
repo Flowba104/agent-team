@@ -204,7 +204,7 @@ const Rich = (() => {
     el.querySelectorAll("pre > code").forEach(drawCode);
   }
 
-  return { render, toHTML, preview, chartConfig };
+  return { render, toHTML, preview, chartConfig, load };
 })();
 
 if (typeof module !== "undefined") module.exports = Rich;

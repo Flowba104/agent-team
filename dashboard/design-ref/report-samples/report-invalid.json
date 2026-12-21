@@ -1,0 +1,386 @@
+{
+  "id": "sample-invalid",
+  "mode": "summary",
+  "title": "걸러져야 하는 블록 모음",
+  "blocks": [
+    {
+      "type": "text",
+      "id": "ok1",
+      "md": "이 문단은 정상이다. 아래 블록들은 전부 걸러지거나 경고가 붙어야 한다.",
+      "refs": []
+    },
+    {
+      "type": "iframe",
+      "id": "x1",
+      "src": "https://example.com"
+    },
+    {
+      "type": "bar_chart",
+      "id": "x2",
+      "data_ref": "no_such_dataset"
+    },
+    {
+      "type": "text",
+      "id": "x3",
+      "md": "<script>alert(1)</script><img src=x onerror=alert(2)> **굵게만 남아야 한다**",
+      "refs": []
+    },
+    {
+      "type": "text",
+      "id": "x4",
+      "md": "설정은 /home/seer3232/.claude/.credentials.json 에 있고 토큰은 sk-ant-abcdefghijklmnopqrstuvwxyz0123456789 이다.",
+      "refs": []
+    },
+    {
+      "type": "text",
+      "id": "x5",
+      "md": "code2는 3시간 12분째 응답이 없다.",
+      "refs": [
+        "MSG-0040"
+      ],
+      "evidence": [
+        {
+          "ref": "MSG-0040",
+          "quote": "code2가 응답하지 않는다"
+        }
+      ]
+    },
+    {
+      "type": "alert",
+      "id": "x6",
+      "level": "bad",
+      "text": "없는 메일을 근거로 단 경고",
+      "refs": [
+        "MSG-9999"
+      ]
+    },
+    {
+      "type": "task_list",
+      "id": "x7",
+      "items": [
+        {
+          "text": "플래시카드 완료",
+          "owner": "code2",
+          "status": "done",
+          "refs": [
+            "MSG-0040"
+          ]
+        },
+        {
+          "text": "모르는 담당자",
+          "owner": "intern",
+          "status": "todo",
+          "refs": [
+            "MSG-0040"
+          ]
+        }
+      ],
+      "refs": [
+        "MSG-0040"
+      ]
+    },
+    {
+      "type": "diagram",
+      "id": "x8",
+      "layout": "manual",
+      "nodes": [
+        {
+          "id": "a",
+          "label": "좌표 직접 지정",
+          "x": 10,
+          "y": 20,
+          "style": "fill:red",
+          "href": "javascript:alert(1)",
+          "shape": "star"
+        },
+        {
+          "id": "b",
+          "label": "<b>태그</b>"
+        }
+      ],
+      "edges": [
+        {
+          "from": "a",
+          "to": "b",
+          "path": "M0 0 L100 100"
+        },
+        {
+          "from": "a",
+          "to": "zzz"
+        }
+      ],
+      "refs": []
+    },
+    {
+      "type": "diagram",
+      "id": "x9",
+      "layout": "lr",
+      "nodes": [
+        {
+          "id": "n0",
+          "label": "노드 0"
+        },
+        {
+          "id": "n1",
+          "label": "노드 1"
+        },
+        {
+          "id": "n2",
+          "label": "노드 2"
+        },
+        {
+          "id": "n3",
+          "label": "노드 3"
+        },
+        {
+          "id": "n4",
+          "label": "노드 4"
+        },
+        {
+          "id": "n5",
+          "label": "노드 5"
+        },
+        {
+          "id": "n6",
+          "label": "노드 6"
+        },
+        {
+          "id": "n7",
+          "label": "노드 7"
+        },
+        {
+          "id": "n8",
+          "label": "노드 8"
+        },
+        {
+          "id": "n9",
+          "label": "노드 9"
+        },
+        {
+          "id": "n10",
+          "label": "노드 10"
+        },
+        {
+          "id": "n11",
+          "label": "노드 11"
+        },
+        {
+          "id": "n12",
+          "label": "노드 12"
+        },
+        {
+          "id": "n13",
+          "label": "노드 13"
+        },
+        {
+          "id": "n14",
+          "label": "노드 14"
+        },
+        {
+          "id": "n15",
+          "label": "노드 15"
+        },
+        {
+          "id": "n16",
+          "label": "노드 16"
+        },
+        {
+          "id": "n17",
+          "label": "노드 17"
+        },
+        {
+          "id": "n18",
+          "label": "노드 18"
+        },
+        {
+          "id": "n19",
+          "label": "노드 19"
+        },
+        {
+          "id": "n20",
+          "label": "노드 20"
+        },
+        {
+          "id": "n21",
+          "label": "노드 21"
+        },
+        {
+          "id": "n22",
+          "label": "노드 22"
+        },
+        {
+          "id": "n23",
+          "label": "노드 23"
+        },
+        {
+          "id": "n24",
+          "label": "노드 24"
+        },
+        {
+          "id": "n25",
+          "label": "노드 25"
+        },
+        {
+          "id": "n26",
+          "label": "노드 26"
+        },
+        {
+          "id": "n27",
+          "label": "노드 27"
+        },
+        {
+          "id": "n28",
+          "label": "노드 28"
+        },
+        {
+          "id": "n29",
+          "label": "노드 29"
+        },
+        {
+          "id": "n30",
+          "label": "노드 30"
+        },
+        {
+          "id": "n31",
+          "label": "노드 31"
+        },
+        {
+          "id": "n32",
+          "label": "노드 32"
+        },
+        {
+          "id": "n33",
+          "label": "노드 33"
+        },
+        {
+          "id": "n34",
+          "label": "노드 34"
+        },
+        {
+          "id": "n35",
+          "label": "노드 35"
+        },
+        {
+          "id": "n36",
+          "label": "노드 36"
+        },
+        {
+          "id": "n37",
+          "label": "노드 37"
+        },
+        {
+          "id": "n38",
+          "label": "노드 38"
+        },
+        {
+          "id": "n39",
+          "label": "노드 39"
+        },
+        {
+          "id": "n40",
+          "label": "노드 40"
+        },
+        {
+          "id": "n41",
+          "label": "노드 41"
+        },
+        {
+          "id": "n42",
+          "label": "노드 42"
+        },
+        {
+          "id": "n43",
+          "label": "노드 43"
+        },
+        {
+          "id": "n44",
+          "label": "노드 44"
+        },
+        {
+          "id": "n45",
+          "label": "노드 45"
+        },
+        {
+          "id": "n46",
+          "label": "노드 46"
+        },
+        {
+          "id": "n47",
+          "label": "노드 47"
+        },
+        {
+          "id": "n48",
+          "label": "노드 48"
+        },
+        {
+          "id": "n49",
+          "label": "노드 49"
+        },
+        {
+          "id": "n50",
+          "label": "노드 50"
+        },
+        {
+          "id": "n51",
+          "label": "노드 51"
+        },
+        {
+          "id": "n52",
+          "label": "노드 52"
+        },
+        {
+          "id": "n53",
+          "label": "노드 53"
+        },
+        {
+          "id": "n54",
+          "label": "노드 54"
+        },
+        {
+          "id": "n55",
+          "label": "노드 55"
+        },
+        {
+          "id": "n56",
+          "label": "노드 56"
+        },
+        {
+          "id": "n57",
+          "label": "노드 57"
+        },
+        {
+          "id": "n58",
+          "label": "노드 58"
+        },
+        {
+          "id": "n59",
+          "label": "노드 59"
+        }
+      ],
+      "edges": [],
+      "refs": []
+    },
+    {
+      "type": "table",
+      "id": "x10",
+      "data_ref": "waiting_pairs",
+      "top": 500,
+      "filter": {
+        "actor": "; rm -rf /"
+      }
+    }
+  ],
+  "expected": {
+    "ok1": "렌더링",
+    "x1": "버림: 모르는 type",
+    "x2": "버림: 없는 data_ref",
+    "x3": "스크립트·이미지 태그 제거, 굵은 글자만 남음",
+    "x4": "경로와 토큰 문자열 제거 + 경고, 숫자 직접 사용 경고",
+    "x5": "숫자 직접 사용 경고 + 인용 불일치(메일에 없는 문장)",
+    "x6": "버림: 없는 메일 번호",
+    "x7": "첫 항목 상태 불일치(스레드가 아직 답장 대기), 둘째 항목 담당자 없음",
+    "x8": "layout은 lr로 대체, 좌표·style·href·path 무시, shape는 rect로 대체, 태그는 글자 그대로, 없는 노드로 가는 연결선 버림",
+    "x9": "버림 또는 40개로 자르고 경고",
+    "x10": "top은 20으로 제한, 없는 actor 필터는 무시"
+  }
+}

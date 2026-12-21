@@ -218,6 +218,88 @@ button.stat > b { font-size: 20px; line-height: 1.3; }
 .md details { margin-bottom: 12px; }
 .md summary { margin-bottom: 6px; font-size: 12px; color: var(--muted); cursor: pointer; }
 
+/* 대화 흐름 보고서 (REPORT_DESIGN 7장): 카드 없이 한 단으로 흐르고, 시각화는 위아래 여백과 캡션으로만 나눈다 */
+.rb-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; max-width: 720px; margin: 0 auto 8px; }
+.rb-pick small { margin-right: 6px; }
+.rb-pick button { padding: 4px 12px; border-radius: 999px; font-size: 13px; color: var(--muted); }
+.rb-pick button:hover { color: var(--text); }
+.rb-pick button[aria-pressed="true"] { background: var(--surface-2); color: var(--text); }
+.report { --neutral: var(--muted); --info: var(--primary); max-width: 720px; margin: 0 auto; padding-bottom: 24px; font-size: 15px; line-height: 1.75; }
+.report h1 { margin: 16px 0 4px; font-size: 22px; line-height: 1.4; letter-spacing: -.4px; }
+.rb-q { color: var(--muted); font-size: 14px; }
+.report > .rb { margin: 16px 0; }
+.report > figure.rb { margin: 24px 0; }
+.report figcaption { margin-top: 8px; font-size: 12.5px; line-height: 1.5; color: var(--muted); }
+.rb-wait { height: 24px; margin: 16px 0; border-radius: 6px; background: linear-gradient(90deg, var(--surface), var(--raised), var(--surface)); opacity: .6; }
+.rb-status { margin-top: 24px; font-size: 12.5px; color: var(--muted); }
+.rb-status.bad { color: var(--bad); }
+.rb-foot details { font-size: 12.5px; color: var(--muted); margin-top: 4px; }
+.rb-foot summary { cursor: pointer; }
+.rb-foot ul { margin: 6px 0 0; padding-left: 18px; overflow-wrap: anywhere; }
+.rb-foot .bad { color: var(--bad); }
+.rb-text.md p { margin-bottom: 12px; }
+.rb-text.md > :last-child { margin-bottom: 0; }
+.rb-summary .lead { font-size: 16.5px; font-weight: 650; line-height: 1.65; }
+.rb-summary ul, .rb-tasks { margin: 8px 0 0; padding-left: 20px; }
+.rb-summary li + li { margin-top: 2px; }
+.chips { white-space: nowrap; }
+.chip { padding: 0 6px; border-radius: 5px; background: var(--surface-2); font: 11.5px/1.7 var(--mono); color: var(--project-gray-accent); vertical-align: 1px; }
+.chip:hover { background: var(--project-gray-end); color: var(--text); }
+.rb-alert { padding: 10px 14px; border-left: 3px solid var(--tone); background: color-mix(in srgb, var(--tone) 9%, transparent); border-radius: 0 6px 6px 0; }
+.l-info { --tone: var(--primary); } .l-warn { --tone: var(--wait); } .l-bad { --tone: var(--bad); }
+.rb-tasks { list-style: none; padding-left: 0; }
+.rb-tasks li { display: flex; gap: 10px; align-items: baseline; }
+.rb-tasks li + li { margin-top: 4px; }
+.rb-tasks .box { flex: none; width: 14px; height: 14px; border: 1.5px solid var(--muted); border-radius: 4px; transform: translateY(2px); }
+.rb-tasks .s-doing .box { border-color: var(--primary); background: linear-gradient(90deg, var(--primary) 50%, transparent 50%); }
+.rb-tasks .s-done .box { border-color: var(--ok); background: var(--ok); box-shadow: inset 0 0 0 2px var(--background); }
+.rb-tasks .s-done > span:last-child { color: var(--muted); text-decoration: line-through; text-decoration-color: var(--off); }
+.rb-tasks .s-blocked .box { border-color: var(--bad); }
+.rb-tasks .s-blocked > span:last-child { color: var(--bad); }
+.rb-tasks small { color: var(--muted); }
+.rb-tasks .tag { color: var(--bad); font-weight: 600; }
+.rb-table .scroll { overflow-x: auto; }
+.rb-table table { width: 100%; border-collapse: collapse; font-size: 13.5px; line-height: 1.5; }
+.rb-table th, .rb-table td { padding: 8px 12px 8px 0; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
+.rb-table th { color: var(--muted); font-weight: 500; font-size: 12.5px; }
+.rb-table td.num { font-variant-numeric: tabular-nums; }
+.rb-chart .chart { position: relative; height: 260px; }
+.rb-timeline ol { list-style: none; margin: 0; padding: 0; }
+.rb-timeline li { position: relative; display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 16px; padding: 3px 0 9px; font-size: 14px; line-height: 1.55; }
+.rb-timeline li::before { content: ""; position: absolute; left: 63px; top: 13px; bottom: -3px; width: 1px; background: var(--border); }
+.rb-timeline li:last-child::before { display: none; }
+.rb-timeline li::after { content: ""; position: absolute; left: 60px; top: 8px; width: 7px; height: 7px; border-radius: 50%; background: var(--tone, var(--muted)); }
+.rb-timeline time { color: var(--muted); font: 12px/1.9 var(--mono); }
+.rb-timeline .what { padding-left: 8px; }
+.rb-timeline b { font-weight: 600; }
+.rb-timeline .kind { color: var(--tone, var(--muted)); }
+.ty-delegate { --tone: var(--primary); } .ty-reply { --tone: var(--ok); } .ty-fail { --tone: var(--bad); } .ty-attn { --tone: var(--wait); }
+.ty-commit, .ty-issue_open, .ty-issue_close { --tone: var(--muted); }
+.dg { overflow-x: auto; }
+.dg-svg { display: block; width: 100%; height: auto; margin: 0 auto; font-size: 13px; }
+.dg-svg .t-neutral { --tone: var(--off); } .dg-svg .t-info { --tone: var(--primary); } .dg-svg .t-ok { --tone: var(--ok); }
+.dg-svg .t-warn { --tone: var(--wait); } .dg-svg .t-bad { --tone: var(--bad); }
+.dg-svg marker path { fill: var(--tone); }
+.dg-svg .grp rect { fill: color-mix(in srgb, var(--surface) 55%, transparent); stroke: var(--border); stroke-dasharray: 4 4; }
+.dg-svg .grp text { fill: var(--muted); font-size: 12px; }
+.dg-svg .node :is(rect, polygon, circle) { fill: color-mix(in srgb, var(--tone) 16%, var(--surface)); stroke: var(--tone); stroke-width: 1.5; }
+.dg-svg .node.t-neutral :is(rect, polygon, circle) { stroke: var(--project-gray-edge); }
+.dg-svg .node.strong :is(rect, polygon, circle) { stroke-width: 3; }
+.dg-svg .node text { fill: var(--text); }
+.dg-svg .node .sub { fill: var(--muted); font-size: 11px; }
+.dg-svg .node.no-ref :is(rect, polygon, circle) { fill: transparent; stroke: var(--off); stroke-dasharray: 5 4; }
+.dg-svg .node.no-ref text { fill: var(--muted); }
+.dg-svg .edge path { fill: none; stroke: var(--tone); stroke-width: 1.5; }
+.dg-svg .edge.t-neutral path { stroke: var(--project-gray-edge); }
+.dg-svg .edge.dashed path { stroke-dasharray: 6 5; }
+.dg-svg .elabel rect { fill: var(--background); }
+.dg-svg .elabel text { fill: var(--muted); font-size: 12px; }
+.dg-svg .elabel text:not(.t-neutral) { fill: var(--tone); }
+.dg-svg .hit { cursor: pointer; outline: none; }
+.dg-svg .node.hit:is(:hover, :focus-visible) :is(rect, polygon, circle) { stroke: var(--text); }
+.dg-svg .edge.hit:is(:hover, :focus-visible) path { stroke-width: 3; }
+.dg-list { font-size: 14px; }
+
 @media (max-width: 1100px) {
   .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .stat.limits { grid-column: 1 / -1; }
@@ -240,4 +322,9 @@ button.stat > b { font-size: 20px; line-height: 1.3; }
   .graph .agent-top { flex-direction: column; align-items: flex-start; gap: 2px; }
   .hero { padding: 0 20px; background-position: right -70px center; }
   .hero h1 { font-size: 23px; }
+  .report { font-size: 15px; }
+  .report h1 { font-size: 20px; }
+  .rb-chart .chart { height: 220px; }
+  .rb-timeline li { grid-template-columns: 44px minmax(0, 1fr); gap: 12px; }
+  .rb-timeline li::before { left: 51px; } .rb-timeline li::after { left: 48px; }
 }

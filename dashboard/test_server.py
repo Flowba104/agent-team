@@ -134,6 +134,7 @@ with tempfile.TemporaryDirectory() as tmp:
                     return r.status, json.load(r)
             except urllib.error.HTTPError as e:
                 return e.code, json.load(e)
+        get.port = srv.server_port
         return get
 
     get = serve(teams)
@@ -143,6 +144,16 @@ with tempfile.TemporaryDirectory() as tmp:
     assert [t["subject"] for t in a["threads"]] == ["A의 일"] and [t["subject"] for t in b["threads"]] == ["B의 일"]
     assert a["threads"][0]["attn"] == ["이유"] and b["threads"][0]["attn"] == [] and b["needs_attn"] == []
     assert get("/api/state")[0] == 400 and get("/api/state?team=ghost")[0] == 404
+
+    # 보고서 샘플 스트림: sample, status, 블록을 순서대로, done. 모르는 샘플 이름은 404 (파일 경로로 쓰지 않는다)
+    assert get("/api/report/stream?sample=../datasets")[0] == 404
+    with urllib.request.urlopen(f"http://127.0.0.1:{get.port}/api/report/stream?sample=invalid&delay=0") as r:
+        assert r.headers["Content-Type"].startswith("text/event-stream")
+        events = [e.split("\n", 1) for e in r.read().decode().strip().split("\n\n")]
+    sample = json.loads((server.SAMPLES / "report-invalid.json").read_text(encoding="utf-8"))
+    assert [k for k, _ in events] == ["event: sample", "event: status", *["event: block"] * len(sample["blocks"]), "event: done"]
+    assert [json.loads(d[6:])["index"] for k, d in events if k == "event: block"] == list(range(len(sample["blocks"])))
+    assert "expected" not in events[0][1]
 
     one = serve({"alpha": teams["alpha"]})
     assert one("/api/state")[1]["team"] == "alpha" and len(one("/api/projects")[1]["projects"]) == 1

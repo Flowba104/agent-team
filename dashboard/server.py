@@ -466,7 +466,9 @@ def keep_scanning(*args):
 # ── HTTP ─────────────────────────────────────────────────────────────────────
 
 PAGES = {"/": "index.html", "/index.html": "index.html", "/style.css": "style.css",
-         "/app.js": "app.js", "/render.js": "render.js"}
+         "/app.js": "app.js", "/render.js": "render.js", "/report.js": "report.js"}
+SAMPLES = HERE / "design-ref" / "report-samples"
+SAMPLE_NAMES = ("progress", "bottleneck", "invalid")
 CTYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
           ".js": "text/javascript; charset=utf-8", ".woff2": "font/woff2",
           ".svg": "image/svg+xml"}
@@ -503,9 +505,45 @@ def make_handler(live):
         def send_json(self, code, data):
             self.send(code, json.dumps(data, ensure_ascii=False).encode(), "application/json")
 
+        def sample_stream(self, query):
+            """보고서 샘플을 SSE로 흘린다 (REPORT_DESIGN 8장의 검수 모드). 검증 없이 그대로 보내고, 렌더러가 막는다."""
+            name = query.get("sample", [""])[0]
+            if name not in SAMPLE_NAMES:
+                return self.send_json(404, {"error": f"없는 샘플입니다. {', '.join(SAMPLE_NAMES)} 중 하나"})
+            try:
+                delay = min(max(int(query.get("delay", ["400"])[0]), 0), 5000) / 1000
+            except ValueError:
+                delay = 0.4
+            report = json.loads((SAMPLES / f"report-{name}.json").read_text(encoding="utf-8"))
+            datasets = json.loads((SAMPLES / "datasets.json").read_text(encoding="utf-8"))
+            # shortcut: 에이전트 이름은 샘플 데이터셋에서 뽑는다, 2단계에서 팀의 agents.conf로 바꾼다
+            meta = {"title": report.get("title"), "question": report.get("question"), "datasets": datasets,
+                    "agents": datasets["msg_counts_by_agent"]["labels"],
+                    "mails": json.loads((SAMPLES / "mails.json").read_text(encoding="utf-8"))}
+            self.send_response(200)
+            for k, v in (("Content-Type", "text/event-stream; charset=utf-8"), ("Cache-Control", "no-store"),
+                         ("Content-Security-Policy", CSP), ("X-Content-Type-Options", "nosniff")):
+                self.send_header(k, v)
+            self.end_headers()
+
+            def event(kind, data):
+                self.wfile.write(f"event: {kind}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n".encode())
+                self.wfile.flush()
+            try:
+                event("sample", meta)
+                event("status", {"phase": "compose", "detail": "샘플 블록을 보내는 중"})
+                for i, block in enumerate(report["blocks"]):
+                    time.sleep(delay)
+                    event("block", {"index": i, "block": block})
+                event("done", {"report_id": report["id"], "verification": None, "usage": None})
+            except (BrokenPipeError, ConnectionResetError):   # 화면에서 다른 샘플을 골랐다
+                pass
+
         def do_GET(self):
             path, query = urlsplit(self.path).path, parse_qs(urlsplit(self.path).query)
             teams = dict(live)   # 요청을 처리하는 동안 목록이 바뀌지 않게
+            if path == "/api/report/stream":
+                return self.sample_stream(query)
             if path == "/api/projects":
                 with ThreadPoolExecutor(8) as pool:   # 한도 조회가 느린 팀이 있어도 시간이 더해지지 않게
                     self.send_json(200, {"now": time.time(), "projects": list(pool.map(project, teams.values()))})

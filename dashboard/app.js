@@ -239,6 +239,7 @@ const VIEWS = {
   mail: ["팀 대화", mailHTML, "mail"],
   graph: ["협업 그래프", graphHTML, "network"],
   log: ["활동 기록", logHTML, "activity"],
+  report: ["대화 흐름 요약 (샘플)", null, "list"],   // report.js가 #report 안을 직접 그린다
 };
 const tabsHTML = () => Object.entries(VIEWS).map(([k, [n, , i]]) =>
   `<button class="${ui.view === k ? "on" : ""}" aria-pressed="${ui.view === k}" data-act="view" data-id="${k}">${icon(i)}${n}</button>`).join("");
@@ -257,6 +258,13 @@ function msgHTML(m) {
 
 // {head, body, msgs, bottom}. msgs 가 있으면 body 대신 메일을 그린다.
 function panelParts(d) {
+  if (ui.panel.kind === "mail") {
+    // 보고서의 근거 칩. 팀 메일함에 없으면 샘플 메일에서 찾는다
+    const m = d.threads.flatMap(messages).find(x => x.id === ui.panel.id) || sampleMail(ui.panel.id);
+    if (!m) return { head: `<div class="line"><h3>${esc(ui.panel.id)}</h3>${closeBtn}</div>`, body: '<div class="empty">이 메일을 찾을 수 없습니다.</div>' };
+    return { head: `<div class="line"><h3>${esc(m.subject || "(제목 없음)")}</h3>${closeBtn}</div><div class="line"><small>${esc(m.id)}</small>${m.sample ? "<small>샘플 메일</small>" : ""}</div>`,
+             msgs: [{ ...m, depth: 0 }] };
+  }
   if (ui.panel.kind === "thread") {
     const t = d.threads.find(x => x.id === ui.panel.id);
     if (!t) return { head: `<div class="line"><h3>${esc(ui.panel.id)}</h3>${closeBtn}</div>`, body: '<div class="empty">이 스레드는 더 이상 목록에 없습니다.</div>' };
@@ -284,6 +292,12 @@ function panelParts(d) {
   const ctx = Object.entries(d.context).sort(([x], [y]) => (y === a.name) - (x === a.name));
   return { head, body: ctx.map(([k, v]) => `<section class="ctx"><h4>${esc(k)}</h4><pre class="term">${esc(v) || "(비어 있음)"}</pre></section>`).join("") || '<div class="empty">context.md가 없거나 비어 있습니다.</div>' };
 }
+
+const sampleMail = id => {
+  const m = typeof Report !== "undefined" && Report.mail(id);
+  return m && { id, from: String(m.from), to: [].concat(m.to).map(String), subject: String(m.subject ?? ""), time: String(m.time ?? ""),
+                body: String(m.body ?? ""), attn: [], delivery: [], sample: true };
+};
 
 // ── 그리기 ───────────────────────────────────────────────────────────────────
 
@@ -370,7 +384,11 @@ function render() {
   put("alerts", alertsHTML(d));
   put("agents", d.agents.map(a => agentHTML(d, a)).join(""));
   put("tabs", tabsHTML());
-  put("view", VIEWS[ui.view][1](d));
+  const report = ui.view === "report";
+  $("view").hidden = report;
+  $("report").hidden = !report;
+  if (report) Report.mount($("report"));
+  else put("view", VIEWS[ui.view][1](d));
   renderPanel(d);
 }
 
@@ -431,6 +449,8 @@ const ACTIONS = {
   tab: id => ui.tab = id,
   raw: () => ui.raw = !ui.raw,
   thread: id => toggle("thread", id),
+  mail: id => toggle("mail", id),
+  sample: id => Report.start(id),
   agent: id => toggle("agent", id),
   close: closePanel,
 };
@@ -444,7 +464,14 @@ if (typeof module !== "undefined") {
     ACTIONS[el.dataset.act](el.dataset.id);
     render();
   });
-  document.addEventListener("keydown", e => { if (e.key === "Escape" && ui.panel) closePanel(); });
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape" && ui.panel) closePanel();
+    // diagram의 노드와 연결선(SVG)은 버튼이 아니라서 Enter로 눌리지 않는다
+    if ((e.key === "Enter" || e.key === " ") && e.target instanceof SVGElement && e.target.dataset.act) {
+      e.preventDefault();
+      e.target.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    }
+  });
   window.addEventListener("hashchange", navigate);
   const bar = $("resizer");
   bar.addEventListener("pointerdown", e => { e.preventDefault(); bar.focus(); bar.setPointerCapture(e.pointerId); });

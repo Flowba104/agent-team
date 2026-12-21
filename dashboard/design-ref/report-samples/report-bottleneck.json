@@ -1,0 +1,211 @@
+{
+  "id": "sample-bottleneck",
+  "mode": "ask",
+  "question": "영어 모듈은 왜 진행이 안 돼?",
+  "title": "영어 모듈이 멈춘 이유",
+  "blocks": [
+    {
+      "type": "text",
+      "id": "t1",
+      "md": "영어 모듈이 멈춘 건 코드 문제가 아니라 **결정 하나가 비어 있어서**다. code1이 단어장 저장 방식을 물었는데, 그 답이 {{m:key_metrics.longest_wait_min}}째 없다.",
+      "refs": [
+        "MSG-0034"
+      ],
+      "evidence": [
+        {
+          "ref": "MSG-0034",
+          "quote": "결정 전까지 단어장 저장은 멈춘다"
+        }
+      ]
+    },
+    {
+      "type": "alert",
+      "id": "a1",
+      "level": "warn",
+      "text": "main-claude가 code1의 저장 방식 질문에 답하지 않았다. 단어장과 플래시카드가 모두 이 결정을 기다린다.",
+      "refs": [
+        "MSG-0034",
+        "MSG-0040"
+      ],
+      "evidence": [
+        {
+          "ref": "MSG-0040",
+          "quote": "단어장 저장 방식이 정해지면 그 형식을 따른다"
+        }
+      ]
+    },
+    {
+      "type": "diagram",
+      "id": "d1",
+      "layout": "lr",
+      "caption": "결정 하나가 영어 모듈 전체를 막고 있다",
+      "groups": [
+        {
+          "id": "g_eng",
+          "label": "영어 모듈"
+        },
+        {
+          "id": "g_res",
+          "label": "조사"
+        }
+      ],
+      "nodes": [
+        {
+          "id": "research",
+          "label": "폴더·메모 조사 결과",
+          "shape": "round",
+          "group": "g_res",
+          "tone": "info",
+          "refs": [
+            "MSG-0041"
+          ]
+        },
+        {
+          "id": "decision",
+          "label": "저장 방식 결정",
+          "shape": "diamond",
+          "tone": "bad",
+          "refs": [
+            "MSG-0034"
+          ]
+        },
+        {
+          "id": "deck",
+          "label": "단어장 저장",
+          "shape": "rect",
+          "group": "g_eng",
+          "tone": "warn",
+          "refs": [
+            "MSG-0031"
+          ]
+        },
+        {
+          "id": "flash",
+          "label": "플래시카드",
+          "shape": "rect",
+          "group": "g_eng",
+          "tone": "neutral",
+          "refs": [
+            "MSG-0040"
+          ]
+        },
+        {
+          "id": "memo",
+          "label": "메모 모듈 (완료)",
+          "shape": "pill",
+          "tone": "ok",
+          "refs": [
+            "MSG-0029"
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "from": "research",
+          "to": "decision",
+          "label": "근거",
+          "style": "solid",
+          "refs": [
+            "MSG-0041"
+          ]
+        },
+        {
+          "from": "memo",
+          "to": "decision",
+          "label": "같은 형식?",
+          "style": "dashed",
+          "refs": [
+            "MSG-0034"
+          ]
+        },
+        {
+          "from": "decision",
+          "to": "deck",
+          "label": "대기",
+          "style": "dashed",
+          "tone": "bad",
+          "refs": [
+            "MSG-0034"
+          ]
+        },
+        {
+          "from": "deck",
+          "to": "flash",
+          "label": "형식 따름",
+          "style": "solid",
+          "refs": [
+            "MSG-0040"
+          ]
+        }
+      ],
+      "refs": [
+        "MSG-0034",
+        "MSG-0041",
+        "MSG-0040"
+      ]
+    },
+    {
+      "type": "text",
+      "id": "t2",
+      "md": "결정을 어렵게 만든 건 조사 결과다. 메모를 옵시디언 호환 마크다운으로 저장하면 나중에 폴더 정리와 잘 맞지만, 브라우저만으로는 로컬 폴더를 마음대로 다룰 수 없다.",
+      "refs": [
+        "MSG-0041"
+      ],
+      "evidence": [
+        {
+          "ref": "MSG-0041",
+          "quote": "PWA만으로는 로컬 폴더를 마음대로 정리할 수 없다"
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "id": "tb1",
+      "data_ref": "waiting_pairs",
+      "caption": "지금 답을 기다리는 곳"
+    },
+    {
+      "type": "text",
+      "id": "t3",
+      "md": "위임 구조 자체는 단순하다. main-claude가 모든 일을 나눠주고 있어서, main-claude가 답을 미루면 팀 전체가 같이 멈춘다.",
+      "refs": [
+        "MSG-0034"
+      ]
+    },
+    {
+      "type": "dependency_graph",
+      "id": "g1",
+      "data_ref": "delegation_graph",
+      "highlight": [
+        "main-claude"
+      ],
+      "caption": "실제 위임 관계 (메일 기준)"
+    },
+    {
+      "type": "task_list",
+      "id": "k1",
+      "items": [
+        {
+          "text": "저장 방식을 정해 code1에 답장",
+          "owner": "main-claude",
+          "status": "todo",
+          "refs": [
+            "MSG-0034"
+          ]
+        },
+        {
+          "text": "정해진 형식으로 플래시카드 진행",
+          "owner": "code2",
+          "status": "todo",
+          "refs": [
+            "MSG-0040"
+          ]
+        }
+      ],
+      "refs": [
+        "MSG-0034",
+        "MSG-0040"
+      ]
+    }
+  ]
+}
