@@ -76,8 +76,10 @@ function limitItems(d) {
   const limits = d.usage.limits || {};
   return [...new Set(d.agents.map(a => limitKey(a.cli)))].map(cli => {
     const v = limits[cli];
+    const retry = v?.retry_at ? `, ${dur(v.retry_at - d.now)} 뒤 다시 시도` : "";
     return { cli, agents: d.agents.filter(a => limitKey(a.cli) === cli).map(a => a.name), plan: v?.plan, windows: v?.windows || [],
-             why: v?.error || d.usage.error || (v ? "한도 창 정보 없음" : "이 CLI는 한도를 제공하지 않음") };
+             stale: v?.stale ? `${dur(d.now - v.at)} 전 값` : "",
+             why: (v?.error && v.error + retry) || d.usage.error || (v ? "한도 창 정보 없음" : "이 CLI는 한도를 제공하지 않음") };
   });
 }
 
@@ -98,7 +100,7 @@ function headHTML(d) {
 
 // CLI 하나가 한 줄. 80%를 넘으면 그 한도를 같이 쓰는 에이전트로 바로 갈 수 있게 한다.
 function limitHTML(l, now) {
-  const name = `<b>${esc(l.cli)}${l.plan ? ` <small>${esc(l.plan)}</small>` : ""}</b>`;
+  const name = `<b>${esc(l.cli)}${l.plan ? ` <small>${esc(l.plan)}</small>` : ""}${l.stale ? ` <small>${esc(l.stale)}</small>` : ""}</b>`;
   if (!l.windows.length) return `<div class="limit">${name}<span class="muted">확인 불가 <small>${esc(l.why)}</small></span></div>`;
   const top = Math.max(...l.windows.map(w => Math.round(w.pct)));
   return `<div class="limit">${name}${l.windows.map(w => {

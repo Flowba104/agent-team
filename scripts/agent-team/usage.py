@@ -127,6 +127,7 @@ def collect():
 # 대시보드가 30초마다 다시 그리므로 결과는 CACHE_TTL초 동안 파일에 캐시한다.
 CACHE_TTL = 120
 CACHE = lib.MAILDIR / "usage-limits.json"
+BLOCK_SEC = 10 * 60   # 429를 받으면 이만큼 다시 묻지 않는다
 
 
 def http_json(url, headers, timeout=15):
@@ -184,30 +185,42 @@ def live_limits():
 
     캐시에는 성공한 결과만 남긴다. 실패까지 캐시하면 일시적인 네트워크 오류 하나가
     TTL 동안 화면에 박제된다 - 실패한 CLI는 다음 갱신(30초 뒤)에 다시 시도한다.
+    단 429(요청 과다)는 예외다: 30초마다 다시 물으면 제한이 풀리지 않으므로
+    BLOCK_SEC 동안 그 CLI는 묻지 않는다 (issue #8).
     """
-    data, at = {}, 0
+    cached = {}
     try:
         cached = json.loads(CACHE.read_text())
-        if time.time() - cached.get("_at", 0) < CACHE_TTL:
-            data, at = dict(cached.get("data") or {}), cached.get("_at", 0)
     except (OSError, ValueError):
         pass
+    data, at = {}, 0
+    if time.time() - cached.get("_at", 0) < CACHE_TTL:
+        data, at = dict(cached.get("data") or {}), cached.get("_at", 0)
+    blocked = dict(cached.get("blocked") or {})
 
-    fresh = False
+    fresh = changed = False
     for cli, fn in (("claude", claude_limits), ("codex", codex_limits)):
         if cli in data:
+            continue
+        left = blocked.get(cli, 0) - time.time()
+        if left > 0:
+            data[cli] = f"조회 제한 중, {left // 60 + 1:.0f}분 뒤 다시 시도"
             continue
         try:
             data[cli] = fn()
             fresh = True
         except Exception as e:  # 토큰 만료/네트워크 등 - 한도만 포기하고 나머지는 보여준다
             data[cli] = f"조회 실패 ({type(e).__name__})"
+            if getattr(e, "code", None) == 429:
+                blocked[cli] = time.time() + BLOCK_SEC
+                data[cli] = f"조회 제한 중, {BLOCK_SEC // 60}분 뒤 다시 시도"
+                changed = True
 
-    if fresh:
-        at = time.time()
+    if fresh or changed:
+        at = time.time() if fresh else at
         ok = {k: v for k, v in data.items() if not isinstance(v, str)}
         try:
-            CACHE.write_text(json.dumps({"_at": at, "data": ok}))
+            CACHE.write_text(json.dumps({"_at": at, "data": ok, "blocked": blocked}))
         except OSError:
             pass
     return data, at or time.time()

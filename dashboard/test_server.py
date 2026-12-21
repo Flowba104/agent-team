@@ -1,9 +1,11 @@
 """python3 dashboard/test_server.py"""
 
 import json
+import os
 import shutil
 import tempfile
 import threading
+import types
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -29,6 +31,64 @@ assert server.static_file("/") == server.HERE / "index.html"
 assert server.static_file("/static/icons/mail.svg") == server.HERE / "static/icons/mail.svg"
 for bad in ("/static", "/static/../server.py", "/server.py", "/vendor", "/vendor/../server.py", "/vendor/../app.js", "/../README.md", "//etc/passwd", "/design-ref/ui-reference/app.js"):
     assert server.static_file(bad) is None, bad
+
+# 한도 조회: 429면 10분부터 두 배씩(최대 1시간) 쉬고, 성공하면 5분 동안 다시 묻지 않는다. 팀이 여럿이어도 한 번만 묻는다.
+with tempfile.TemporaryDirectory() as tmp:
+    home = Path(tmp)
+    (home / ".claude").mkdir()
+    (home / ".claude/.credentials.json").write_text('{"claudeAiOauth": {"accessToken": "x"}}')
+    old_home, os.environ["HOME"] = os.environ.get("HOME"), tmp
+    clock, calls, reply = [0.0], [], [None]
+    fake_time = types.SimpleNamespace(time=lambda: clock[0])
+
+    def fake_http(url, headers, timeout=15):
+        calls.append(clock[0])
+        if isinstance(reply[0], Exception):
+            raise reply[0]
+        return reply[0]
+
+    def too_many(retry=None):
+        return urllib.error.HTTPError("u", 429, "Too Many Requests", {"Retry-After": retry} if retry else {}, None)
+
+    mods = [server.Usage(server.HERE.parent, f"t{i}", home / f"mail{i}").mod for i in range(2)]
+    for m in mods:
+        m.http_json, m.time, m.CACHE = fake_http, fake_time, home / f"{id(m)}.json"
+    real_time, server.time, server.LIMITS = server.time, fake_time, server.Limits()
+    try:
+        def at(t):
+            clock[0] = t
+            return server.LIMITS.get(mods[0])["claude"]
+
+        reply[0] = too_many()
+        for t, n in ((0, 1), (599, 1), (600, 2), (1799, 2), (1800, 3), (4200, 4), (7799, 4), (7800, 5), (11399, 5)):
+            got = at(t)
+            assert len(calls) == n and got["error"] == "조회 제한 중", (t, calls, got)
+        assert got["retry_at"] == 11400   # 10, 20, 40, 60, 60분
+        reply[0] = {"five_hour": {"utilization": 10, "resets_at": None}}
+        assert at(11400)["windows"][0]["pct"] == 10 and len(calls) == 6
+        reply[0] = too_many("120")
+        assert at(11699)["stale"] is False and len(calls) == 6
+        got = at(11700)
+        assert len(calls) == 7 and got["stale"] and got["at"] == 11400 and got["retry_at"] == 11820, got
+        at(11819)
+        assert len(calls) == 7
+        reply[0] = urllib.error.URLError("down")
+        assert at(11820)["retry_at"] == 11820 + 1200 and len(calls) == 8   # 백오프는 Retry-After와 따로 늘어난다
+
+        # 팀 두 개가 같은 결과를 쓴다
+        server.LIMITS, reply[0] = server.Limits(), {"five_hour": {"utilization": 1, "resets_at": None}}
+        n = len(calls)
+        assert server.LIMITS.get(mods[0]) == server.LIMITS.get(mods[1]) and len(calls) == n + 1
+
+        # usage.py 단독 실행(tmux usage 창)도 429면 10분 동안 다시 묻지 않는다
+        reply[0], n = too_many(), len(calls)
+        for t, k in ((20000, 1), (20030, 1), (20599, 1), (20600, 2)):
+            clock[0] = t
+            assert mods[0].live_limits()[0]["claude"].startswith("조회 제한 중") and len(calls) == n + k, (t, calls)
+    finally:
+        server.time, server.LIMITS = real_time, server.Limits()
+        if old_home is not None:
+            os.environ["HOME"] = old_home
 
 def fails(fn, *a):
     try:
