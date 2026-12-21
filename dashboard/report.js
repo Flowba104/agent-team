@@ -538,7 +538,8 @@ const Report = (() => {
 
   // ── 스트리밍 (8장). 샘플 검수 모드만 ──
 
-  const SAMPLES = { progress: "진행 상황", bottleneck: "병목 분석", invalid: "걸러야 하는 블록" };
+  const SAMPLES = { progress: "진행 상황", bottleneck: "병목 분석", invalid: "걸러야 하는 블록",
+    healthy: "정상 진행", stalled: "병목·지연", parallel: "병렬 작업" };
   let es = null, ctx = { datasets: {}, mails: {}, agents: [] }, current = null, root = null;
 
   function mount(el) {

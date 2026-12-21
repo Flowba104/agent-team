@@ -468,7 +468,7 @@ def keep_scanning(*args):
 PAGES = {"/": "index.html", "/index.html": "index.html", "/style.css": "style.css",
          "/app.js": "app.js", "/render.js": "render.js", "/report.js": "report.js"}
 SAMPLES = HERE / "design-ref" / "report-samples"
-SAMPLE_NAMES = ("progress", "bottleneck", "invalid")
+SAMPLE_NAMES = ("progress", "bottleneck", "invalid", "healthy", "stalled", "parallel")
 CTYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
           ".js": "text/javascript; charset=utf-8", ".woff2": "font/woff2",
           ".svg": "image/svg+xml"}
@@ -515,11 +515,17 @@ def make_handler(live):
             except ValueError:
                 delay = 0.4
             report = json.loads((SAMPLES / f"report-{name}.json").read_text(encoding="utf-8"))
-            datasets = json.loads((SAMPLES / "datasets.json").read_text(encoding="utf-8"))
+            datasets_path = SAMPLES / f"datasets-{name}.json"
+            if not datasets_path.is_file():
+                datasets_path = SAMPLES / "datasets.json"
+            datasets = json.loads(datasets_path.read_text(encoding="utf-8"))
+            mails_path = SAMPLES / f"mails-{name}.json"
+            if not mails_path.is_file():
+                mails_path = SAMPLES / "mails.json"
             # shortcut: 에이전트 이름은 샘플 데이터셋에서 뽑는다, 2단계에서 팀의 agents.conf로 바꾼다
             meta = {"title": report.get("title"), "question": report.get("question"), "datasets": datasets,
                     "agents": datasets["msg_counts_by_agent"]["labels"],
-                    "mails": json.loads((SAMPLES / "mails.json").read_text(encoding="utf-8"))}
+                    "mails": json.loads(mails_path.read_text(encoding="utf-8"))}
             self.send_response(200)
             for k, v in (("Content-Type", "text/event-stream; charset=utf-8"), ("Cache-Control", "no-store"),
                          ("Content-Security-Policy", CSP), ("X-Content-Type-Options", "nosniff")):
