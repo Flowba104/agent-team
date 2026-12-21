@@ -117,6 +117,32 @@ failed_cache = repo_module.IssueCache(run=gh_fail, clock=lambda: clock[0])
 failed = failed_cache.get(Path("/tmp/no-auth"))
 assert failed["error"] and failed_cache.get(Path("/tmp/no-auth")) == failed and len(failure_calls) == 1
 
+# R2 repo reads use fixed argv, registered-repo cwd, output caps and a timeout; errors stay unavailable.
+repo_calls = []
+all_issues = json.dumps([
+    {"number": 31, "title": "열린", "url": "https://github.com/acme/demo/issues/31", "state": "OPEN",
+     "createdAt": "2026-12-20T01:00:00Z", "body": "body"},
+    {"number": 32, "title": "닫힌", "url": "https://github.com/acme/demo/issues/32", "state": "CLOSED",
+     "createdAt": "2026-12-19T01:00:00Z", "closedAt": "2026-12-20T02:00:00Z", "body": "body"},
+])
+def issue_status_ok(argv, **kwargs):
+    repo_calls.append((argv, kwargs))
+    return subprocess.CompletedProcess(argv, 0, all_issues, "")
+issue_result = repo_module.issue_status(Path("/tmp/registered"), timeout=5, run=issue_status_ok)
+assert [x["state"] for x in issue_result["issues"]] == ["OPEN", "CLOSED"]
+assert issue_result["issues"][1]["closed_at"] == "2026-12-20T02:00:00Z"
+assert "--state" in repo_calls[0][0] and "all" in repo_calls[0][0] and "--label" not in repo_calls[0][0]
+assert repo_calls[0][1]["cwd"] == str(Path("/tmp/registered").resolve()) and repo_calls[0][1]["timeout"] == 5
+def commit_log_ok(argv, **kwargs):
+    repo_calls.append((argv, kwargs))
+    return subprocess.CompletedProcess(argv, 0, "abcdef012345\t2026-12-20T01:00:00+00:00\tfixture\n", "")
+commit_result = repo_module.commit_activity(Path("/tmp/registered"), timeout=4, run=commit_log_ok)
+assert commit_result["items"][0]["hash"] == "abcdef012345"
+assert "--format=%H%x09%cI%x09%s" in repo_calls[-1][0] and repo_calls[-1][1]["timeout"] == 4
+def issue_timeout(argv, **kwargs):
+    raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+assert repo_module.issue_status(Path("/tmp/registered"), run=issue_timeout)["error"]
+
 assert server.static_file("/") == server.HERE / "index.html"
 assert server.static_file("/views/overview.js") == server.HERE / "views/overview.js"
 assert server.static_file("/views/settings.js") == server.HERE / "views/settings.js"
@@ -216,8 +242,9 @@ with tempfile.TemporaryDirectory() as tmp:
     mods = [server.Usage(*t).mod for t in teams.values()]
     assert [m.CACHE.parent.parent for m in mods] == [m.REPO_ROOT for m in mods] == [Path(r) for r in repos]
 
-    def serve(teams, issue_cache=None):
-        srv = server.ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler({k: (*t, NoUsage()) for k, t in teams.items()}, issue_cache))
+    def serve(teams, issue_cache=None, repo_reader=None, issue_status_reader=None):
+        srv = server.ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler(
+            {k: (*t, NoUsage()) for k, t in teams.items()}, issue_cache, repo_reader, issue_status_reader))
         threading.Thread(target=srv.serve_forever, daemon=True).start()
 
         def get(path):
@@ -266,6 +293,48 @@ with tempfile.TemporaryDirectory() as tmp:
     same_repo = serve({"alpha": teams["alpha"], "alpha-alt": teams["alpha"]}, fake_issues)
     issue_data = same_repo("/api/issues")[1]["repositories"]
     assert len(issue_data) == 1 and issue_data[0]["teams"] == ["alpha", "alpha-alt"] and len(fake_issues.calls) == 1
+
+    # 실제 분석은 한 번의 팀 스냅샷에서 계산되고, GitHub open/closed와 실제 repo 이벤트를 합친다
+    alpha_inbox = Path(repos[0]) / ".agent-mail/inbox.md"
+    alpha_original_inbox = alpha_inbox.read_text()
+    alpha_inbox.write_text(alpha_original_inbox + """## MSG-0002
+From: code1
+To: main-claude
+Subject: 결정 필요 #31
+Time: 2026-01-02 04:04
+
+이 메일은 #31 이슈와 연결됩니다.
+
+---
+""")
+    issue_rows = [{"number": 31, "title": "열린 이슈", "state": "OPEN", "created_at": "2026-01-02T01:00:00Z", "body": ""},
+                  {"number": 32, "title": "닫힌 이슈", "state": "CLOSED", "created_at": "2026-01-01T23:00:00Z",
+                   "closed_at": "2026-01-02T02:00:00Z", "body": ""}]
+    analysis = serve(teams, repo_reader=lambda repo: {"items": [{"hash": "abcdef012345", "time": "2026-01-02T03:00:00+00:00",
+                                                                 "subject": "fixture commit"}], "error": None},
+                     issue_status_reader=lambda repo: {"issues": issue_rows, "error": None})
+    assert analysis("/api/analysis")[0] == 400 and analysis("/api/analysis?team=ghost")[0] == 404
+    report = analysis("/api/analysis?team=alpha")[1]
+    assert report["team"] == "alpha" and len(report["datasets"]) == 9
+    assert [row["state"] for row in report["datasets"]["issue_status"]["rows"]] == ["열림", "닫힘"]
+    assert report["datasets"]["issue_status"]["row_refs"][0] == ["issue:#31", "MSG-0002"]
+    timeline = report["datasets"]["timeline_events"]["items"]
+    assert {item["type"] for item in timeline} >= {"commit", "issue_open", "issue_close"}
+    assert timeline == sorted(timeline, key=lambda item: item["ts"])
+    assert all(block["type"] in {"bar_chart", "line_chart", "table", "timeline", "dependency_graph", "diagram"}
+               for block in report["blocks"])
+    assert analysis("/api/mail?team=alpha&id=MSG-0001")[1]["message"]["subject"] == "A의 일"
+    assert analysis("/api/mail?team=%EB%B2%A0%ED%83%80%201&id=MSG-0001")[1]["message"]["subject"] == "B의 일"
+    assert analysis("/api/mail?team=alpha&id=../../server.py")[0] == 400
+    assert analysis("/api/mail?team=alpha&id=MSG-0099")[0] == 404
+
+    unavailable = serve(teams, repo_reader=lambda repo: {"items": [], "error": "git timeout"},
+                        issue_status_reader=lambda repo: {"issues": [], "error": "gh denied"})
+    mail_only = unavailable("/api/analysis?team=alpha")[1]
+    assert mail_only["availability"]["commits"]["state"] == mail_only["availability"]["issues"]["state"] == "unavailable"
+    assert "커밋" not in [series["name"] for series in mail_only["datasets"]["daily_activity"]["series"]]
+    assert "issue-status" not in [block["id"] for block in mail_only["blocks"]]
+    alpha_inbox.write_text(alpha_original_inbox)
     (Path(repos[1]) / ".agent-mail/NEEDS_ATTN").unlink()
 
     # 보고서 샘플 스트림: sample, status, 블록을 순서대로, done. 모르는 샘플 이름은 404 (파일 경로로 쓰지 않는다)

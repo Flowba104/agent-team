@@ -11,9 +11,11 @@ const Report = (() => {
   const arr = v => Array.isArray(v) ? v : [];
   const str = (v, n) => (typeof v === "string" ? v : typeof v === "number" ? String(v) : "").slice(0, n);
   const pick = (v, ok, dflt) => ok.includes(v) ? v : dflt;
-  const refsOf = v => [...new Set(arr(v).filter(r => typeof r === "string" && MSG.test(r)))].slice(0, 20);
+  const mailRef = r => typeof r === "string" && r.startsWith("mail:") ? r.slice(5) : r;
+  const refsOf = v => [...new Set(arr(v).map(mailRef).filter(r => typeof r === "string" && MSG.test(r)))].slice(0, 20);
   // 근거 칩에 마우스를 올리면 보이는 인용. 대조는 3단계 검증기가 한다
-  const quotes = v => Object.fromEntries(arr(v).filter(e => MSG.test(e?.ref) && typeof e.quote === "string").map(e => [e.ref, e.quote.slice(0, 120)]));
+  const quotes = v => Object.fromEntries(arr(v).map(e => ({ ...e, ref: mailRef(e?.ref) }))
+    .filter(e => MSG.test(e?.ref) && typeof e.quote === "string").map(e => [e.ref, e.quote.slice(0, 120)]));
 
   const TYPES = ["text", "summary", "table", "bar_chart", "line_chart", "timeline", "task_list", "alert", "dependency_graph", "diagram"];
   const TONES = ["neutral", "info", "ok", "warn", "bad"];
@@ -612,15 +614,39 @@ const Report = (() => {
 
   const SAMPLES = { progress: "진행 상황", bottleneck: "병목 분석", invalid: "걸러야 하는 블록",
     healthy: "정상 진행", stalled: "병목·지연", parallel: "병렬 작업" };
-  let es = null, ctx = { datasets: {}, mails: {}, agents: [] }, current = null, root = null;
+  let es = null, request = null, generation = 0, ctx = { datasets: {}, mails: {}, agents: [] }, current = null, root = null, rootTeam = null;
 
-  function mount(el) {
-    if (root === el) return;
+  function stop() {
+    generation++;
+    es?.close();
+    es = null;
+    request?.abort();
+    request = null;
+    charts.splice(0).forEach(c => c.destroy());
+    diagrams.clear();
+  }
+
+  function reset() {
+    stop();
+    root?.replaceChildren();
+    root = null;
+    rootTeam = null;
+    current = null;
+    ctx = { datasets: {}, mails: {}, agents: [] };
+  }
+
+  function mount(el, team) {
+    if (root === el && rootTeam === team) return;
+    if (root) reset();
     root = el;
+    rootTeam = team;
     const pick = h("div", "rb-pick");
     pick.setAttribute("role", "group");
-    pick.setAttribute("aria-label", "샘플 보고서");
-    pick.append(h("small", null, "샘플"));
+    pick.setAttribute("aria-label", "실제 팀 보고서와 샘플 보고서");
+    const live = h("button", null, "실제 팀 보고서");
+    live.dataset.act = "actual-report";
+    live.setAttribute("aria-pressed", "false");
+    pick.append(live, h("small", null, "샘플"));
     for (const [k, n] of Object.entries(SAMPLES)) {
       const b = h("button", null, n);
       b.dataset.act = "sample";
@@ -633,11 +659,9 @@ const Report = (() => {
 
   function start(name) {
     if (!Object.hasOwn(SAMPLES, name)) return;
-    es?.close();
-    charts.splice(0).forEach(c => c.destroy());
-    diagrams.clear();
+    stop();
     current = name;
-    for (const b of root.querySelectorAll(".rb-pick button")) b.setAttribute("aria-pressed", b.dataset.id === name);
+    for (const b of root.querySelectorAll(".rb-pick button")) b.setAttribute("aria-pressed", String(b.dataset.id === name));
     const art = root.querySelector(".report"), title = h("h1"), status = h("p", "rb-status"), foot = h("div", "rb-foot");
     status.setAttribute("role", "status");
     status.textContent = "연결 중…";
@@ -699,7 +723,66 @@ const Report = (() => {
     });
   }
 
-  return { prepare, place, mount, start, current: () => current, mail: id => own(ctx.mails, id) };
+  function startLive(team) {
+    if (!root || !team) return;
+    stop();
+    const mine = generation, controller = request = new AbortController();
+    current = "live";
+    for (const b of root.querySelectorAll(".rb-pick button")) b.setAttribute("aria-pressed", String(b.dataset.act === "actual-report"));
+    const art = root.querySelector(".report"), title = h("h1"), status = h("p", "rb-status"), foot = h("div", "rb-foot");
+    status.setAttribute("role", "status");
+    status.textContent = "현재 팀 메일과 저장소 데이터 계산 중…";
+    art.replaceChildren(title, status, foot);
+    title.textContent = `실제 팀 보고서 · ${team}`;
+    fetch(`/api/analysis?team=${encodeURIComponent(team)}`, { cache: "no-store", signal: controller.signal })
+      .then(async response => {
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "분석을 불러오지 못했습니다");
+        return data;
+      }).then(data => {
+        if (mine !== generation || current !== "live" || team !== rootTeam) return;
+        ctx = { datasets: own(data, "datasets") || {}, mails: {}, agents: arr(data.agents) };
+        const availability = data.availability || {};
+        if (!availability.mail?.count) {
+          status.textContent = "이 팀 메일함이 비어 있습니다.";
+          return;
+        }
+        const allowed = new Set(["bar_chart", "line_chart", "table", "timeline", "dependency_graph", "diagram"]);
+        const rendered = [], failures = [];
+        for (const raw of arr(data.blocks)) {
+          if (!allowed.has(raw?.type)) { failures.push(`${str(raw?.id, 40) || "(id 없음)"}: 계산 시각화가 아닌 블록`); continue; }
+          try {
+            const block = prepare(raw, ctx);
+            const figure = DRAW[block.type](block);
+            figure.dataset.block = block.id;
+            status.before(figure);
+            figure.draw?.();
+            rendered.push(block.type);
+          } catch (error) {
+            failures.push(`${str(raw?.id, 40) || "(id 없음)"}: ${str(error.message, 120)}`);
+          }
+        }
+        const missing = [availability.commits?.state === "unavailable" ? "저장소 기록 조회 불가" : "",
+          availability.issues?.state === "unavailable" ? "GitHub 이슈 조회 불가" : ""].filter(Boolean);
+        status.textContent = rendered.length
+          ? `계산 블록 ${rendered.length}개 표시${missing.length ? ` · ${missing.join(" · ")}` : ""}`
+          : "표시할 계산 데이터가 없습니다.";
+        if (failures.length || Object.keys(data.rejected || {}).length || Object.keys(data.warnings || {}).length) {
+          const details = h("details"), list = h("ul");
+          details.append(h("summary", null, "검증 요약"), list);
+          for (const [id, reasons] of Object.entries(data.rejected || {})) for (const reason of reasons) list.append(h("li", "bad", `버림 ${id}: ${reason}`));
+          for (const [id, reasons] of Object.entries(data.warnings || {})) for (const reason of reasons) list.append(h("li", null, `${id}: ${reason}`));
+          failures.forEach(reason => list.append(h("li", "bad", reason)));
+          foot.replaceChildren(details);
+        }
+      }).catch(error => {
+        if (error.name === "AbortError" || mine !== generation || team !== rootTeam) return;
+        status.textContent = `실제 팀 분석을 불러오지 못했습니다: ${str(error.message, 160)}`;
+        status.classList.add("bad");
+      });
+  }
+
+  return { prepare, place, mount, start, startLive, reset, current: () => current, mail: id => own(ctx.mails, id) };
 })();
 
 if (typeof module !== "undefined") module.exports = Report;

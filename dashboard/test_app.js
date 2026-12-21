@@ -12,6 +12,7 @@ assert.deepStrictEqual(parseRoute("#team=베타%201"), {
 });
 assert.strictEqual(projectHref("Team #1"), "#/p/Team%20%231");
 assert.strictEqual(projectHref("Team #1", { view: "mail", thread: "MSG-0061" }), "#/p/Team%20%231?view=mail&thread=MSG-0061");
+assert.strictEqual(VIEWS.report[0], "대화 흐름 보고서");
 assert.strictEqual(Overview.linkFor({ kind: "thread", team: "Team #1", id: "MSG-0061" }), "#/p/Team%20%231?view=mail&thread=MSG-0061");
 assert.strictEqual(Overview.linkFor({ kind: "attention", team: "Team #1", id: "MSG-0062", thread: "MSG-0061" }), "#/p/Team%20%231?view=mail&thread=MSG-0061");
 assert.strictEqual(Overview.linkFor({ kind: "agent", team: "Team #1", id: "code1" }), "#/p/Team%20%231?view=graph&agent=code1");

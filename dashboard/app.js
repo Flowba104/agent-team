@@ -40,6 +40,8 @@ let conn = { state: "loading" }, timer, turn = 0;
 let projectList = [];
 let issueRequestedAt = 0, issueRequest = null;
 let navRequest = null;
+let mailRequest = 0;
+let routePanelResolved = false;
 
 function syncProjects(projects, current) {
   const list = $("nav-projects");
@@ -161,10 +163,18 @@ async function tick() {
   else {
     conn = { state: "ok" };
     if (current.page === "project") {
+      const selectedId = ui.panel?.kind === "mail" ? ui.panel.id : null;
+      const selectedMail = selectedId && projectData?.report_mail?.id === selectedId ? projectData.report_mail : null;
+      const selectedMailLoading = selectedId && projectData?.report_mail_loading === selectedId ? selectedId : null;
+      const selectedMailError = selectedId && projectData?.report_mail_error ? projectData.report_mail_error : null;
       projectData = data;
-      if (current.thread) {
+      if (selectedMail) projectData.report_mail = selectedMail;
+      else if (selectedMailLoading) projectData.report_mail_loading = selectedMailLoading;
+      else if (selectedMailError) projectData.report_mail_error = selectedMailError;
+      if (current.thread && !routePanelResolved) {
         const selected = data.threads?.find(thread => thread.id === current.thread || thread.replies.some(reply => reply.id === current.thread));
         if (selected) ui.panel = { kind: "thread", id: selected.id };
+        routePanelResolved = true;
       }
     }
     else { overviewData = data; projectList = data.teams; }
@@ -175,7 +185,10 @@ async function tick() {
 }
 
 function navigate() {
+  Report.reset();
+  mailRequest++;
   route = parseRoute();
+  routePanelResolved = false;
   turn++;
   conn = { state: "loading" };
   projectData = null;
@@ -207,8 +220,43 @@ function toggle(kind, id) {
   ui.panel = ui.panel?.kind === kind && ui.panel.id === id ? null : { kind, id };
 }
 
+async function openReportMail(id) {
+  const messageId = String(id || "").startsWith("mail:") ? String(id).slice(5) : String(id || "");
+  if (!projectData || route.page !== "project" || !/^MSG-\d{4,6}$/.test(messageId)) return;
+  if (ui.panel?.kind === "mail" && ui.panel.id === messageId) {
+    mailRequest++;
+    ui.panel = null;
+    render();
+    return;
+  }
+  const local = (projectData.threads || []).flatMap(thread => [thread, ...(thread.replies || [])]).find(message => message.id === messageId);
+  const mine = ++mailRequest, team = route.team;
+  ui.panel = { kind: "mail", id: messageId };
+  projectData = { ...projectData, report_mail: local || null, report_mail_loading: local ? null : messageId, report_mail_error: null };
+  render();
+  if (local) return;
+  try {
+    const data = await getJSON(`/api/mail?team=${encodeURIComponent(team)}&id=${encodeURIComponent(messageId)}`);
+    if (mine !== mailRequest || route.page !== "project" || route.team !== team || ui.panel?.id !== messageId) return;
+    projectData = { ...projectData, report_mail: data.message || null, report_mail_loading: null,
+                    report_mail_error: data.error || (!data.message ? "메일을 찾을 수 없습니다." : null) };
+    render();
+  } catch {
+    if (mine !== mailRequest || route.team !== team || ui.panel?.id !== messageId) return;
+    projectData = { ...projectData, report_mail: null, report_mail_loading: null, report_mail_error: "메일을 불러오지 못했습니다." };
+    render();
+  }
+}
+
 const ACTIONS = {
-  view: id => ui.view = id,
+  view: id => {
+    if (ui.view === "report" && id !== "report") {
+      Report.reset();
+      mailRequest++;
+      if (ui.panel?.kind === "mail") ui.panel = null;
+    }
+    ui.view = id;
+  },
   filter: id => { ui.view = "mail"; ui.filter = id; },
   jump: id => {
     const thread = target(projectData, id);
@@ -219,8 +267,17 @@ const ACTIONS = {
   tab: id => ui.tab = id,
   raw: () => ui.raw = !ui.raw,
   thread: id => toggle("thread", id),
-  mail: id => toggle("mail", id),
-  sample: id => Report.start(id),
+  mail: id => Report.current() === "live" ? openReportMail(id) : toggle("mail", id),
+  sample: id => {
+    mailRequest++;
+    if (ui.panel?.kind === "mail") ui.panel = null;
+    Report.start(id);
+  },
+  "actual-report": () => {
+    mailRequest++;
+    if (ui.panel?.kind === "mail") ui.panel = null;
+    Report.startLive(route.team);
+  },
   agent: id => toggle("agent", id),
   close: closePanel,
 };

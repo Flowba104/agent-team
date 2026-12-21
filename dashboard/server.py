@@ -16,6 +16,7 @@
 import argparse
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -28,22 +29,26 @@ HERE = Path(__file__).resolve().parent
 
 if __package__:
     from .core.limits import BACKOFF, LIMITS, LIMITS_TTL, USAGE_TTL, Limits, Usage, rate_limited, retry_after
-    from .modules import repo as repo_module
+    from .modules import agent_team, repo as repo_module
+    from .reports.engine import calculated_blocks as report_blocks
     from .modules.agent_team import (
         ACTIVE_SEC, ATTN_RE, BUSY_RE, FIELD_RE, MSG_RE, RELAY_RE, SCAN_SEC, TAIL_LINES,
         agent_state, build_threads, capture, epoch, find_repo, keep_scanning, load_teams, overview,
         parse_agents, parse_attn, parse_context, parse_inbox, parse_relay, project, read,
         refresh, resolve, scan_teams, snapshot, tmux, tmux_sessions,
     )
+    from .reports.validation import validate_report
 else:
     from core.limits import BACKOFF, LIMITS, LIMITS_TTL, USAGE_TTL, Limits, Usage, rate_limited, retry_after
-    from modules import repo as repo_module
+    from modules import agent_team, repo as repo_module
+    from reports.engine import calculated_blocks as report_blocks
     from modules.agent_team import (
         ACTIVE_SEC, ATTN_RE, BUSY_RE, FIELD_RE, MSG_RE, RELAY_RE, SCAN_SEC, TAIL_LINES,
         agent_state, build_threads, capture, epoch, find_repo, keep_scanning, load_teams, overview,
         parse_agents, parse_attn, parse_context, parse_inbox, parse_relay, project, read,
         refresh, resolve, scan_teams, snapshot, tmux, tmux_sessions,
     )
+    from reports.validation import validate_report
 
 # ── HTTP ─────────────────────────────────────────────────────────────────────
 
@@ -51,6 +56,7 @@ PAGES = {"/": "index.html", "/index.html": "index.html", "/style.css": "style.cs
          "/app.js": "app.js", "/render.js": "render.js", "/report.js": "report.js",
          "/views/agent-team.js": "views/agent-team.js", "/views/overview.js": "views/overview.js",
          "/views/settings.js": "views/settings.js"}
+REPORT_MAIL_ID = re.compile(r"^MSG-\d{4,6}$")
 ISSUES = repo_module.IssueCache()
 SAMPLES = HERE / "design-ref" / "report-samples"
 SAMPLE_NAMES = ("progress", "bottleneck", "invalid", "healthy", "stalled", "parallel")
@@ -71,10 +77,14 @@ def static_file(path):
     return f if ok else None
 
 
-def make_handler(live, issue_cache=None):
+def make_handler(live, issue_cache=None, repo_reader=None, issue_status_reader=None):
     """live: {팀 이름: (repo, team, maildir, usage)}. --scan이면 실행 중에 바뀐다."""
     if issue_cache is None:
         issue_cache = ISSUES
+    if repo_reader is None:
+        repo_reader = repo_module.commit_activity
+    if issue_status_reader is None:
+        issue_status_reader = repo_module.issue_status
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):
             pass
@@ -176,6 +186,52 @@ def make_handler(live, issue_cache=None):
                 with ThreadPoolExecutor(max_workers=max(1, min(8, len(groups)))) as pool:
                     results = list(pool.map(issues, groups.values()))
                 self.send_json(200, {"repositories": results})
+                return
+            if path == "/api/analysis":
+                name = query.get("team", [None])[0]
+                if name is None:
+                    return self.send_json(400, {"error": "명시적 팀이 필요합니다. ?team=<이름>을 지정하세요."})
+                team = teams.get(name)
+                if team is None:
+                    return self.send_json(404, {"error": "등록된 팀을 찾을 수 없습니다."})
+
+                def safe_read(fn, fallback):
+                    try:
+                        return fn()
+                    except Exception:
+                        return fallback
+
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    commits_future = pool.submit(safe_read, lambda: repo_reader(team[0]),
+                                                 {"items": [], "error": "git 저장소 조회를 사용할 수 없습니다"})
+                    issues_future = pool.submit(safe_read, lambda: issue_status_reader(team[0]),
+                                                {"issues": [], "error": "GitHub 이슈 조회를 사용할 수 없습니다"})
+                    sources = {"commits": commits_future.result(), "issues": issues_future.result()}
+                try:
+                    report = agent_team.report_snapshot(team, sources)
+                    checked = validate_report(report_blocks(report), report["datasets"], report["mails"],
+                                              report["agents"])
+                except Exception as error:
+                    return self.send_json(500, {"error": f"보고서 계산을 완료하지 못했습니다: {type(error).__name__}"})
+                self.send_json(200, {"team": report["team"], "datasets": report["datasets"],
+                                     "agents": report["agents"],
+                                     "availability": report["availability"], "blocks": checked["blocks"],
+                                     "verification": checked["verification"], "warnings": checked["warnings"],
+                                     "rejected": checked["rejected"]})
+                return
+            if path == "/api/mail":
+                name, message_id = query.get("team", [None])[0], query.get("id", [None])[0]
+                if name is None or message_id is None:
+                    return self.send_json(400, {"error": "team과 MSG id가 필요합니다."})
+                if not REPORT_MAIL_ID.fullmatch(message_id):
+                    return self.send_json(400, {"error": "MSG id 형식이 올바르지 않습니다."})
+                team = teams.get(name)
+                if team is None:
+                    return self.send_json(404, {"error": "등록된 팀을 찾을 수 없습니다."})
+                message = agent_team.mail_message(team, message_id)
+                if message is None:
+                    return self.send_json(404, {"error": "이 팀의 메일함에서 메시지를 찾을 수 없습니다."})
+                self.send_json(200, {"team": name, "message": message})
                 return
             if path == "/api/state":
                 name = query.get("team", [None])[0]

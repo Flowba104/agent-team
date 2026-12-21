@@ -348,6 +348,29 @@ def overview(team_info):
     return {"team": team, "repo": str(repo), "attention": attention, "threads": open_threads, "agents": human}
 
 
+def report_snapshot(team_info, repo_sources=None, now=None):
+    """Build one bounded report snapshot without usage or tmux access."""
+    if __package__ and "." in __package__:
+        from ..reports.engine import build
+    else:
+        from reports.engine import build
+    return build(sys.modules[__name__], team_info, repo_sources, now)
+
+
+def datasets(team_info, repo_sources=None, now=None):
+    """Return the nine Agent Team report datasets from a single maildir read."""
+    return report_snapshot(team_info, repo_sources, now)["datasets"]
+
+
+def mail_message(team_info, message_id):
+    """Find one exact source message, including messages outside the 60-thread view."""
+    if __package__ and "." in __package__:
+        from ..reports.engine import find_mail
+    else:
+        from reports.engine import find_mail
+    return find_mail(sys.modules[__name__], team_info[2], message_id)
+
+
 def project(team):
     """홈 카드 한 장. 한 팀을 읽지 못해도 나머지 팀은 보이게 오류를 카드에 담는다."""
     out = {"team": team[1], "repo": str(team[0])}

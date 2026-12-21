@@ -12,7 +12,7 @@
 | 5. 폰트, 토큰 색, MSG 번호 정리, 모바일 폭, 요구사항 섹션 1~7 (#6) | 완료 |
 | 6. 메일 본문 형식 규칙을 `agent-mail-template/roles/`에 반영 (#2) | 완료. 이미 깔린 9곳도 `switch.sh`로 교체 (이전 구성은 각 메일함의 `prev-team/`) |
 | 7. 새 프로젝트 자동으로 찾기 (`--scan`, `run.sh`) (#7) | 완료 |
-| 8. 대화 흐름 보고서 1단계: 블록 렌더러 10종, diagram 배치, 샘플 스트리밍 (`report.js`, `/api/report/stream?sample=`) (#9) | 완료. 설계는 `design-ref/REPORT_DESIGN.md`, 2~5단계 남음 |
+| 8. 대화 흐름 보고서 1단계: 블록 렌더러 10종, diagram 배치, 샘플 스트리밍 (`report.js`, `/api/report/stream?sample=`) (#9) | 완료. 2·3단계는 #15에서 완료. 4·5단계 남음 |
 
 ## 데이터 매핑
 
@@ -58,13 +58,16 @@
 
 ## 2026-12-22 Control Center
 
-- [#13 C2](https://github.com/Flowba104/agent-team/issues/13): Overview, 프로젝트 사이드바, Usage 자리, 읽기 전용 Settings를 연결했다. 기존 팀 화면은 `#/p/<팀>`과 기존 `#team=<팀>` 주소에서 열린다.
+- C2에서 Overview, 프로젝트 사이드바, Usage 자리, 읽기 전용 Settings를 연결했다. 기존 팀 화면은 `#/p/<팀>`과 기존 `#team=<팀>` 주소에서 열린다. [#13](https://github.com/Flowba104/agent-team/issues/13)
 - Overview는 직접 확인, 답장 대기, 사람 확인이 필요한 에이전트, 각 저장소의 열린 `결정 필요` 이슈를 표시한다. GitHub 결과는 저장소별로 60초 캐시하며, 조회가 늦거나 실패해도 로컬 항목을 표시한다.
 - 테스트 4개와 `git diff --check`가 통과했다. 임시 팀으로 Chromium 1440·1024·390px에서 메일·에이전트 패널, 새로고침, Settings, 키보드 탐색, 가로 넘침과 콘솔 오류를 확인했다. 검수 이미지는 #13에 첨부했다.
-- Settings는 `--repo`와 `--scan`의 현재 팀 목록을 사용한다. 별도 프로젝트 등록 파일 도입 여부는 [#14 결정 필요](https://github.com/Flowba104/agent-team/issues/14)에 남겼다.
+- Settings는 `--repo`와 `--scan`의 현재 팀 목록을 사용한다. 별도 프로젝트 등록 파일 도입 여부는 결정 이슈에 남겼다. [#14 결정 필요](https://github.com/Flowba104/agent-team/issues/14)
+- R2에서 `reports/`에 데이터셋 9종과 블록·근거 검증기를 추가했다. `GET /api/analysis?team=`으로 실제 메일함과 조회 가능한 Git·GitHub 기록에서 계산한 결과를 제공한다. 기록 조회는 커밋 100건과 이슈 1,000건까지다. 시각을 UTC로 맞추고 저장소 조회 실패를 보고서에 표시한다. [#15](https://github.com/Flowba104/agent-team/issues/15)
+- 팀 화면의 **대화 흐름 보고서 → 실제 팀 보고서**에서 표·차트·타임라인·위임 관계를 볼 수 있다. 실제 보고서는 계산 블록만 표시한다. 근거 칩은 같은 팀의 원본 메일을 연다. 기존 샘플 모드도 유지했다.
+- 기존 테스트 4개, `python3 dashboard/test_report_engine.py`, `git diff --check`가 통과했다. 실제 팀 메일함과 임시 팀으로 계산값, 열린·닫힌 이슈, 오래된 근거, 샘플과 실데이터 전환, 이전 팀의 늦은 응답 폐기를 확인했다.
 
 ## 남은 일
 
-GitHub 이슈로 관리한다: #4 메시지 입력 (`#panel-foot`).
+GitHub #4의 메시지 입력 (`#panel-foot`)과 #14의 프로젝트 등록 방식 결정이 남았다. 실제 보고서의 Provider 연결, 보고서 저장, 자연어 질문은 REPORT_DESIGN의 후속 단계다.
 
 `~/repo/agent-team-template`은 이 저장소를 가리키는 심볼릭 링크다. 그래서 `agt init`, `agt switch`, `agt upgrade`는 지금 체크아웃된 브랜치의 파일을 쓴다.

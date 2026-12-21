@@ -240,7 +240,7 @@ const VIEWS = {
   mail: ["팀 대화", mailHTML, "mail"],
   graph: ["협업 그래프", graphHTML, "network"],
   log: ["활동 기록", logHTML, "activity"],
-  report: ["대화 흐름 요약 (샘플)", null, "list"],   // report.js가 #report 안을 직접 그린다
+  report: ["대화 흐름 보고서", null, "list"],   // report.js가 #report 안을 직접 그린다
 };
 const tabsHTML = () => Object.entries(VIEWS).map(([k, [n, , i]]) =>
   `<button class="${ui.view === k ? "on" : ""}" aria-pressed="${ui.view === k}" data-act="view" data-id="${k}">${icon(i)}${n}</button>`).join("");
@@ -260,8 +260,14 @@ function msgHTML(m) {
 // {head, body, msgs, bottom}. msgs 가 있으면 body 대신 메일을 그린다.
 function panelParts(d) {
   if (ui.panel.kind === "mail") {
-    // 보고서의 근거 칩. 팀 메일함에 없으면 샘플 메일에서 찾는다
-    const m = d.threads.flatMap(messages).find(x => x.id === ui.panel.id) || sampleMail(ui.panel.id);
+    // 샘플 근거는 샘플 원문, 실제 보고서 근거는 같은 팀 메일함에서 찾는다.
+    if (d.report_mail_loading === ui.panel.id)
+      return { head: `<div class="line"><h3>${esc(ui.panel.id)}</h3>${closeBtn}</div>`, body: '<div class="empty">원본 메일을 불러오는 중…</div>' };
+    const sample = Report.current() === "live" ? null : sampleMail(ui.panel.id);
+    const m = sample || d.threads.flatMap(messages).find(x => x.id === ui.panel.id)
+      || (d.report_mail?.id === ui.panel.id ? d.report_mail : null);
+    if (!m && d.report_mail_error)
+      return { head: `<div class="line"><h3>${esc(ui.panel.id)}</h3>${closeBtn}</div>`, body: `<div class="empty">${esc(d.report_mail_error)}</div>` };
     if (!m) return { head: `<div class="line"><h3>${esc(ui.panel.id)}</h3>${closeBtn}</div>`, body: '<div class="empty">이 메일을 찾을 수 없습니다.</div>' };
     return { head: `<div class="line"><h3>${esc(m.subject || "(제목 없음)")}</h3>${closeBtn}</div><div class="line"><small>${esc(m.id)}</small>${m.sample ? "<small>샘플 메일</small>" : ""}</div>`,
              msgs: [{ ...m, depth: 0 }] };
@@ -389,7 +395,7 @@ function render(last, conn, team) {
   const report = ui.view === "report";
   $("view").hidden = report;
   $("report").hidden = !report;
-  if (report) Report.mount($("report"));
+  if (report) Report.mount($("report"), team);
   else put("view", VIEWS[ui.view][1](d));
   renderPanel(d);
 }

@@ -7,6 +7,11 @@ const load = f => JSON.parse(fs.readFileSync(`${dir}/${f}`, "utf8"));
 const datasets = load("datasets.json");
 const ctx = { datasets, agents: datasets.msg_counts_by_agent.labels };
 
+const typedRef = prepare({ type: "text", id: "typed-ref", md: "근거 문장", refs: ["mail:MSG-0034"],
+  evidence: [{ ref: "mail:MSG-0034", quote: "결정 전까지 단어장 저장은 멈춘다" }] }, ctx);
+assert.deepStrictEqual(typedRef.refs, ["MSG-0034"]);
+assert.strictEqual(typedRef.quotes["MSG-0034"], "결정 전까지 단어장 저장은 멈춘다");
+
 // 모든 블록을 돌려서 {id: 결과 | 버린 이유}, 경고는 id별로
 function run(report) {
   const out = {}, warns = {};
