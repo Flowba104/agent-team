@@ -28,6 +28,32 @@ assert got == {"MSG-0001": [("code1", "sent")], "MSG-0002": [("code2", "failed")
 assert server.parse_attn(["MSG-0003: a: b", "MSG-0003: c", "그 밖의 줄"]) == {"MSG-0003": ["a: b", "c"]}
 assert server.epoch("2026-01-02 03:04") and server.epoch("") is None and server.epoch("어제") is None
 
+state_cases = [
+    ("trust", ["Trust this folder?", "", "❯ No, exit", "  Yes, I trust this folder", "", "enter to confirm · esc to cancel"],
+     [], ("waiting", "직접 확인 필요")),
+    ("actual-height trust", ["────────────────────", " Trust this folder?", "",
+                              " /tmp/fixture", "", " Files here can run code without asking. Learn more", "",
+                              " ❯ No, exit", "   Yes, I trust this folder", "", " enter to confirm · esc to cancel"],
+     [], ("waiting", "직접 확인 필요")),
+    ("permission", ["Do you want to proceed?", "", "❯ 1. Yes", "  2. No", "", "Esc to cancel"],
+     [], ("waiting", "직접 확인 필요")),
+    ("prompt", ["────────────────────────", "❯\xa0", "────────────────────────", "  ⏵⏵ bypass permissions on (shift+tab to cycle)"],
+     [], ("idle", "쉬는 중")),
+    ("prompt with mail", ["❯", "────────────", "  bypass permissions on (shift+tab to cycle)"],
+     ["mail"], ("waiting", "처리할 메일 있음")),
+    ("explicit work", ["✻ Thinking…", "esc to interrupt", "────────", "❯ "],
+     [], ("busy", "작업 중")),
+    ("activity fallback", ["Ordinary output"], [], ("busy", "작업 중")),
+    ("historical trust prompt", ["Trust this folder?", "❯ No, exit", "Yes, I trust this folder", "enter to confirm · esc to cancel",
+                                  "Ready", "────────", "❯ ", "────────", "  bypass permissions on"],
+     [], ("idle", "쉬는 중")),
+]
+for name, lines, pending, expected in state_cases:
+    assert server.agent_state({"cli": "claude"}, 99, lines, pending, {}, 100) == expected, name
+assert server.agent_state({"cli": "codex"}, 99, ["❯ "], [], {}, 100) == ("busy", "작업 중")
+assert server.agent_state({"cli": "claude"}, None, [], [], {}, 100) == ("off", "꺼짐")
+assert server.agent_state({"cli": "claude"}, 99, [], [], {"claude": {"windows": [{"pct": 100}]}}, 100) == ("limit", "한도 소진")
+
 assert server.static_file("/") == server.HERE / "index.html"
 assert server.static_file("/static/icons/mail.svg") == server.HERE / "static/icons/mail.svg"
 for bad in ("/static", "/static/../server.py", "/server.py", "/vendor", "/vendor/../server.py", "/vendor/../app.js", "/../README.md", "//etc/passwd", "/design-ref/ui-reference/app.js"):

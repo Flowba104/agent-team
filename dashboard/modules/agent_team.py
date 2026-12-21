@@ -17,6 +17,7 @@ HERE = Path(__file__).resolve().parent.parent
 
 # 에이전트 CLI가 일하는 중일 때 화면 하단에 찍는 문구
 BUSY_RE = re.compile(r"esc to interrupt|esc to cancel|working \(|thinking…|thinking\.\.\.", re.I)
+WORK_RE = re.compile(r"esc to interrupt|working \(|thinking…|thinking\.\.\.", re.I)
 ACTIVE_SEC = 8          # 마지막 출력이 이 안이면 "작업 중"으로 본다
 TAIL_LINES = 40         # 카드에 실어 보낼 화면 줄 수
 SCAN_SEC = 10           # --scan 폴더를 다시 찾는 간격
@@ -222,6 +223,21 @@ def agent_state(a, sess_act, lines, pending, limits, now):
     if any(w.get("pct", 0) >= 100 for w in lim.get("windows", [])):
         return "limit", "한도 소진"
     tail_txt = "\n".join(lines[-6:])
+    if a["cli"] == "claude":
+        if WORK_RE.search(tail_txt):
+            return "busy", "작업 중"
+        screen = lines[-TAIL_LINES:]
+        title_at = next((i for i in range(len(screen) - 1, -1, -1)
+                         if re.fullmatch(r"[ \t\xa0]*(?:Trust this folder\?|Do you want to proceed\?)[ \t\xa0]*", screen[i], re.I)), None)
+        selection_at = next((i for i, line in enumerate(screen) if title_at is not None and i > title_at
+                             and re.match(r"^[ \t\xa0]*❯[ \t\xa0]*\S", line)), None)
+        footer_at = next((i for i, line in enumerate(screen) if selection_at is not None and i > selection_at
+                          and re.search(r"\b(?:enter to confirm|esc to cancel)\b", line, re.I)), None)
+        if footer_at is not None and not any(line.strip() for line in screen[footer_at + 1:]):
+            return "waiting", "직접 확인 필요"
+        prompt = re.search(r"(?m)^[ \t\xa0]*❯[ \t\xa0]*$", tail_txt)
+        if prompt:
+            return ("waiting", "처리할 메일 있음") if pending else ("idle", "쉬는 중")
     if BUSY_RE.search(tail_txt) or now - sess_act < ACTIVE_SEC:
         return "busy", "작업 중"
     if pending:
