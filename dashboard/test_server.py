@@ -12,6 +12,7 @@ import urllib.request
 from pathlib import Path
 
 import server
+import core.limits as limit_module
 
 RELAY = """[2026-01-02 03:04:05] watch.py 시작
 [2026-01-02 03:04:06] MSG-0001 -> =team/code1: 알림 전송 (depth=0)
@@ -53,11 +54,11 @@ with tempfile.TemporaryDirectory() as tmp:
     mods = [server.Usage(server.HERE.parent, f"t{i}", home / f"mail{i}").mod for i in range(2)]
     for m in mods:
         m.http_json, m.time, m.CACHE = fake_http, fake_time, home / f"{id(m)}.json"
-    real_time, server.time, server.LIMITS = server.time, fake_time, server.Limits()
+    real_time, limit_module.time, limit_module.LIMITS = limit_module.time, fake_time, limit_module.Limits()
     try:
         def at(t):
             clock[0] = t
-            return server.LIMITS.get(mods[0])["claude"]
+            return limit_module.LIMITS.get(mods[0])["claude"]
 
         reply[0] = too_many()
         for t, n in ((0, 1), (599, 1), (600, 2), (1799, 2), (1800, 3), (4200, 4), (7799, 4), (7800, 5), (11399, 5)):
@@ -76,9 +77,9 @@ with tempfile.TemporaryDirectory() as tmp:
         assert at(11820)["retry_at"] == 11820 + 1200 and len(calls) == 8   # 백오프는 Retry-After와 따로 늘어난다
 
         # 팀 두 개가 같은 결과를 쓴다
-        server.LIMITS, reply[0] = server.Limits(), {"five_hour": {"utilization": 1, "resets_at": None}}
+        limit_module.LIMITS, reply[0] = limit_module.Limits(), {"five_hour": {"utilization": 1, "resets_at": None}}
         n = len(calls)
-        assert server.LIMITS.get(mods[0]) == server.LIMITS.get(mods[1]) and len(calls) == n + 1
+        assert limit_module.LIMITS.get(mods[0]) == limit_module.LIMITS.get(mods[1]) and len(calls) == n + 1
 
         # usage.py 단독 실행(tmux usage 창)도 429면 10분 동안 다시 묻지 않는다
         reply[0], n = too_many(), len(calls)
@@ -86,7 +87,7 @@ with tempfile.TemporaryDirectory() as tmp:
             clock[0] = t
             assert mods[0].live_limits()[0]["claude"].startswith("조회 제한 중") and len(calls) == n + k, (t, calls)
     finally:
-        server.time, server.LIMITS = real_time, server.Limits()
+        limit_module.time, limit_module.LIMITS = real_time, limit_module.Limits()
         if old_home is not None:
             os.environ["HOME"] = old_home
 
