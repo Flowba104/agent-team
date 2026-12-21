@@ -1,0 +1,344 @@
+{
+  "msg_counts_by_agent": {
+    "kind": "series",
+    "labels": [
+      "main-claude",
+      "main-gpt",
+      "code1",
+      "code2"
+    ],
+    "series": [
+      {
+        "name": "보낸 메일",
+        "unit": "건",
+        "data": [
+          4,
+          1,
+          2,
+          2
+        ]
+      },
+      {
+        "name": "받은 메일",
+        "unit": "건",
+        "data": [
+          5,
+          1,
+          1,
+          2
+        ]
+      }
+    ]
+  },
+  "reply_time_by_agent": {
+    "kind": "series",
+    "labels": [
+      "main-claude",
+      "main-gpt",
+      "code1",
+      "code2"
+    ],
+    "series": [
+      {
+        "name": "답장 시간 중앙값",
+        "unit": "분",
+        "data": [
+          610,
+          280,
+          40,
+          30
+        ]
+      },
+      {
+        "name": "최장",
+        "unit": "분",
+        "data": [
+          810,
+          280,
+          40,
+          30
+        ]
+      }
+    ]
+  },
+  "wait_trend": {
+    "kind": "series",
+    "labels": [
+      "20시",
+      "22시",
+      "00시",
+      "02시",
+      "04시",
+      "06시",
+      "08시"
+    ],
+    "series": [
+      {
+        "name": "답장 대기 스레드",
+        "unit": "개",
+        "data": [
+          1,
+          2,
+          2,
+          2,
+          2,
+          3,
+          3
+        ]
+      },
+      {
+        "name": "최장 대기",
+        "unit": "분",
+        "data": [
+          20,
+          140,
+          260,
+          380,
+          500,
+          620,
+          740
+        ]
+      }
+    ]
+  },
+  "waiting_pairs": {
+    "kind": "table",
+    "columns": [
+      {
+        "key": "from",
+        "label": "기다리는 쪽"
+      },
+      {
+        "key": "to",
+        "label": "답할 쪽"
+      },
+      {
+        "key": "subject",
+        "label": "내용"
+      },
+      {
+        "key": "minutes",
+        "label": "대기",
+        "unit": "분"
+      }
+    ],
+    "rows": [
+      {
+        "from": "code1",
+        "to": "main-claude",
+        "subject": "단어장 저장 방식 결정",
+        "minutes": 810
+      },
+      {
+        "from": "code2",
+        "to": "main-claude",
+        "subject": "다음 작업 요청",
+        "minutes": 350
+      },
+      {
+        "from": "main-claude",
+        "to": "code2",
+        "subject": "예문 발음 재생",
+        "minutes": 60
+      }
+    ],
+    "row_refs": [
+      [
+        "MSG-0202",
+        "MSG-0208"
+      ],
+      [
+        "MSG-0207"
+      ],
+      [
+        "MSG-0209"
+      ]
+    ]
+  },
+  "timeline_events": {
+    "kind": "events",
+    "items": [
+      {
+        "ts": "2026-12-20T20:00",
+        "actor": "main-claude",
+        "target": "code1",
+        "type": "delegate",
+        "label": "단어장 위임",
+        "ref": "MSG-0201"
+      },
+      {
+        "ts": "2026-12-20T20:40",
+        "actor": "code1",
+        "target": "main-claude",
+        "type": "attn",
+        "label": "저장 방식 질문",
+        "ref": "MSG-0202"
+      },
+      {
+        "ts": "2026-12-20T21:00",
+        "actor": "main-claude",
+        "target": "code2",
+        "type": "delegate",
+        "label": "플래시카드 위임",
+        "ref": "MSG-0203"
+      },
+      {
+        "ts": "2026-12-20T21:30",
+        "actor": "code2",
+        "target": "main-claude",
+        "type": "reply",
+        "label": "스키마 대기, 간격 함수 먼저",
+        "ref": "MSG-0204"
+      },
+      {
+        "ts": "2026-12-21T01:50",
+        "actor": "main-gpt",
+        "target": "main-claude",
+        "type": "reply",
+        "label": "SM-2 권장",
+        "ref": "MSG-0206"
+      },
+      {
+        "ts": "2026-12-21T02:40",
+        "actor": "code2",
+        "target": "main-claude",
+        "type": "attn",
+        "label": "할 일 없음, 다음 작업 요청",
+        "ref": "MSG-0207"
+      },
+      {
+        "ts": "2026-12-21T03:15",
+        "actor": "main-claude",
+        "target": "code2",
+        "type": "fail",
+        "label": "알림 전송 실패 (세션 응답 없음)",
+        "ref": "MSG-0207"
+      },
+      {
+        "ts": "2026-12-21T06:10",
+        "actor": "code1",
+        "target": "main-claude",
+        "type": "attn",
+        "label": "저장 방식 재확인",
+        "ref": "MSG-0208"
+      },
+      {
+        "ts": "2026-12-21T07:30",
+        "actor": "main-claude",
+        "target": "code2",
+        "type": "delegate",
+        "label": "발음 재생 위임",
+        "ref": "MSG-0209"
+      }
+    ]
+  },
+  "delegation_graph": {
+    "kind": "graph",
+    "nodes": [
+      {
+        "id": "main-claude",
+        "label": "main-claude",
+        "tone": "bad"
+      },
+      {
+        "id": "main-gpt",
+        "label": "main-gpt",
+        "tone": "neutral"
+      },
+      {
+        "id": "code1",
+        "label": "code1",
+        "tone": "warn"
+      },
+      {
+        "id": "code2",
+        "label": "code2",
+        "tone": "warn"
+      }
+    ],
+    "edges": [
+      {
+        "from": "main-claude",
+        "to": "code1",
+        "label": "1건",
+        "weight": 1,
+        "refs": [
+          "MSG-0201"
+        ]
+      },
+      {
+        "from": "main-claude",
+        "to": "code2",
+        "label": "2건",
+        "weight": 2,
+        "refs": [
+          "MSG-0203",
+          "MSG-0209"
+        ]
+      },
+      {
+        "from": "main-claude",
+        "to": "main-gpt",
+        "label": "1건",
+        "weight": 1,
+        "refs": [
+          "MSG-0205"
+        ]
+      },
+      {
+        "from": "code1",
+        "to": "main-claude",
+        "label": "질문 2건",
+        "weight": 2,
+        "refs": [
+          "MSG-0202",
+          "MSG-0208"
+        ]
+      },
+      {
+        "from": "code2",
+        "to": "main-claude",
+        "label": "요청",
+        "weight": 1,
+        "refs": [
+          "MSG-0207"
+        ]
+      }
+    ]
+  },
+  "key_metrics": {
+    "kind": "metrics",
+    "values": {
+      "longest_wait": {
+        "value": 810,
+        "unit": "분",
+        "refs": [
+          "MSG-0202"
+        ]
+      },
+      "open_waits": {
+        "value": 3,
+        "unit": "건",
+        "refs": [
+          "MSG-0202",
+          "MSG-0207",
+          "MSG-0209"
+        ]
+      },
+      "main_reply_median": {
+        "value": 610,
+        "unit": "분",
+        "refs": [
+          "MSG-0208"
+        ]
+      },
+      "code_reply_median": {
+        "value": 35,
+        "unit": "분",
+        "refs": [
+          "MSG-0204"
+        ]
+      }
+    }
+  }
+}

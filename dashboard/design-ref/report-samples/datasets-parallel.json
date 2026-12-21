@@ -1,0 +1,436 @@
+{
+  "msg_counts_by_agent": {
+    "kind": "series",
+    "labels": [
+      "main-claude",
+      "main-gpt",
+      "code1",
+      "code2",
+      "code3",
+      "review"
+    ],
+    "series": [
+      {
+        "name": "보낸 메일",
+        "unit": "건",
+        "data": [
+          4,
+          2,
+          1,
+          1,
+          1,
+          2
+        ]
+      },
+      {
+        "name": "받은 메일",
+        "unit": "건",
+        "data": [
+          7,
+          1,
+          2,
+          1,
+          1,
+          0
+        ]
+      }
+    ]
+  },
+  "work_by_agent": {
+    "kind": "series",
+    "labels": [
+      "main-claude",
+      "main-gpt",
+      "code1",
+      "code2",
+      "code3",
+      "review"
+    ],
+    "series": [
+      {
+        "name": "완료",
+        "unit": "개",
+        "data": [
+          0,
+          0,
+          0,
+          1,
+          0,
+          2
+        ]
+      },
+      {
+        "name": "진행 중",
+        "unit": "개",
+        "data": [
+          1,
+          1,
+          1,
+          0,
+          1,
+          0
+        ]
+      },
+      {
+        "name": "막힘",
+        "unit": "개",
+        "data": [
+          0,
+          0,
+          0,
+          0,
+          1,
+          0
+        ]
+      }
+    ]
+  },
+  "burnup": {
+    "kind": "series",
+    "labels": [
+      "09시",
+      "10시",
+      "11시",
+      "12시",
+      "13시"
+    ],
+    "series": [
+      {
+        "name": "닫힌 이슈 (누적)",
+        "unit": "개",
+        "data": [
+          0,
+          0,
+          0,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "열린 이슈",
+        "unit": "개",
+        "data": [
+          4,
+          4,
+          4,
+          4,
+          5
+        ]
+      },
+      {
+        "name": "리뷰 대기",
+        "unit": "개",
+        "data": [
+          0,
+          0,
+          1,
+          1,
+          1
+        ]
+      }
+    ]
+  },
+  "parallel_tasks": {
+    "kind": "table",
+    "columns": [
+      {
+        "key": "issue",
+        "label": "이슈"
+      },
+      {
+        "key": "task",
+        "label": "작업"
+      },
+      {
+        "key": "owner",
+        "label": "담당"
+      },
+      {
+        "key": "files",
+        "label": "고치는 파일"
+      },
+      {
+        "key": "state",
+        "label": "상태"
+      }
+    ],
+    "rows": [
+      {
+        "issue": "#31",
+        "task": "분석 데이터셋",
+        "owner": "code1",
+        "files": "analysis.py, server.py",
+        "state": "리뷰 수정 중"
+      },
+      {
+        "issue": "#32",
+        "task": "렌더러 다듬기",
+        "owner": "code2",
+        "files": "report.js, style.css",
+        "state": "완료"
+      },
+      {
+        "issue": "#33",
+        "task": "검증기",
+        "owner": "code3",
+        "files": "verify.py",
+        "state": "부분 막힘"
+      },
+      {
+        "issue": "#34",
+        "task": "codex 연결",
+        "owner": "main-gpt",
+        "files": "docs/codex-bridge.md, server.py",
+        "state": "설계 완료, 대기"
+      },
+      {
+        "issue": "#35",
+        "task": "390px diagram 글자",
+        "owner": "-",
+        "files": "report.js",
+        "state": "새로 열림"
+      }
+    ],
+    "row_refs": [
+      [
+        "MSG-0305",
+        "MSG-0306"
+      ],
+      [
+        "MSG-0307",
+        "MSG-0308"
+      ],
+      [
+        "MSG-0309"
+      ],
+      [
+        "MSG-0304",
+        "MSG-0310"
+      ],
+      [
+        "MSG-0308"
+      ]
+    ]
+  },
+  "timeline_events": {
+    "kind": "events",
+    "items": [
+      {
+        "ts": "2026-12-21T09:00",
+        "actor": "main-claude",
+        "target": "code1",
+        "type": "delegate",
+        "label": "#31 데이터셋",
+        "ref": "MSG-0301"
+      },
+      {
+        "ts": "2026-12-21T09:00",
+        "actor": "main-claude",
+        "target": "code2",
+        "type": "delegate",
+        "label": "#32 렌더러",
+        "ref": "MSG-0302"
+      },
+      {
+        "ts": "2026-12-21T09:05",
+        "actor": "main-claude",
+        "target": "code3",
+        "type": "delegate",
+        "label": "#33 검증기",
+        "ref": "MSG-0303"
+      },
+      {
+        "ts": "2026-12-21T09:20",
+        "actor": "main-gpt",
+        "target": "main-claude",
+        "type": "reply",
+        "label": "#34 설계 초안",
+        "ref": "MSG-0304"
+      },
+      {
+        "ts": "2026-12-21T11:10",
+        "actor": "code1",
+        "target": "main-claude",
+        "type": "reply",
+        "label": "데이터셋 7/9",
+        "ref": "MSG-0305"
+      },
+      {
+        "ts": "2026-12-21T11:40",
+        "actor": "review",
+        "target": "main-claude",
+        "type": "attn",
+        "label": "#31 수정 요청",
+        "ref": "MSG-0306"
+      },
+      {
+        "ts": "2026-12-21T12:05",
+        "actor": "code2",
+        "type": "commit",
+        "label": "#32 렌더러 수정",
+        "ref": "MSG-0307"
+      },
+      {
+        "ts": "2026-12-21T12:30",
+        "actor": "review",
+        "type": "issue_close",
+        "label": "#32 통과",
+        "ref": "MSG-0308"
+      },
+      {
+        "ts": "2026-12-21T12:31",
+        "actor": "review",
+        "type": "issue_open",
+        "label": "#35 390px 글자",
+        "ref": "MSG-0308"
+      },
+      {
+        "ts": "2026-12-21T12:40",
+        "actor": "code3",
+        "target": "main-claude",
+        "type": "attn",
+        "label": "근거 대조 규칙 필요",
+        "ref": "MSG-0309"
+      },
+      {
+        "ts": "2026-12-21T12:50",
+        "actor": "main-gpt",
+        "target": "main-claude",
+        "type": "attn",
+        "label": "server.py 충돌 경고",
+        "ref": "MSG-0310"
+      },
+      {
+        "ts": "2026-12-21T13:00",
+        "actor": "main-claude",
+        "target": "code1",
+        "type": "delegate",
+        "label": "머지 순서 지정",
+        "ref": "MSG-0311"
+      }
+    ]
+  },
+  "delegation_graph": {
+    "kind": "graph",
+    "nodes": [
+      {
+        "id": "main-claude",
+        "label": "main-claude",
+        "tone": "info"
+      },
+      {
+        "id": "main-gpt",
+        "label": "main-gpt",
+        "tone": "neutral"
+      },
+      {
+        "id": "code1",
+        "label": "code1",
+        "tone": "neutral"
+      },
+      {
+        "id": "code2",
+        "label": "code2",
+        "tone": "neutral"
+      },
+      {
+        "id": "code3",
+        "label": "code3",
+        "tone": "warn"
+      },
+      {
+        "id": "review",
+        "label": "review",
+        "tone": "ok"
+      }
+    ],
+    "edges": [
+      {
+        "from": "main-claude",
+        "to": "code1",
+        "label": "2건",
+        "weight": 2,
+        "refs": [
+          "MSG-0301",
+          "MSG-0311"
+        ]
+      },
+      {
+        "from": "main-claude",
+        "to": "code2",
+        "label": "1건",
+        "weight": 1,
+        "refs": [
+          "MSG-0302"
+        ]
+      },
+      {
+        "from": "main-claude",
+        "to": "code3",
+        "label": "1건",
+        "weight": 1,
+        "refs": [
+          "MSG-0303"
+        ]
+      },
+      {
+        "from": "main-claude",
+        "to": "main-gpt",
+        "label": "1건",
+        "weight": 1,
+        "refs": [
+          "MSG-0311"
+        ]
+      },
+      {
+        "from": "review",
+        "to": "main-claude",
+        "label": "리뷰 2건",
+        "weight": 2,
+        "refs": [
+          "MSG-0306",
+          "MSG-0308"
+        ]
+      },
+      {
+        "from": "main-gpt",
+        "to": "main-claude",
+        "label": "설계·경고",
+        "weight": 2,
+        "refs": [
+          "MSG-0304",
+          "MSG-0310"
+        ]
+      }
+    ]
+  },
+  "key_metrics": {
+    "kind": "metrics",
+    "values": {
+      "parallel": {
+        "value": 4,
+        "unit": "개",
+        "refs": [
+          "MSG-0301",
+          "MSG-0302",
+          "MSG-0303",
+          "MSG-0304"
+        ]
+      },
+      "datasets_done": {
+        "value": 7,
+        "unit": "종",
+        "refs": [
+          "MSG-0305"
+        ]
+      },
+      "closed": {
+        "value": 1,
+        "unit": "개",
+        "refs": [
+          "MSG-0308"
+        ]
+      }
+    }
+  }
+}

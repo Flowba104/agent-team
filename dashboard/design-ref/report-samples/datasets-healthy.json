@@ -1,0 +1,376 @@
+{
+  "msg_counts_by_agent": {
+    "kind": "series",
+    "labels": [
+      "main-claude",
+      "main-gpt",
+      "code1",
+      "code2"
+    ],
+    "series": [
+      {
+        "name": "보낸 메일",
+        "unit": "건",
+        "data": [
+          6,
+          1,
+          2,
+          2
+        ]
+      },
+      {
+        "name": "받은 메일",
+        "unit": "건",
+        "data": [
+          5,
+          1,
+          3,
+          3
+        ]
+      }
+    ]
+  },
+  "daily_activity": {
+    "kind": "series",
+    "labels": [
+      "12/17",
+      "12/18",
+      "12/19",
+      "12/20",
+      "12/21"
+    ],
+    "series": [
+      {
+        "name": "메일",
+        "unit": "건",
+        "data": [
+          0,
+          4,
+          4,
+          2,
+          1
+        ]
+      },
+      {
+        "name": "커밋",
+        "unit": "건",
+        "data": [
+          1,
+          5,
+          4,
+          3,
+          1
+        ]
+      },
+      {
+        "name": "닫힌 이슈",
+        "unit": "개",
+        "data": [
+          0,
+          2,
+          1,
+          2,
+          0
+        ]
+      }
+    ]
+  },
+  "work_by_agent": {
+    "kind": "series",
+    "labels": [
+      "main-claude",
+      "main-gpt",
+      "code1",
+      "code2"
+    ],
+    "series": [
+      {
+        "name": "닫은 이슈",
+        "unit": "개",
+        "data": [
+          0,
+          1,
+          2,
+          2
+        ]
+      },
+      {
+        "name": "커밋",
+        "unit": "건",
+        "data": [
+          2,
+          1,
+          6,
+          5
+        ]
+      }
+    ]
+  },
+  "issue_status": {
+    "kind": "table",
+    "columns": [
+      {
+        "key": "num",
+        "label": "이슈"
+      },
+      {
+        "key": "title",
+        "label": "제목"
+      },
+      {
+        "key": "owner",
+        "label": "담당"
+      },
+      {
+        "key": "state",
+        "label": "상태"
+      },
+      {
+        "key": "took",
+        "label": "걸린 시간"
+      }
+    ],
+    "rows": [
+      {
+        "num": "#11",
+        "title": "메모 입력 화면",
+        "owner": "code1",
+        "state": "닫힘",
+        "took": "43분"
+      },
+      {
+        "num": "#12",
+        "title": "자동 저장",
+        "owner": "code2",
+        "state": "닫힘",
+        "took": "52분"
+      },
+      {
+        "num": "#13",
+        "title": "목록과 검색",
+        "owner": "code1",
+        "state": "닫힘",
+        "took": "1시간 10분"
+      },
+      {
+        "num": "#14",
+        "title": "내보내기 조사",
+        "owner": "main-gpt",
+        "state": "닫힘",
+        "took": "1시간 20분"
+      },
+      {
+        "num": "#15",
+        "title": "마크다운 내보내기",
+        "owner": "code2",
+        "state": "닫힘",
+        "took": "2시간 25분"
+      },
+      {
+        "num": "#16",
+        "title": "초성 검색",
+        "owner": "-",
+        "state": "열림",
+        "took": "-"
+      },
+      {
+        "num": "#17",
+        "title": "태그 자동 추천",
+        "owner": "code1, code2",
+        "state": "진행 중",
+        "took": "-"
+      }
+    ],
+    "row_refs": [
+      [
+        "MSG-0102"
+      ],
+      [
+        "MSG-0104"
+      ],
+      [
+        "MSG-0106"
+      ],
+      [
+        "MSG-0108"
+      ],
+      [
+        "MSG-0110"
+      ],
+      [
+        "MSG-0106"
+      ],
+      [
+        "MSG-0111"
+      ]
+    ]
+  },
+  "timeline_events": {
+    "kind": "events",
+    "items": [
+      {
+        "ts": "2026-12-18T10:05",
+        "actor": "main-claude",
+        "target": "code1",
+        "type": "delegate",
+        "label": "입력 화면 위임",
+        "ref": "MSG-0101"
+      },
+      {
+        "ts": "2026-12-18T10:48",
+        "actor": "code1",
+        "target": "main-claude",
+        "type": "reply",
+        "label": "입력 화면 완료",
+        "ref": "MSG-0102"
+      },
+      {
+        "ts": "2026-12-18T11:00",
+        "actor": "main-claude",
+        "target": "code2",
+        "type": "delegate",
+        "label": "자동 저장 위임",
+        "ref": "MSG-0103"
+      },
+      {
+        "ts": "2026-12-18T11:52",
+        "actor": "code2",
+        "target": "main-claude",
+        "type": "reply",
+        "label": "자동 저장 완료",
+        "ref": "MSG-0104"
+      },
+      {
+        "ts": "2026-12-19T10:40",
+        "actor": "code1",
+        "type": "issue_close",
+        "label": "#13 목록과 검색 닫힘",
+        "ref": "MSG-0106"
+      },
+      {
+        "ts": "2026-12-19T10:41",
+        "actor": "code1",
+        "type": "issue_open",
+        "label": "#16 초성 검색 분리",
+        "ref": "MSG-0106"
+      },
+      {
+        "ts": "2026-12-19T14:20",
+        "actor": "main-gpt",
+        "target": "main-claude",
+        "type": "reply",
+        "label": "내보내기 조사 결과",
+        "ref": "MSG-0108"
+      },
+      {
+        "ts": "2026-12-20T11:35",
+        "actor": "code2",
+        "target": "main-claude",
+        "type": "reply",
+        "label": "내보내기 완료",
+        "ref": "MSG-0110"
+      },
+      {
+        "ts": "2026-12-21T09:00",
+        "actor": "main-claude",
+        "target": "code1",
+        "type": "delegate",
+        "label": "태그 추천 병렬 위임",
+        "ref": "MSG-0111"
+      }
+    ]
+  },
+  "delegation_graph": {
+    "kind": "graph",
+    "nodes": [
+      {
+        "id": "main-claude",
+        "label": "main-claude",
+        "tone": "info"
+      },
+      {
+        "id": "main-gpt",
+        "label": "main-gpt",
+        "tone": "neutral"
+      },
+      {
+        "id": "code1",
+        "label": "code1",
+        "tone": "neutral"
+      },
+      {
+        "id": "code2",
+        "label": "code2",
+        "tone": "neutral"
+      }
+    ],
+    "edges": [
+      {
+        "from": "main-claude",
+        "to": "code1",
+        "label": "3건",
+        "weight": 3,
+        "refs": [
+          "MSG-0101",
+          "MSG-0105",
+          "MSG-0111"
+        ]
+      },
+      {
+        "from": "main-claude",
+        "to": "code2",
+        "label": "3건",
+        "weight": 3,
+        "refs": [
+          "MSG-0103",
+          "MSG-0109",
+          "MSG-0111"
+        ]
+      },
+      {
+        "from": "main-claude",
+        "to": "main-gpt",
+        "label": "1건",
+        "weight": 1,
+        "refs": [
+          "MSG-0107"
+        ]
+      }
+    ]
+  },
+  "key_metrics": {
+    "kind": "metrics",
+    "values": {
+      "closed": {
+        "value": 5,
+        "unit": "개",
+        "refs": [
+          "MSG-0102",
+          "MSG-0104",
+          "MSG-0106",
+          "MSG-0108",
+          "MSG-0110"
+        ]
+      },
+      "median_reply": {
+        "value": 52,
+        "unit": "분",
+        "refs": [
+          "MSG-0104"
+        ]
+      },
+      "search_ms": {
+        "value": 15,
+        "unit": "ms",
+        "refs": [
+          "MSG-0106"
+        ]
+      },
+      "open_wait": {
+        "value": 0,
+        "unit": "건",
+        "refs": []
+      }
+    }
+  }
+}
