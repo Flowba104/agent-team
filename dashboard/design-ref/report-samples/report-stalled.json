@@ -60,6 +60,7 @@
       "type": "line_chart",
       "id": "c2",
       "data_ref": "wait_trend",
+      "series": ["최장 대기"],
       "caption": "시간대별 답장 대기 스레드 수와 최장 대기 시간"
     },
     {

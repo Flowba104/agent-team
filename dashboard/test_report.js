@@ -38,6 +38,75 @@ for (const f of ["report-progress.json", "report-bottleneck.json"]) {
   } else assert.match(out.t1.md, /이슈 3개가/);
 }
 
+// grouped grid keeps every group in its own block, including at narrow widths
+const parallel = load("report-parallel.json");
+const parallelRaw = parallel.blocks.find(b => b.id === "d1");
+const parallelDiagram = prepare(parallelRaw, ctx).diagram;
+const parallelGrid = place(parallelDiagram, "grid", 1440);
+const groupLabels = parallelDiagram.groups.map(g => g.label);
+assert.deepStrictEqual(parallelGrid.groups.map(g => g.label), groupLabels);
+assert(parallelGrid.groups.some(g => g.label === "서버"));
+const overlaps = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+const assertGroupBlocks = (layout, diagram) => {
+  for (let i = 0; i < layout.groups.length; i++) {
+    for (let j = i + 1; j < layout.groups.length; j++) assert(!overlaps(layout.groups[i], layout.groups[j]));
+  }
+  for (const n of layout.nodes.filter(n => n.n.group)) {
+    const label = diagram.groups.find(g => g.id === n.n.group).label;
+    const box = layout.groups.find(g => g.label === label);
+    assert(box && n.x >= box.x && n.y >= box.y && n.x + n.w <= box.x + box.w && n.y + n.h <= box.y + box.h, n.n.id);
+  }
+};
+assertGroupBlocks(parallelGrid, parallelDiagram);
+assertGroupBlocks(place(parallelDiagram, "grid", 390), parallelDiagram);
+
+const mixed = prepare({ type: "diagram", layout: "grid", groups: [{ id: "a", label: "A" }, { id: "b", label: "B" }],
+  nodes: [{ id: "a1", label: "alpha", group: "a" }, { id: "a2", label: "beta", group: "a" },
+    { id: "b1", label: "gamma", group: "b" }, { id: "free", label: "standalone" }], edges: [] }, ctx).diagram;
+const mixedGrid = place(mixed, "grid", 220);
+assert.strictEqual(mixedGrid.groups.length, 2);
+assert(mixedGrid.w <= 220, `narrow grid width: ${mixedGrid.w}`);
+assertGroupBlocks(mixedGrid, mixed);
+for (let i = 0; i < mixedGrid.nodes.length; i++) {
+  for (let j = i + 1; j < mixedGrid.nodes.length; j++) assert(!overlaps(mixedGrid.nodes[i], mixedGrid.nodes[j]));
+}
+assert(mixedGrid.nodes.every(n => n.x >= 0 && n.y >= 0 && n.x + n.w <= mixedGrid.w && n.y + n.h <= mixedGrid.h));
+
+const longWord = "averylongenglishidentifier";
+const longDiagram = prepare({ type: "diagram", layout: "grid", nodes: [{ id: "long", label: longWord }], edges: [] }, ctx).diagram;
+const longNode = place(longDiagram, "grid").nodes[0];
+assert(longNode.lines.some(line => line.includes(longWord)));
+assert(longNode.w >= [...longWord].length * .58 * 13 + 32);
+
+const stalled = load("report-stalled.json");
+const stalledRaw = stalled.blocks.find(b => b.id === "d1");
+const stalledDiagram = prepare(stalledRaw, ctx).diagram;
+const central = place(stalledDiagram).nodes.find(n => n.n.id === "mc");
+assert(central.lines.some(line => line.includes("main-claude")));
+assert(central.lines.join(" ").includes("대기 3건)"));
+assert.strictEqual(central.w, central.h);
+assert(central.w >= Math.max(...central.lines.map(line => [...line].reduce((sum, c) => sum + (/[\u1100-\u11ff\u2e80-\u9fff\uac00-\ud7af\uff00-\uffef]/.test(c) ? 1 : .58), 0))) * 13 + 32);
+const wideLabel = "W".repeat(24);
+const wideCircle = prepare({ type: "diagram", layout: "radial", nodes: [{ id: "wide", label: wideLabel, shape: "circle" }], edges: [] }, ctx).diagram;
+const wideNode = place(wideCircle).nodes[0];
+assert(wideNode.lines.some(line => line.includes(wideLabel)));
+assert(wideNode.w >= wideLabel.length * 13 + 32);
+assert.strictEqual(wideNode.w, wideNode.h);
+const wideO = "O".repeat(40);
+const wideODiagram = prepare({ type: "diagram", layout: "radial", nodes: [{ id: "wide", label: wideO, shape: "circle" }], edges: [] }, ctx).diagram;
+const wideONode = place(wideODiagram).nodes[0];
+assert(wideONode.w >= wideO.length * 13 + 32);
+const crowdedRadial = prepare({ type: "diagram", layout: "radial", nodes: [
+  { id: "mc", label: wideLabel, shape: "circle" }, { id: "q1", label: "main-claude: save format decision" },
+  { id: "q2", label: "main-gpt: reply still pending" }
+], edges: [] }, ctx).diagram;
+const crowdedLayout = place(crowdedRadial), crowdedCenter = crowdedLayout.nodes.find(n => n.n.id === "mc");
+assert(crowdedLayout.nodes.filter(n => n.n.id !== "mc").every(n => !overlaps(crowdedCenter, n)));
+const stalledDataset = load("datasets-stalled.json");
+const stalledCtx = { datasets: stalledDataset, agents: stalledDataset.msg_counts_by_agent.labels };
+const stalledChart = prepare(stalled.blocks.find(b => b.id === "c2"), stalledCtx);
+assert.deepStrictEqual(stalledChart.series.map(s => s.name), ["최장 대기"]);
+
 // report-invalid.json의 expected 중 렌더러가 맡는 것. x4~x7(경로·토큰 제거, 숫자 경고, 인용·상태 대조, 없는 메일)은 3단계 검증기
 const invalid = load("report-invalid.json");
 const [out, warns] = run(invalid);

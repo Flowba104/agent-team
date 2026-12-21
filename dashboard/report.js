@@ -153,14 +153,19 @@ const Report = (() => {
 
   // ── diagram 배치 (외부 라이브러리 없이) ──
 
-  const wide = c => /[\u1100-\u11ff\u2e80-\u9fff\uac00-\ud7af\uff00-\uffef]/.test(c) ? 1 : .58;
-  // 글자 폭(한글 1, 나머지 0.58)으로 max까지 줄을 나눈다. 세 줄을 넘으면 말줄임
+  const wide = c => /[\u1100-\u11ff\u2e80-\u9fff\uac00-\ud7af\uff00-\uffef]/.test(c) ? 1 : c.trim() ? 1 : .35;
+  // 비공백 문자는 1em 상한, 공백은 0.35em으로 폭을 잡는다. 세 줄을 넘으면 말줄임
   function wrap(s, max) {
     const out = [""];
     let w = 0;
     for (const word of s.split(/(?<=\s)/)) {
       const ww = [...word.trimEnd()].reduce((a, c) => a + wide(c), 0);
       if (w && w + ww > max) { out.push(""); w = 0; }
+      if (ww > max && /[A-Za-z]/.test(word)) {
+        out[out.length - 1] += word;
+        w += [...word].reduce((a, c) => a + wide(c), 0);
+        continue;
+      }
       for (const c of word) {
         if (w + wide(c) > max && c.trim()) { out.push(""); w = 0; }
         out[out.length - 1] += c;
@@ -168,16 +173,21 @@ const Report = (() => {
       }
     }
     const lines = out.map(l => l.trim()).filter(Boolean);
-    return lines.length > 3 ? [...lines.slice(0, 2), lines[2].slice(0, -1) + "…"] : lines;
+    if (lines.length <= 3) return lines;
+    const last = lines[2];
+    return [...lines.slice(0, 2), /[A-Za-z]/.test(last) ? `${last}…` : `${last.slice(0, -1)}…`];
   }
 
   const FONT = 13, LINE = 17, PAD = 16;
   function size(n, trusted) {
-    const lines = wrap(n.label, n.shape === "circle" ? 6 : 8.5);
+    const baseW = n.shape === "diamond" ? 156 : n.shape === "circle" ? 100 : 124;
+    const maxLine = n.shape === "circle" ? 7 : (baseW - 2 * PAD) / FONT;
+    const lines = wrap(n.label, maxLine);
+    const textW = Math.max(0, ...lines.map(line => [...line].reduce((a, c) => a + wide(c), 0))) * FONT + 2 * PAD;
     const extra = !trusted && !n.refs.length ? 1 : 0;   // "근거 없음" 줄
-    let w = 124, h = 22 + (lines.length + extra) * LINE;
-    if (n.shape === "diamond") { w = 156; h += 26; }
-    if (n.shape === "circle") w = h = Math.max(100, h + 24);
+    let w = Math.max(baseW, textW), h = 22 + (lines.length + extra) * LINE;
+    if (n.shape === "diamond") h += 26;
+    if (n.shape === "circle") w = h = Math.max(100, w, h + 24);
     return { n, lines, extra, w, h, x: 0, y: 0 };
   }
 
@@ -253,9 +263,71 @@ const Report = (() => {
       // 연결이 가장 많은 노드를 가운데, 나머지는 원 위에
       const deg = S.map(s => d.edges.filter(e => e.from === s.n.id || e.to === s.n.id).length);
       const c = deg.indexOf(Math.max(...deg)), rest = S.filter((_, i) => i !== c);
-      const R = Math.max(170, rest.length * 190 / (2 * Math.PI));
-      Object.assign(S[c], { x: -S[c].w / 2, y: -S[c].h / 2 });
-      rest.forEach((s, k) => { const a = -Math.PI / 2 + 2 * Math.PI * k / rest.length; Object.assign(s, { x: R * Math.cos(a) - s.w / 2, y: R * .72 * Math.sin(a) - s.h / 2 }); });
+      let R = Math.max(170, rest.length * 190 / (2 * Math.PI));
+      const center = S[c], gap = 8;
+      Object.assign(center, { x: -center.w / 2, y: -center.h / 2 });
+      const placeRest = () => rest.forEach((s, k) => {
+        const a = -Math.PI / 2 + 2 * Math.PI * k / rest.length;
+        Object.assign(s, { x: R * Math.cos(a) - s.w / 2, y: R * .72 * Math.sin(a) - s.h / 2 });
+      });
+      const overlapsCenter = s => center.x - gap < s.x + s.w && center.x + center.w + gap > s.x &&
+        center.y - gap < s.y + s.h && center.y + center.h + gap > s.y;
+      placeRest();
+      while (rest.some(overlapsCenter)) { R += 24; placeRest(); }
+    } else if (dir === "grid" && d.groups.length) {
+      const nodeGap = 14, blockGap = 28, blocks = [], grouped = new Set();
+      for (const g of d.groups) {
+        const members = S.filter(s => s.n.group === g.id);
+        if (!members.length) continue;
+        members.forEach(s => grouped.add(s));
+        let cols = Math.min(members.length, Math.ceil(Math.sqrt(members.length)));
+        const innerLimit = Number.isFinite(avail) ? Math.max(0, avail - 2 * PAD - 28) : Infinity;
+        const widthsFor = count => {
+          const widths = Array(count).fill(0);
+          members.forEach((s, i) => { widths[i % count] = Math.max(widths[i % count], s.w); });
+          return widths;
+        };
+        while (cols > 1) {
+          const widths = widthsFor(cols);
+          if (widths.reduce((sum, width) => sum + width, 0) + nodeGap * (cols - 1) <= innerLimit) break;
+          cols--;
+        }
+        const colWidths = widthsFor(cols), rowCount = Math.ceil(members.length / cols);
+        const rowHeights = Array(rowCount).fill(0);
+        members.forEach((s, i) => { const row = Math.floor(i / cols); rowHeights[row] = Math.max(rowHeights[row], s.h); });
+        const colOffsets = [], rowOffsets = [];
+        for (let i = 0, at = 0; i < cols; i++) { colOffsets.push(at); at += colWidths[i] + nodeGap; }
+        for (let i = 0, at = 0; i < rowCount; i++) { rowOffsets.push(at); at += rowHeights[i] + nodeGap; }
+        const contentW = colWidths.reduce((sum, width) => sum + width, 0) + nodeGap * (cols - 1);
+        const contentH = rowHeights.reduce((sum, height) => sum + height, 0) + nodeGap * (rowCount - 1);
+        blocks.push({ w: contentW + 28, h: contentH + 54, put(x, y) {
+          members.forEach((s, i) => {
+            const col = i % cols, row = Math.floor(i / cols);
+            s.x = x + 14 + colOffsets[col] + (colWidths[col] - s.w) / 2;
+            s.y = y + 40 + rowOffsets[row] + (rowHeights[row] - s.h) / 2;
+          });
+        } });
+      }
+      for (const s of S) if (!grouped.has(s)) blocks.push({ w: s.w, h: s.h, put(x, y) { s.x = x; s.y = y; } });
+
+      const maxW = Math.max(...blocks.map(b => b.w));
+      const targetCols = Math.ceil(Math.sqrt(blocks.length));
+      const limit = Number.isFinite(avail) ? Math.max(maxW, avail - 2 * PAD) : maxW * targetCols + blockGap * (targetCols - 1);
+      const rows = [[]];
+      let rowW = 0;
+      for (const b of blocks) {
+        if (rows.at(-1).length && rowW + blockGap + b.w > limit) { rows.push([]); rowW = 0; }
+        if (rows.at(-1).length) rowW += blockGap;
+        rows.at(-1).push(b);
+        rowW += b.w;
+      }
+      let y = PAD;
+      for (const row of rows) {
+        const rowH = Math.max(...row.map(b => b.h));
+        let x = PAD;
+        for (const b of row) { b.put(x, y); x += b.w + blockGap; }
+        y += rowH + blockGap;
+      }
     } else {
       const cw = Math.max(...S.map(s => s.w)) + 28, cols = Math.max(1, Math.min(Math.ceil(Math.sqrt(S.length)), Math.floor((avail - 2 * PAD) / cw))), ch = Math.max(...S.map(s => s.h)) + 48;
       S.forEach((s, i) => Object.assign(s, { x: (i % cols) * cw + (cw - s.w) / 2, y: Math.floor(i / cols) * ch + (ch - s.h) / 2 }));
