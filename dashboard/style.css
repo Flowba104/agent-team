@@ -74,7 +74,7 @@ body.stale main { opacity: .6; }
 .search-box:focus-within { outline: 2px solid var(--primary); outline-offset: 2px; }
 .search-box input { width: 100%; min-width: 0; border: 0; outline: 0; background: none; color: var(--text); font: inherit; }
 .search-results { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; right: 0; max-height: 60vh; overflow-y: auto; border-color: var(--border); background: var(--raised); }
-.ui-action { display: inline-flex; min-height: 44px; align-items: center; justify-content: center; gap: 7px; flex: none; padding: 0 12px; border: 1px solid transparent; border-radius: 8px; background: var(--surface); color: var(--accent); font-size: 13px; font-weight: 650; text-decoration: none; white-space: nowrap; }
+.ui-action { display: inline-flex; min-height: 44px; align-items: center; justify-content: center; gap: 7px; flex: none; padding: 0 12px; border: 1px solid transparent; border-radius: 8px; background: var(--raised); color: var(--accent); font-size: 13px; font-weight: 650; text-decoration: none; white-space: nowrap; }
 .ui-action.primary { background: var(--primary); color: var(--background); }
 .ui-action:disabled { cursor: default; color: var(--muted); background: none; }
 .icon-action { width: 44px; padding: 0; }
@@ -104,10 +104,12 @@ a.tile small { display: block; }
 .tile .rows > li { padding: 6px 0; }
 .tile .bar { width: 100%; margin-top: 4px; }
 .tile .bar i:not(.warn, .full) { background: var(--primary); }
+/* 사용량 카드가 홀수면 마지막 카드가 한 줄을 다 쓴다 */
+:is(#home-usage, #usage-view) .tile-grid > .tile:last-child:nth-child(odd) { grid-column: 1 / -1; }
 .tile-grid + p { margin-top: 8px; font-size: 12px; }
 .pick-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 54px; padding: 7px 0; color: var(--text); text-decoration: none; }
 .search-results .pick-row { grid-template-columns: minmax(0, 1fr); min-height: 44px; }
-.project-mark { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 8px; background: var(--raised); color: var(--accent); font-size: 13px; font-weight: 750; }
+.project-mark, .detail-head .symbol { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 8px; background: var(--raised); color: var(--accent); font-size: 13px; font-weight: 750; }
 .request-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 10px 0; }
 .request-row .muted { font-size: 12px; }
 .request-row p { font-weight: 650; }
@@ -159,7 +161,6 @@ a.tile small { display: block; }
 /* 상세 머리 */
 .detail-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 4px 0 14px; }
 .detail-head h1 { font-size: 20px; letter-spacing: -.4px; }
-.detail-head .symbol { font-size: 24px; }
 .crumb { display: inline-flex; align-items: center; gap: 5px; min-height: 24px; font-size: 13px; color: var(--muted); text-decoration: none; }
 .crumb:hover { color: var(--text); }
 .stats { display: grid; grid-template-columns: minmax(0, 2fr) repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
@@ -421,15 +422,14 @@ button.stat > b { font-size: 20px; line-height: 1.3; }
   #home-usage .tile > * { grid-column: 1 / -1; margin-top: 4px; }
   #home-usage .tile > .section-title { grid-column: 1; padding: 0; margin: 0; }
   #home-usage .tile > .section-title + p { grid-column: 2; margin: 0; text-align: right; }
-  #home-usage .tile .rows { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 0 12px; }
   #home-usage .tile .rows > li { display: flex; flex-wrap: wrap; align-content: space-between; column-gap: 4px; padding: 4px 0; border: 0; }
   .thread { padding: 16px; }
   .event { grid-template-columns: auto 1fr; padding: 12px 16px; }
   .event span { grid-column: 1 / -1; }
   .edge-label span { display: none; }
-  /* 카드를 옆으로 넘겨서 팀 대화가 첫 화면 가까이 오게 한다 */
-  .agents { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 80%; overflow-x: auto; margin: 0 -16px 16px; padding: 0 16px 8px; scroll-snap-type: x mandatory; scroll-padding: 16px; }
-  .agents .agent { scroll-snap-align: start; }
+  /* 가로로 넘기면 잘린 것처럼 보여 세로로 쌓는다 */
+  .agents { gap: 8px; margin-bottom: 16px; }
+  .agents .agent { padding: 12px; }
   .graph .agent-top { flex-direction: column; align-items: flex-start; gap: 2px; }
   .hero { padding: 0 20px; background-position: right -70px center; }
   .hero h1 { font-size: 23px; }
