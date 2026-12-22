@@ -322,7 +322,7 @@ with tempfile.TemporaryDirectory() as tmp:
         (a["agents"][0], "name cli model session state label last_output tail pending delegated tokens"),
         (a["threads"][0], "id from to subject time body ts attn delivery replies missing status"),
         (get("/api/settings")[1]["projects"][0], "team repo maildir"),
-        (get("/api/overview")[1], "now teams attention threads agents"),
+        (get("/api/overview")[1], "now teams attention threads agents scan_errors"),
     ]
     for got_fields, wanted in contract:
         assert set(wanted.split()) <= set(got_fields), set(wanted.split()) - set(got_fields)
@@ -727,7 +727,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert reg.view()["projects"][0]["favorite"] is True
     assert call("registry/update", ok)[1]["project"]["favorite"] is False
     assert call(f"registry/folders?root={urllib.parse.quote(str(work))}&path=..")[0] == 403
-    assert call("registry/candidates") == (200, {"candidates": []})
+    assert call("registry/candidates") == (200, {"candidates": [], "unreadable": []})
 
     # 조회가 실패해도 오류 JSON으로 끝나고 등록 정보는 그대로다
     kept_file, real_scan = conf.read_text(), projects_module.scan_teams

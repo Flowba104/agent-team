@@ -23,6 +23,8 @@ const input = (field, label, attrs = "") =>
 const starHTML = p => button("favorite", p.favorite ? "★" : "☆", { id: p.id, cls: "ui-action icon-action",
   attrs: `aria-pressed="${!!p.favorite}" aria-label="${esc(p.display_name)} 즐겨찾기"` });
 
+const failHTML = error => `<p class="form-error" role="alert">${esc(error)}</p><div class="row-actions">${button("reload", "다시 시도")}</div>`;
+
 function listHTML(projects, archived) {
   if (!projects.length) return `<p class="overview-empty">${archived ? "보관한 프로젝트가 없습니다." : "등록한 프로젝트가 없습니다. 프로젝트 추가에서 폴더를 등록하세요."}</p>`;
   return `<ul class="rows">${projects.map(p => `<li class="pick-row">${markHTML(p)}<span><a href="${href(p.id)}" data-key="open:${esc(p.id)}"><b>${esc(p.display_name)}</b></a><br><small>${stateText(p)}</small></span>
@@ -84,12 +86,13 @@ function createHTML(registry, add) {
 
 function recommendHTML(add) {
   if (!add.candidates) return "";
-  if (!add.candidates.length) return '<p class="overview-empty">새로 찾은 프로젝트가 없습니다.</p>';
-  return `<ul class="rows">${add.candidates.map(c => `<li class="pick-row"><span></span><span><b>${esc(c.name)}</b><br><small>${esc(c.path)}</small></span>${button("register-found", "등록", { id: c.path, attrs: `aria-label="${esc(c.name)} 등록"` })}</li>`).join("")}</ul>`;
+  const missed = add.unreadable?.length ? `<p class="form-error">읽지 못한 탐색 경로: ${esc(add.unreadable.join(", "))}</p>` : "";
+  if (!add.candidates.length) return `${missed}<p class="overview-empty">새로 찾은 프로젝트가 없습니다.</p>`;
+  return `${missed}<ul class="rows">${add.candidates.map(c => `<li class="pick-row"><span></span><span><b>${esc(c.name)}</b><br><small>${esc(c.path)}</small></span>${button("register-found", "등록", { id: c.path, attrs: `aria-label="${esc(c.name)} 등록"` })}</li>`).join("")}</ul>`;
 }
 
 function dialogHTML(registry, add) {
-  const body = !registry ? "" : registry.error ? `<p class="form-error">${esc(registry.error)}</p>`
+  const body = !registry ? "" : registry.error ? failHTML(registry.error)
     : add.mode === "folder" ? folderHTML(registry, add) : add.mode === "create" ? createHTML(registry, add)
       : add.mode === "recommend" ? recommendHTML(add) : rootsHTML(registry);
   return `<div class="add-top"><h2 id="add-title" tabindex="-1">프로젝트 추가</h2>${button("close", "✕", { cls: "ui-action icon-action", key: "x", attrs: 'aria-label="프로젝트 추가 창 닫기"' })}</div>
@@ -100,7 +103,7 @@ function dialogHTML(registry, add) {
 
 // ── DOM ──────────────────────────────────────────────────────────────────
 
-let latest = null, page = null, box = null, opened = null, drafts = {};
+let latest = null, page = null, box = null, opened = null, drafts = {}, pageError = "";   // pageError: 다음 저장이나 이동까지 남는다
 let rootsBox = null, rootsError = "", rootsValues = {};
 let dialog = null, trigger = null, add = null;
 
@@ -164,14 +167,14 @@ function render(container, state) {
   paintPage();
 }
 
-function paintPage(error = "") {
+function paintPage() {
   if (!box || !page) return;
   const { registry } = page;
   const head = title => `<header class="page-head"><h1 tabindex="-1">${title}</h1></header>`;
-  const alert = error ? `<p class="form-error" role="alert">${esc(error)}</p>` : "";
+  const alert = pageError ? `<p class="form-error" role="alert">${esc(pageError)}</p>` : "";
   const title = page.page === "archive" ? "보관함" : "프로젝트";
   if (!registry) return paint(box, `${head(title)}<p class="overview-empty">불러오는 중</p>`, {});
-  if (registry.error) return paint(box, `${head(title)}<p class="form-error" role="alert">${esc(registry.error)}</p>`, {});
+  if (registry.error) return paint(box, `${head(title)}${failHTML(registry.error)}`, {});
   if (page.page !== "project") {
     const archived = page.page === "archive";
     return paint(box, head(title) + alert + listHTML(registry.projects.filter(p => !!p.archived_at === archived), archived), {});
@@ -181,14 +184,14 @@ function paintPage(error = "") {
   paint(box, alert + detailHTML(p), { display_name: p.display_name, icon: p.icon, ...drafts });
   if (opened !== p.id) {   // 주소로 들어온 한 번만. 재조회와 다시 그리기는 최근 사용이 아니다
     opened = p.id;
-    if (!p.archived_at && p.exists !== false) post("opened", { id: p.id }).then(changed).catch(e => { if (page.id === p.id) paintPage(e.message); });
+    if (!p.archived_at && p.exists !== false) post("opened", { id: p.id }).then(changed).catch(e => { if (page.id === p.id) { pageError = e.message; paintPage(); } });
   }
 }
 
 function renderRoots(container, registry) {
   rootsBox = container;
   if (registry) latest = registry;
-  const body = !registry ? '<p class="overview-empty">불러오는 중</p>' : registry.error ? `<p class="form-error" role="alert">${esc(registry.error)}</p>` : rootsHTML(registry, rootsError);
+  const body = !registry ? '<p class="overview-empty">불러오는 중</p>' : registry.error ? failHTML(registry.error) : rootsHTML(registry, rootsError);
   paint(container, `<section class="settings-section"><h2 tabindex="-1">${MODES.roots}</h2>${body}</section>`, rootsValues);
 }
 
@@ -218,7 +221,7 @@ function setMode(mode) {
     if (latest.error) return;
     const root = latest.scan_roots.find(r => r.confirmed);
     if (mode === "folder" && root) await browse(mine, root.path, "");
-    if (mode === "recommend") mine.candidates = (await get("/candidates")).candidates;
+    if (mode === "recommend") Object.assign(mine, await get("/candidates"));
   }, true);
 }
 
@@ -280,8 +283,9 @@ async function editRoot(el, action, path) {
 }
 
 async function edit(action, body) {
+  pageError = "";
   try { await post(action, body); changed(); return true; }
-  catch (e) { paintPage(e.message); return false; }
+  catch (e) { pageError = e.message; paintPage(); return false; }
 }
 
 const DO = {
@@ -290,6 +294,7 @@ const DO = {
   restore: el => edit("restore", { id: el.dataset.id }),
   "add-root": el => editRoot(el, "add-root", el.dataset.id),
   "remove-root": el => editRoot(el, "remove-root", el.dataset.id),
+  reload: el => { changed(); if (inDialog(el)) setMode(add.mode); },
   close: () => dialog.close(),
   mode: el => setMode(el.dataset.id),
   pick: el => { add.values.path = el.dataset.id; paintDialog(); },
@@ -297,7 +302,7 @@ const DO = {
   back: () => { add.preview = add.half = null; add.error = ""; paintDialog(); },
   "register-found": el => run(async mine => {
     await register(mine, el.dataset.id, true);
-    mine.candidates = (await get("/candidates")).candidates;
+    Object.assign(mine, await get("/candidates"));
   }),
   create: () => run(async mine => {
     const { project } = await post("create", { confirm: mine.preview.confirm });
@@ -349,6 +354,6 @@ else {
       else add.values[field] = e.target.value;
     } else (field === "root" ? rootsValues : drafts)[field] = e.target.value;
   });
-  window.addEventListener("hashchange", () => { opened = null; drafts = {}; rootsError = ""; rootsValues = {}; });
+  window.addEventListener("hashchange", () => { opened = null; drafts = {}; pageError = ""; rootsError = ""; rootsValues = {}; });
 }
 })();

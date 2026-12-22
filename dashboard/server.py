@@ -234,7 +234,8 @@ def make_handler(live, issue_cache=None, repo_reader=None, issue_status_reader=N
                                 "attention": [], "threads": [], "agents": []}
                 with ThreadPoolExecutor(max_workers=max(1, min(8, len(teams)))) as pool:
                     cards = list(pool.map(local, teams.values()))
-                data = {"now": time.time(), "teams": cards}
+                data = {"now": time.time(), "teams": cards,
+                        "scan_errors": projects_module.unreadable(registry.scan_folders) if registry else []}
                 for key in ("attention", "threads", "agents"):
                     data[key] = [{**item, "team": card["team"], "repo": card["repo"]}
                                  for card in cards for item in card[key]]

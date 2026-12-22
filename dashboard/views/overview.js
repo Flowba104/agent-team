@@ -122,6 +122,7 @@ function render(data, issueData, registry, conn) {
 
   // 읽지 못한 원본은 해결로 보지 않고 경고로 남긴다
   const warnings = [
+    ...(data?.scan_errors || []).map(path => ({ name: path, error: "탐색 폴더를 읽지 못했습니다. 이 폴더의 팀이 빠져 있을 수 있습니다" })),
     ...(data?.teams || []).filter(t => t.error).map(t => ({ name: t.team, error: t.error })),
     ...issueRows(issueData).filter(x => x.kind === "error").map(x => ({ name: x.teams.join(", ") || x.repo, error: `GitHub 조회 실패 · ${x.error}` })),
   ];

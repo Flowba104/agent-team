@@ -69,6 +69,12 @@ function syncTeams() {
     existing.delete(p.team);
   }
   for (const row of existing.values()) row.remove();
+  if (!wanted.length) {
+    const row = document.createElement("li");
+    row.className = "overview-empty";
+    row.textContent = conn.state === "loading" ? "불러오는 중" : conn.state === "ok" ? "찾은 팀이 없습니다." : "팀 목록을 읽지 못했습니다.";
+    wanted.push(row);
+  }
   wanted.forEach((row, i) => {
     if (list.children[i] !== row) list.insertBefore(row, list.children[i] || null);
   });

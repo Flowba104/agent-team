@@ -66,6 +66,18 @@ def absolute(value):
     raise RegistryError(400, "절대 경로를 입력하세요.")
 
 
+def unreadable(folders):
+    """읽을 수 없는 탐색 폴더. glob은 없거나 막힌 폴더를 빈 폴더처럼 넘겨서 따로 확인해야 한다."""
+    bad = []
+    for folder in folders:
+        try:
+            with os.scandir(folder):
+                pass
+        except OSError:
+            bad.append(str(folder))
+    return bad
+
+
 class Registry:
     def __init__(self, path=None, scan_folders=(), create_root=None, clock=time.time):
         self.path = Path(path or default_path())
@@ -178,13 +190,14 @@ class Registry:
         """--scan과 확인된 탐색 경로에서 찾은 미등록 프로젝트. 보관한 것도 다시 추천하지 않는다."""
         data = data or self.load()
         found = {}
-        for root in dict.fromkeys([*data["scan_roots"], *self.scan_folders]):
+        roots = list(dict.fromkeys([*data["scan_roots"], *self.scan_folders]))
+        for root in roots:
             for repo, team, _ in scan_teams([Path(root)]):
                 if repo.is_relative_to(root) and not any(same_folder(repo, p["canonical_path"]) for p in data["projects"]):
                     found.setdefault(str(repo), {"path": str(repo), "name": repo.name, "teams": []})
                     if team not in found[str(repo)]["teams"]:
                         found[str(repo)]["teams"].append(team)
-        return {"candidates": list(found.values())}
+        return {"candidates": list(found.values()), "unreadable": unreadable(roots)}
 
     # ── 등록과 수정 ─────────────────────────────────────────────────────────
 

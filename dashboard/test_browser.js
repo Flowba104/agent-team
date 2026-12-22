@@ -149,6 +149,47 @@ async function seen({ page, base, go, saved }) {
   assert.strictEqual(await rows.filter({ hasText: "열린 요청" }).count(), 0);
 }
 
+// 6. 실패는 빈 목록처럼 보이지 않고, 원인이 풀리면 화면에서 다시 시도할 수 있다
+async function failures(t) {
+  const { page, view, go, fail, base, dialog } = t, alert = view.getByRole("alert"), star = view.locator("[data-do=favorite]");
+  await go("#/projects");
+  await register(t, "가짜-서점");
+  fail("registry", true);
+  await page.reload();
+  await alert.getByText("파일을 읽거나 쓰지 못했습니다").waitFor();
+  fail("registry", false);
+  await view.getByRole("button", { name: "다시 시도" }).click();
+  await view.getByRole("link", { name: "가짜-서점" }).waitFor();
+
+  fail("save", true);
+  await star.click();
+  await alert.getByText("저장하지 못했습니다").waitFor();
+  const reread = page.waitForResponse(r => r.url().endsWith("/api/registry"));
+  await page.evaluate(() => document.dispatchEvent(new CustomEvent("registry:changed")));   // 자동 갱신이 와도 안내가 남는다
+  await reread;
+  await page.waitForTimeout(100);
+  assert(await alert.isVisible() && await star.getAttribute("aria-pressed") === "false");
+  fail("save", false);
+  await star.click();
+  await view.locator("[data-do=favorite][aria-pressed=true]").waitFor();
+  assert.strictEqual(await alert.count(), 0);
+
+  fs.renameSync(path.join(base, "scanned"), path.join(base, "moved"));
+  await page.click("#add-project");
+  await dialog.getByRole("button", { name: /자동 발견된/ }).click();
+  await dialog.getByText("읽지 못한 탐색 경로").waitFor();
+  await page.keyboard.press("Escape");
+  await go("#/home");
+  await page.locator("#overview-warnings").getByText("탐색 폴더를 읽지 못했습니다").waitFor();
+  await page.locator("#home-attention").getByText("알 수 없습니다").waitFor();
+  fs.renameSync(path.join(base, "moved"), path.join(base, "scanned"));
+  await page.locator("#home-attention .request-row").first().waitFor();
+  assert.strictEqual(await page.locator("#overview-warnings li").count(), 0);
+  fail("usage", true);
+  await page.reload();
+  await page.locator("#home-usage").getByText("사용량을 읽지 못했습니다").waitFor();
+}
+
 // 7, 8. 폭마다 넘침이 없고 기존 주소가 그대로 열린다
 async function pages({ page, go, overflow, focused }) {
   const routes = { "": "home", "#/home": "home", "#/overview": "home", "#/projects": "projects-page", "#/usage": "usage-page",
@@ -181,7 +222,7 @@ async function pages({ page, go, overflow, focused }) {
   const browser = await chromium.launch();
   const results = await Promise.allSettled([
     scenario(browser, "프로젝트 관리", 1440, manage), scenario(browser, "프로젝트 관리", 390, manage),
-    scenario(browser, "검색", 1024, search), scenario(browser, "읽음과 해결", 1440, seen),
+    scenario(browser, "검색", 1024, search), scenario(browser, "읽음과 해결", 1440, seen), scenario(browser, "실패와 복구", 1024, failures),
     ...[1440, 1024, 390].map(width => scenario(browser, "주소와 폭", width, pages)),
   ]);
   await browser.close();
