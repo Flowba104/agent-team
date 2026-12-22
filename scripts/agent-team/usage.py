@@ -171,12 +171,12 @@ def codex_limits():
     rl = d.get("rate_limit") or {}
     out = {"_plan": d.get("plan_type") or "?"}
     for key in ("primary_window", "secondary_window"):
-        w = rl.get(key)
-        if not w:
+        w = rl.get(key) or {}
+        secs, pct = w.get("limit_window_seconds"), w.get("used_percent")
+        if not secs or pct is None:
             continue
-        secs = w.get("limit_window_seconds") or 0
         label = f"{secs // 86400}일" if secs >= 86400 else f"{secs // 3600}시간"
-        out[label] = (w.get("used_percent", 0), w.get("reset_at"))
+        out[label] = (pct, w.get("reset_at"))
     return out
 
 

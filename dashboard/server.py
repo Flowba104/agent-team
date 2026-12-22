@@ -28,6 +28,7 @@ from urllib.parse import parse_qs, urlsplit
 HERE = Path(__file__).resolve().parent
 
 if __package__:
+    from .core import limits as limits_module
     from .core.limits import BACKOFF, LIMITS, LIMITS_TTL, USAGE_TTL, Limits, Usage, rate_limited, retry_after
     from .modules import agent_team, repo as repo_module
     from .reports.engine import calculated_blocks as report_blocks
@@ -39,6 +40,7 @@ if __package__:
     )
     from .reports.validation import validate_report
 else:
+    from core import limits as limits_module
     from core.limits import BACKOFF, LIMITS, LIMITS_TTL, USAGE_TTL, Limits, Usage, rate_limited, retry_after
     from modules import agent_team, repo as repo_module
     from reports.engine import calculated_blocks as report_blocks
@@ -55,7 +57,7 @@ else:
 PAGES = {"/": "index.html", "/index.html": "index.html", "/style.css": "style.css",
          "/app.js": "app.js", "/render.js": "render.js", "/report.js": "report.js",
          "/views/agent-team.js": "views/agent-team.js", "/views/overview.js": "views/overview.js",
-         "/views/settings.js": "views/settings.js"}
+         "/views/settings.js": "views/settings.js", "/views/usage.js": "views/usage.js"}
 REPORT_MAIL_ID = re.compile(r"^MSG-\d{4,6}$")
 ISSUES = repo_module.IssueCache()
 SAMPLES = HERE / "design-ref" / "report-samples"
@@ -147,6 +149,12 @@ def make_handler(live, issue_cache=None, repo_reader=None, issue_status_reader=N
             teams = dict(live)   # 요청을 처리하는 동안 목록이 바뀌지 않게
             if path == "/api/report/stream":
                 return self.sample_stream(query)
+            if path == "/api/usage":
+                try:
+                    data = limits_module.control_center_usage(list(teams.values()))
+                except Exception as e:
+                    return self.send_json(500, {"providers": [], "error": f"사용량을 읽지 못했습니다: {type(e).__name__}"})
+                return self.send_json(200, data)
             if path == "/api/projects":
                 with ThreadPoolExecutor(8) as pool:   # 한도 조회가 느린 팀이 있어도 시간이 더해지지 않게
                     self.send_json(200, {"now": time.time(), "projects": list(pool.map(project, teams.values()))})

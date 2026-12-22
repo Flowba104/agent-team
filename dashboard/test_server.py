@@ -203,6 +203,57 @@ with tempfile.TemporaryDirectory() as tmp:
         for t, k in ((20000, 1), (20030, 1), (20599, 1), (20600, 2)):
             clock[0] = t
             assert mods[0].live_limits()[0]["claude"].startswith("조회 제한 중") and len(calls) == n + k, (t, calls)
+
+        # Codex가 사용률을 주지 않은 창은 0%로 지어내지 않고 빼며, 실제 0%는 남긴다 (#18). /api/usage까지 그대로 간다
+        (home / ".codex").mkdir()
+        (home / ".codex/auth.json").write_text('{"tokens": {"access_token": "x"}}')
+        (home / ".claude/.credentials.json").unlink()
+
+        def quota(primary, secondary):
+            return {"plan_type": "plus", "rate_limit": {"primary_window": primary, "secondary_window": secondary}}
+
+        five, week = {"limit_window_seconds": 18000, "reset_at": 30000}, {"limit_window_seconds": 604800, "reset_at": 90000}
+        for primary, secondary, windows in (
+                (five, {**week, "used_percent": 0}, {"7일": (0, 90000)}),
+                ({**five, "used_percent": 0}, {**week, "used_percent": None}, {"5시간": (0, 30000)}),
+                ({**five, "used_percent": 12.5}, None, {"5시간": (12.5, 30000)}),
+                (five, week, {})):
+            reply[0] = quota(primary, secondary)
+            assert mods[0].codex_limits() == {"_plan": "plus", **windows}, (primary, secondary)
+
+        reply[0], limit_module.LIMITS = quota(five, {**week, "used_percent": 0}), limit_module.Limits()
+        # Codex의 입력에는 캐시 읽기가 이미 들어 있어 합계에 다시 더하지 않는다. 다른 저장소의 로그는 섞이지 않는다
+        repo, logs = home.resolve() / "repo", home / ".codex/sessions/2026/12/22"
+        mail = repo / ".agent-mail"
+        for d in (mail, logs):
+            d.mkdir(parents=True)
+        (mail / "agents.conf").write_text("code1:codex:m\n")
+        for name, cwd, used in (("mine", repo, (100, 10, 30)), ("other", home / "other", (7000, 7000, 7000))):
+            (logs / f"rollout-{name}.jsonl").write_text("\n".join(json.dumps({"payload": x}, ensure_ascii=False) for x in (
+                {"cwd": str(cwd)}, {"text": "# code1 역할 정의"},
+                {"thread_token_usage": dict(zip(("input_tokens", "output_tokens", "cached_input_tokens"), used))})))
+        usage = server.Usage(repo, "u", mail, server.HERE.parent / "scripts/agent-team")
+        usage.mod.http_json = fake_http
+        srv = server.ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler({"u": (repo, "u", mail, usage)}))
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        n = len(calls)
+        for _ in range(2):   # 다시 열어도 새로 조회하지 않는다
+            with urllib.request.urlopen(f"http://127.0.0.1:{srv.server_port}/api/usage") as r:
+                shown = {x["id"]: x for x in json.load(r)["providers"]}
+        srv.shutdown()
+        srv.server_close()
+        assert len(calls) == n + 1, calls
+        assert shown["codex"]["status"] == "connected" and shown["codex"]["windows"] == [{"label": "7일", "pct": 0, "resets": 90000}], shown["codex"]
+        # 토큰 기록이 없는 로그를 "0 토큰"으로 보이지 않는다
+        usage.get_local = lambda: {"tokens": {"code1": dict.fromkeys(("inp", "out", "cache_r", "cache_w"), 0)}}
+        nothing = {x["id"]: x for x in limit_module.control_center_usage([(repo, "u", mail, usage)])["providers"]}
+        assert nothing["codex"]["token_usage"]["status"] == "no_data" and nothing["codex"]["token_usage"]["entries"] == []
+        entry, = shown["codex"]["token_usage"]["entries"]
+        assert (entry["repo_name"], entry["teams"]) == ("repo", ["u"])
+        assert [entry[k] for k in ("input_tokens", "output_tokens", "cache_read_tokens", "total_tokens")] == [100, 10, 30, 110], entry
+        assert shown["claude"]["status"] == "not_connected" and shown["claude"]["windows"] == []
+        for name in ("gemini", "antigravity"):
+            assert shown[name]["status"] == "unverified" and shown[name]["windows"] == [] and shown[name]["token_usage"]["entries"] == []
     finally:
         limit_module.time, limit_module.LIMITS = real_time, limit_module.Limits()
         if old_home is not None:

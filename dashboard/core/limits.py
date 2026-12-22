@@ -42,6 +42,17 @@ class Limits:
         self.lock = threading.Lock()
         self.state = {}
 
+    @staticmethod
+    def _result(s):
+        retry = s["next"] if s["error"] else None
+        if s["value"] is None:
+            return {"error": s["error"], "retry_at": retry}
+        info = dict(s["value"])
+        plan = info.pop("_plan", None)
+        return {"plan": plan, "at": s["at"], "stale": bool(s["error"]),
+                "retry_at": retry, "error": s["error"],
+                "windows": [{"label": k, "pct": v[0], "resets": v[1]} for k, v in info.items()]}
+
     def get(self, mod):
         out = {}
         with self.lock:
@@ -56,15 +67,13 @@ class Limits:
                         ra = retry_after(e)
                         s["next"] = now + (s["wait"] if ra is None else ra)
                         s["error"] = "조회 제한 중" if rate_limited(e) else f"조회 불가 ({type(e).__name__})"
-                retry = s["next"] if s["error"] else None
-                if s["value"] is None:
-                    out[cli] = {"error": s["error"], "retry_at": retry}
-                    continue
-                info = dict(s["value"])
-                plan = info.pop("_plan", None)
-                out[cli] = {"plan": plan, "at": s["at"], "stale": bool(s["error"]), "retry_at": retry,
-                            "windows": [{"label": k, "pct": v[0], "resets": v[1]} for k, v in info.items()]}
+                out[cli] = self._result(s)
         return out
+
+    def snapshot(self):
+        """Return the current shared cache without triggering a provider request."""
+        with self.lock:
+            return {cli: self._result(s) for cli, s in self.state.items()}
 
 
 LIMITS = Limits()
@@ -75,6 +84,7 @@ class Usage:
         self.mod = None
         self.err = None
         self.cache = (0, None)
+        self.tokens_cache = (0, None, None)
         self.lock = threading.Lock()
         script_dir = script_dir or repo / "scripts" / "agent-team"
         if not (script_dir / "usage.py").exists():
@@ -91,6 +101,31 @@ class Usage:
         except Exception as e:
             self.err = f"usage.py import 실패: {e}"
 
+    def _local_tokens(self):
+        at, tokens, error = self.tokens_cache
+        now = time.time()
+        if tokens is not None and now - at < USAGE_TTL:
+            return tokens, error
+        tokens, error = {}, None
+        try:
+            for name, (tot, _rl, mtime) in self.mod.collect().items():
+                tokens[name] = {**tot, "mtime": mtime}
+        except Exception as e:
+            error = f"토큰 집계 실패: {type(e).__name__}"
+        self.tokens_cache = (time.time(), tokens, error)
+        return tokens, error
+
+    def get_local(self):
+        """Return cached local token logs without reading or refreshing account limits."""
+        if not self.mod:
+            return {"tokens": {}, "tokens_error": self.err or "토큰 로그를 읽을 수 없습니다"}
+        with self.lock:
+            tokens, error = self._local_tokens()
+            out = {"tokens": dict(tokens)}
+            if error:
+                out["tokens_error"] = error
+            return out
+
     def get(self):
         if not self.mod:
             return {"error": self.err}
@@ -98,16 +133,195 @@ class Usage:
             at, data = self.cache
             if data is not None and time.time() - at < USAGE_TTL:
                 return data
-            data = {"tokens": {}, "limits": {}, "error": None}
-            try:
-                for name, (tot, _rl, mtime) in self.mod.collect().items():
-                    data["tokens"][name] = {**tot, "mtime": mtime}
-            except Exception as e:
-                data["error"] = f"토큰 집계 실패: {type(e).__name__}"
+            tokens, tokens_error = self._local_tokens()
+            data = {"tokens": dict(tokens), "limits": {}, "error": None}
+            if tokens_error:
+                data["tokens_error"] = tokens_error
+                data["error"] = tokens_error
             try:
                 data["limits"] = LIMITS.get(self.mod)
                 data["limits_at"] = min((v["at"] for v in data["limits"].values() if v.get("at")), default=None)
             except Exception as e:
-                data["error"] = f"한도 조회 실패: {type(e).__name__}"
+                data["limits_error"] = f"한도 조회 실패: {type(e).__name__}"
+                data["error"] = data["limits_error"]
             self.cache = (time.time(), data)
             return data
+
+
+PROVIDER_LABELS = {"claude": "Claude Code", "codex": "Codex"}
+UNVERIFIED_PROVIDERS = (("gemini", "Gemini CLI"), ("antigravity", "Antigravity"))
+TOKEN_FIELDS = (("input_tokens", "inp"), ("output_tokens", "out"),
+                ("cache_read_tokens", "cache_r"), ("cache_write_tokens", "cache_w"))
+TOKEN_SCOPE = "최근 36시간 내 수정된 세션의 누적값"
+
+
+def _number(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return value if value == value and abs(value) != float("inf") else None
+
+
+def _provider_status(info):
+    if not isinstance(info, dict):
+        return "pending"
+    if info.get("stale"):
+        return "stale"
+    error = info.get("error")
+    if error == "조회 제한 중":
+        return "backoff"
+    if error:
+        if isinstance(error, str) and ("FileNotFoundError" in error or "RuntimeError" in error):
+            return "not_connected"
+        return "unavailable"
+    if info.get("at") is not None or info.get("windows"):
+        return "connected"
+    return "pending"
+
+
+def _public_error(info, status):
+    if status == "not_connected":
+        return "계정이 연결되어 있지 않습니다"
+    if status == "backoff":
+        return "잠시 뒤 다시 확인합니다"
+    if status == "unavailable":
+        return "한도를 조회할 수 없습니다"
+    return None
+
+
+def _windows(info):
+    out = []
+    rows = info.get("windows", []) if isinstance(info, dict) else []
+    if not isinstance(rows, (list, tuple)):
+        return out
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        label = row.get("label")
+        pct = _number(row.get("pct"))
+        if not isinstance(label, str) or not label or pct is None:
+            continue
+        resets = _number(row.get("resets"))
+        out.append({"label": label, "pct": pct, "resets": resets})
+    return out
+
+
+def _agent_cli(usage):
+    mod = getattr(usage, "mod", None)
+    load_agents = getattr(getattr(mod, "lib", None), "load_agents", None)
+    if not callable(load_agents):
+        return {}
+    try:
+        agents = load_agents()
+        return agents if isinstance(agents, dict) else {}
+    except Exception:
+        return {}
+
+
+def _repo_token_entry(provider, repo_name, team_names, records):
+    totals = {}
+    for output_key, input_key in TOKEN_FIELDS:
+        values = [_number(row.get(input_key)) for row in records]
+        if values and all(value is not None for value in values):
+            totals[output_key] = sum(values)
+    if provider == "codex" and all(key in totals for key in ("input_tokens", "output_tokens")):
+        totals["total_tokens"] = totals["input_tokens"] + totals["output_tokens"]
+    elif provider == "claude" and all(key in totals for key, _ in TOKEN_FIELDS):
+        totals["total_tokens"] = sum(totals[key] for key, _ in TOKEN_FIELDS)
+    mtimes = [_number(row.get("mtime")) for row in records]
+    entry = {"repo_name": repo_name, "teams": team_names, **totals}
+    if mtimes and all(value is not None for value in mtimes):
+        entry["updated_at"] = max(mtimes)
+    return entry
+
+
+def control_center_usage(teams):
+    """Return shared account limits and non-duplicated local token logs for the Control Center."""
+    repos = {}
+    for team_info in teams or []:
+        if not isinstance(team_info, (tuple, list)) or len(team_info) < 4:
+            continue
+        repo, team, _maildir, usage = team_info[:4]
+        try:
+            repo_path = os.path.realpath(os.fspath(repo))
+        except (TypeError, ValueError):
+            continue
+        group = repos.setdefault(repo_path, {"repo_name": os.path.basename(repo_path), "teams": [], "usages": []})
+        if team not in group["teams"]:
+            group["teams"].append(team)
+        group["usages"].append(usage)
+
+    limit_mod = next((getattr(usage, "mod", None)
+                      for group in repos.values() for usage in group["usages"]
+                      if getattr(usage, "mod", None)), None)
+    try:
+        account_limits = LIMITS.get(limit_mod) if limit_mod is not None else LIMITS.snapshot()
+    except Exception:
+        account_limits = LIMITS.snapshot()
+    token_entries = {provider: [] for provider in PROVIDER_LABELS}
+    token_errors = {provider: False for provider in PROVIDER_LABELS}
+    for group in repos.values():
+        usable = next((usage for usage in group["usages"] if getattr(usage, "mod", None)), None)
+        usage_data = {}
+        if usable is not None:
+            try:
+                get_local = getattr(usable, "get_local", None)
+                usage_data = (get_local() if callable(get_local) else usable.get()) or {}
+            except Exception:
+                usage_data = {"tokens_error": "token log lookup failed"}
+        else:
+            usage_data = {"tokens_error": "token log reader unavailable"}
+
+        agent_cli, ambiguous = {}, set()
+        for usage in group["usages"]:
+            for name, config in _agent_cli(usage).items():
+                cli = config[0] if isinstance(config, (tuple, list)) and config else None
+                if name in agent_cli and agent_cli[name] != cli:
+                    ambiguous.add(name)
+                else:
+                    agent_cli[name] = cli
+        for name in ambiguous:
+            agent_cli.pop(name, None)
+
+        token_error = bool(usage_data.get("tokens_error")) or not getattr(usable, "mod", None)
+        raw_tokens = usage_data.get("tokens") if isinstance(usage_data, dict) else None
+        if token_error or not isinstance(raw_tokens, dict):
+            for provider in PROVIDER_LABELS:
+                token_errors[provider] = True
+            continue
+        records = {provider: [] for provider in PROVIDER_LABELS}
+        for name, totals in raw_tokens.items():
+            provider = agent_cli.get(name)
+            if provider not in records or not isinstance(totals, dict):
+                continue
+            if not any(totals.get(key) for _, key in TOKEN_FIELDS):   # usage.py는 기록이 없는 로그도 0으로 채운다
+                continue
+            records[provider].append(totals)
+        for provider, rows in records.items():
+            if rows:
+                token_entries[provider].append(_repo_token_entry(
+                    provider, group["repo_name"], list(group["teams"]), rows))
+
+    providers = []
+    for provider, label in PROVIDER_LABELS.items():
+        info = account_limits.get(provider, {}) if isinstance(account_limits, dict) else {}
+        status = _provider_status(info)
+        entries = token_entries[provider]
+        token_status = "unavailable" if token_errors[provider] and not entries else (
+            "partial" if token_errors[provider] else "available" if entries else "no_data")
+        plan = info.get("plan") if isinstance(info, dict) and isinstance(info.get("plan"), str) else None
+        if plan is not None and not plan.strip(" ?"):
+            plan = None
+        providers.append({
+            "id": provider, "label": label, "status": status,
+            "observed_at": _number(info.get("at")) if isinstance(info, dict) else None,
+            "retry_at": _number(info.get("retry_at")) if isinstance(info, dict) else None,
+            "error": _public_error(info, status),
+            "plan": plan,
+            "windows": _windows(info),
+            "token_usage": {"source": "로컬 세션 로그", "scope": TOKEN_SCOPE,
+                            "status": token_status, "entries": entries},
+        })
+    for provider, label in UNVERIFIED_PROVIDERS:
+        providers.append({"id": provider, "label": label, "status": "unverified",
+                          "windows": [], "token_usage": {"status": "unverified", "entries": []}})
+    return {"providers": providers}
