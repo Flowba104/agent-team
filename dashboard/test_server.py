@@ -58,6 +58,18 @@ for name, lines, pending, expected in state_cases:
 assert server.agent_state({"cli": "codex"}, 99, ["❯ "], [], {}, 100) == ("busy", "작업 중")
 assert server.agent_state({"cli": "claude"}, None, [], [], {}, 100) == ("off", "꺼짐")
 assert server.agent_state({"cli": "claude"}, 99, [], [], {"claude": {"windows": [{"pct": 100}]}}, 100) == ("limit", "한도 소진")
+assert server.agent_state({"cli": "claude"}, 99, [], [], {"claude": {"windows": [{"pct": 100, "resets": 101}]}}, 100)[0] == "limit"
+assert server.agent_state({"cli": "claude"}, 99, [], [], {"claude": {"windows": [{"pct": 100, "resets": 100}]}}, 100)[0] != "limit"
+# 메일함이 사라지거나 막힌 팀은 "확인할 항목 없음"이 아니라 오류다. 아직 메일이 없는 새 팀은 오류가 아니다
+with tempfile.TemporaryDirectory() as tmp:
+    box = Path(tmp) / ".agent-mail"
+    assert server.overview((tmp, "t", box))["error"] == "메일함을 읽지 못했습니다"
+    box.mkdir()
+    assert "error" not in server.overview((tmp, "t", box))
+    (box / "inbox.md").write_text("")
+    (box / "inbox.md").chmod(0)
+    if not os.access(box / "inbox.md", os.R_OK):   # root는 권한을 무시한다
+        assert server.overview((tmp, "t", box))["error"]
 
 codex_approval = ["Would you like to run the following command?", "$ git status", "", "❯ 1. Yes, proceed", "  2. No, and tell Codex what to do differently", "Esc to cancel"]
 assert agent_team.codex_approval(codex_approval)
@@ -68,7 +80,7 @@ assert not agent_team.codex_approval(["❯ ", "  bypass approvals on"])
 
 clock, calls = [0.0], []
 issues_json = json.dumps([
-    {"number": 13, "title": "결정이 필요한 변경", "url": "https://github.com/acme/demo/issues/13", "labels": [{"name": "결정 필요"}]},
+    {"number": 13, "title": "결정이 필요한 변경", "url": "https://github.com/acme/demo/issues/13", "labels": [{"name": "결정 필요"}], "updatedAt": "2026-01-02T00:00:00Z"},
     {"number": 14, "title": "외부 링크 제외", "url": "https://example.com/issues/14", "labels": [{"name": "결정 필요"}]},
     {"number": 15, "title": "일반 이슈 제외", "url": "https://github.com/acme/demo/issues/15", "labels": [{"name": "bug"}]},
     {"number": 16, "title": "잘못된 포트 제외", "url": "https://github.com:bad/acme/demo/issues/16", "labels": [{"name": "결정 필요"}]},
@@ -81,6 +93,7 @@ def gh_ok(argv, *, cwd, timeout, text, capture_output):
 repo_clock = repo_module.IssueCache(run=gh_ok, clock=lambda: clock[0])
 got = repo_clock.get(Path("/tmp/demo"))
 assert [i["number"] for i in got["issues"]] == [13] and got["error"] is None, got
+assert "updatedAt" in calls[0][0][calls[0][0].index("--json") + 1] and got["issues"][0]["updated_at"] == "2026-01-02T00:00:00Z"   # 댓글이나 다시 열기로 바뀐 이슈를 안 읽음으로 돌린다
 assert repo_clock.get(Path("/tmp/demo")) == got and len(calls) == 1
 assert "--state" in calls[0][0] and "open" in calls[0][0] and "결정 필요" in calls[0][0]
 assert calls[0][1] == str(Path("/tmp/demo").resolve()) and calls[0][2] == 8
@@ -492,7 +505,8 @@ with tempfile.TemporaryDirectory() as tmp:
     agent_team.tmux_sessions = lambda: {}
     try:
         local = agent_team.overview((root, root.name, maildir))
-        assert local["attention"] == [{"key": "0", "id": "MSG-0002", "thread": "MSG-0001", "text": "MSG-0002: needs human"}]
+        assert local["attention"] == [{"key": "0", "id": "MSG-0002", "thread": "MSG-0001", "text": "MSG-0002: needs human",
+                                   "time": agent_team.parse_inbox((maildir / "inbox.md").read_text())[1]["time"]}] and local["attention"][0]["time"]
     finally:
         agent_team.tmux_sessions = old_sessions
 

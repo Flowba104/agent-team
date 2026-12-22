@@ -220,7 +220,8 @@ def agent_state(a, sess_act, lines, pending, limits, now):
     if sess_act is None:
         return "off", "꺼짐"
     lim = limits.get({"antigravity": "agy"}.get(a["cli"], a["cli"])) or {}
-    if any(w.get("pct", 0) >= 100 for w in lim.get("windows", [])):
+    # 초기화가 지난 100%는 지금 소진됐다는 뜻이 아니다
+    if any(w.get("pct", 0) >= 100 and not (w.get("resets") and w["resets"] <= now) for w in lim.get("windows", [])):
         return "limit", "한도 소진"
     tail_txt = "\n".join(lines[-6:])
     if a["cli"] == "codex" and codex_approval(lines):
@@ -317,10 +318,13 @@ def snapshot(repo, team, maildir, usage, thread_id=None):
 def overview(team_info):
     """Return compact local attention data; deliberately does not call Usage.get()."""
     repo, team, maildir = team_info[:3]
+    # read()는 못 읽은 파일을 빈 글로 바꾼다. 그대로 두면 읽지 못한 팀이 "확인할 항목 없음"으로 보인다
+    if not maildir.is_dir() or any((maildir / f).exists() and not os.access(maildir / f, os.R_OK) for f in ("inbox.md", "NEEDS_ATTN")):
+        return {"team": team, "repo": str(repo), "error": "메일함을 읽지 못했습니다", "attention": [], "threads": [], "agents": []}
     msgs = parse_inbox(read(maildir / "inbox.md"))
     threads = build_threads(msgs)
     attention = []
-    message_ids = {message["id"] for message in msgs}
+    message_ids = {message["id"]: message["time"] for message in msgs}
     thread_by_message = {message["id"]: thread["id"] for thread in threads for message in [thread, *thread["replies"]]}
     for line_no, line in enumerate(read(maildir / "NEEDS_ATTN").splitlines()):
         if not line.strip():
@@ -328,7 +332,7 @@ def overview(team_info):
         match = ATTN_RE.match(line)
         message_id = match.group(1) if match and match.group(1) in message_ids else None
         attention.append({"key": str(line_no), "id": message_id,
-                          "thread": thread_by_message.get(message_id), "text": line})
+                          "thread": thread_by_message.get(message_id), "text": line, "time": message_ids.get(message_id)})
     open_threads = [{"id": t["id"], "subject": t["subject"] or "(제목 없음)",
                      "to": t["missing"], "time": t["time"]}
                     for t in threads if t["status"] == "open"]

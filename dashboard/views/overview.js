@@ -86,9 +86,9 @@ function attentionRows(data, issueData) {
     if (x.thread && x.id === x.thread && !thread && !(data.teams || []).some(t => t.team === x.team && t.error)) continue;
     const key = `${x.team}:${x.thread || x.id || digest(x.text)}`;
     const reason = teamAPI().reasonText(String(x.text).replace(/^MSG-\d+:\s*/, ""));
-    const row = rows.get(key);
-    if (row) { row.version = digest(row.version + x.text); if (!row.reasons.includes(reason)) row.reasons.push(reason); continue; }
-    rows.set(key, { key, version: digest(x.text), project: x.team, who: "", type: "메일 확인", title: thread?.subject || "", reasons: [reason],
+    const row = rows.get(key), version = digest(`${x.time || ""} ${x.text}`);   // 메일함을 비우면 MSG 번호가 다시 쓰여 시각도 본다
+    if (row) { row.version = digest(row.version + version); if (!row.reasons.includes(reason)) row.reasons.push(reason); continue; }
+    rows.set(key, { key, version, project: x.team, who: "", type: "메일 확인", title: thread?.subject || "", reasons: [reason],
       time: thread?.time, href: linkFor({ ...x, kind: "attention" }), action: "검토하기" });
   }
   // 입력 대기는 매번 같은 문구라 새 대기를 구분할 수 없다. 읽음으로 숨지 않게 version을 두지 않는다
@@ -100,7 +100,7 @@ function attentionRows(data, issueData) {
   for (const x of issueRows(issueData)) {
     if (x.kind !== "issue") continue;
     const key = `${x.repo}#${x.number}`;
-    rows.set(key, { key, version: digest(x.title), project: x.teams.join(", "), who: `#${x.number}`, type: "결정 이슈", title: x.title, reasons: [],
+    rows.set(key, { key, version: digest(`${x.updated_at || ""} ${x.title}`), project: x.teams.join(", "), who: `#${x.number}`, type: "결정 이슈", title: x.title, reasons: [],
       href: x.url, external: true, action: "검토하기" });
   }
   return [...rows.values()];

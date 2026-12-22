@@ -44,6 +44,9 @@ async function scenario(browser, name, width, run) {
   }
 }
 
+/** 화면이 첫 응답까지 그려질 때를 기다린다. 정해진 시간을 쉬면 느린 PC에서 그리기 전 화면을 검사한다. */
+const settled = page => page.waitForFunction(() => ![...document.querySelectorAll("main:not([hidden]), #conn")].some(x => x.innerText.includes("불러오는 중")));
+
 /** 탐색 경로 하나를 확인하고 그 아래 폴더를 등록한다. */
 async function register({ page, base, dialog }, folder) {
   await page.click("#add-project");
@@ -144,6 +147,12 @@ async function seen({ page, base, go, saved }) {
   await count.getByText("2 · 안 읽음 1").waitFor();
   fs.appendFileSync(alerts, "MSG-0003: 새로운 알림\n");
   await count.getByText("2", { exact: true }).waitFor();
+  // 메일함을 비워 같은 번호가 다시 쓰여도 새 요청은 안 읽음이다
+  await rows.filter({ hasText: "열린 요청" }).getByRole("link").click();
+  await go("#/home");
+  await count.getByText("2 · 안 읽음 1").waitFor();
+  fs.writeFileSync(inbox, fs.readFileSync(inbox, "utf8").replace(/(Subject: 열린 요청\nTime: 2026-01-0)2/, "$13"));
+  await count.getByText("2", { exact: true }).waitFor();
   fs.appendFileSync(inbox, "## MSG-0004\nFrom: code1\nTo: main\nReply-To: MSG-0003\nSubject: 답장\nTime: 2026-01-02 09:00\n\n끝\n\n---\n");
   await count.getByText("1", { exact: true }).waitFor();
   assert.strictEqual(await rows.filter({ hasText: "열린 요청" }).count(), 0);
@@ -164,15 +173,31 @@ async function failures(t) {
   fail("save", true);
   await star.click();
   await alert.getByText("저장하지 못했습니다").waitFor();
-  const reread = page.waitForResponse(r => r.url().endsWith("/api/registry"));
+  const file = path.join(base, "conf/projects.json"), data = t.saved();
+  data.projects[0].display_name = "새로 읽은 이름";
+  fs.writeFileSync(file, JSON.stringify(data));
   await page.evaluate(() => document.dispatchEvent(new CustomEvent("registry:changed")));   // 자동 갱신이 와도 안내가 남는다
-  await reread;
-  await page.waitForTimeout(100);
+  await view.getByRole("link", { name: "새로 읽은 이름" }).waitFor();
   assert(await alert.isVisible() && await star.getAttribute("aria-pressed") === "false");
   fail("save", false);
   await star.click();
   await view.locator("[data-do=favorite][aria-pressed=true]").waitFor();
   assert.strictEqual(await alert.count(), 0);
+
+  // 추가 창에서 다시 시도해도 입력하던 이름이 남는다
+  await page.click("#add-project");
+  await dialog.getByRole("button", { name: "새 프로젝트 생성" }).click();
+  await dialog.locator("[data-field=name]").fill("쓰던-이름");
+  fail("registry", true);
+  await page.evaluate(() => document.dispatchEvent(new CustomEvent("registry:changed")));
+  await alert.getByText("파일을 읽거나 쓰지 못했습니다").waitFor();
+  await page.keyboard.press("Enter");
+  await dialog.getByRole("alert").nth(1).waitFor();   // 제출이 끝나야 두 안내가 모두 보인다
+  fail("registry", false);
+  await dialog.getByRole("button", { name: "다시 시도" }).click();
+  await dialog.locator("[data-field=name]").waitFor();
+  assert.strictEqual(await dialog.locator("[data-field=name]").inputValue(), "쓰던-이름");
+  await page.keyboard.press("Escape");
 
   fs.renameSync(path.join(base, "scanned"), path.join(base, "moved"));
   await page.click("#add-project");
@@ -197,10 +222,11 @@ async function pages({ page, go, overflow, focused }) {
   for (const [hash, id] of Object.entries(routes)) {
     await go(hash);
     await page.locator(`#${id}`).waitFor();
-    await page.waitForTimeout(200);
+    await settled(page);
     assert(await overflow() <= 0, `가로 넘침 ${hash}`);
   }
   await go("#/home");
+  await page.locator("#home-usage .tile").first().waitFor();   // 사용량이 나온 뒤라야 확인 필요의 자리가 정해진다
   await page.locator("#home-attention .request-row").first().waitFor();
   // 끝난 요청의 낡은 알림은 빼고, 전달되지 않은 답장과 열린 요청만 남는다
   assert.strictEqual(await page.locator("#home-attention .request-row").count(), 2);

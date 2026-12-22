@@ -40,7 +40,7 @@ class IssueCache:
 
     def _list(self, repo):
         argv = ["gh", "issue", "list", "--state", "open", "--label", "결정 필요",
-                "--json", "number,title,url,labels", "--limit", "1000"]
+                "--json", "number,title,url,labels,updatedAt", "--limit", "1000"]
         try:
             reply = self.run(argv, cwd=repo, timeout=self.timeout, text=True, capture_output=True)
         except (OSError, subprocess.TimeoutExpired):
@@ -73,7 +73,7 @@ class IssueCache:
             number = row.get("number")
             if not isinstance(number, int) or number < 1:
                 continue
-            issues.append({"number": number, "title": str(row.get("title") or "(제목 없음)"), "url": url})
+            issues.append({"number": number, "title": str(row.get("title") or "(제목 없음)"), "url": url, "updated_at": row.get("updatedAt")})
         return {"issues": issues, "error": None}
 
 

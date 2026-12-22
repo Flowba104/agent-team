@@ -158,7 +158,7 @@ async function post(action, body) {
   return data;
 }
 
-const changed = () => document.dispatchEvent(new CustomEvent("registry:changed"));
+const changed = () => { pageError = ""; document.dispatchEvent(new CustomEvent("registry:changed")); };
 
 function render(container, state) {
   box = container;
@@ -213,8 +213,8 @@ async function run(work, reading = false) {
   if (mine === add) paintDialog();
 }
 
-function setMode(mode) {
-  add = { mode, values: {} };
+function setMode(mode, keep = false) {
+  add = keep ? { ...add, error: "" } : { mode, values: {} };   // 다시 읽을 때는 입력값과 만들던 폴더를 잃지 않는다
   if (latest?.projects && (mode === "create" || mode === "roots")) return paintDialog();   // 더 읽을 것이 없으면 바로 입력을 받는다
   return run(async mine => {
     await load();
@@ -294,7 +294,7 @@ const DO = {
   restore: el => edit("restore", { id: el.dataset.id }),
   "add-root": el => editRoot(el, "add-root", el.dataset.id),
   "remove-root": el => editRoot(el, "remove-root", el.dataset.id),
-  reload: el => { changed(); if (inDialog(el)) setMode(add.mode); },
+  reload: el => { changed(); if (inDialog(el) && (!add.busy || add.reading)) setMode(add.mode, true); },
   close: () => dialog.close(),
   mode: el => setMode(el.dataset.id),
   pick: el => { add.values.path = el.dataset.id; paintDialog(); },
