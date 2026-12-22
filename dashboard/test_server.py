@@ -14,6 +14,7 @@ import urllib.request
 from pathlib import Path
 
 import server
+import test_agy_state
 import core.limits as limit_module
 import modules.agent_team as agent_team
 import modules.projects as projects_module
@@ -778,4 +779,5 @@ with tempfile.TemporaryDirectory() as tmp:
     finally:
         if real: limit_module.control_center_usage = real
         else: del limit_module.control_center_usage
+test_agy_state.check()
 print("ok")

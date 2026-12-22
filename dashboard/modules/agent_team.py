@@ -226,6 +226,16 @@ def agent_state(a, sess_act, lines, pending, limits, now):
     tail_txt = "\n".join(lines[-6:])
     if a["cli"] == "codex" and codex_approval(lines):
         return "waiting", "직접 확인 필요"
+    if a["cli"] == "antigravity":
+        seen = agy_screen(lines)
+        if seen == "approval":
+            return "waiting", "직접 확인 필요"
+        if seen == "busy":
+            return "busy", "작업 중"
+        if seen == "limit":
+            return "limit", "한도 소진"
+        if seen == "idle":
+            return ("waiting", "처리할 메일 있음") if pending else ("idle", "쉬는 중")
     if a["cli"] == "claude":
         if WORK_RE.search(tail_txt):
             return "busy", "작업 중"
@@ -261,6 +271,31 @@ def codex_approval(lines):
     footer_at = next((i for i, line in enumerate(tail) if re.search(r"(?:esc to cancel|enter to confirm|press enter.*confirm)", line, re.I)), None)
     return (option_at is not None and footer_at is not None and footer_at > option_at
             and not any(line.strip() for line in tail[footer_at + 1:]))
+
+
+AGY_ASK_RE = re.compile(r"^\W*(?:Do you trust the contents of this project\?|Do you want to proceed\?|Run this command\?"
+                        r"|Allow (?:access to|creation of|calling) this \w+\?|Requesting permission for:.*)\W*$", re.I)
+AGY_OPTION_RE = re.compile(r"^\W*>\s*(?:\d+[.)]\s*)?(?:yes|no)\b", re.I)
+AGY_LIMIT_RE = re.compile(r"^\W*(?:error:\s*)?(?:You've reached your (?:.+ )?quota limit\.|(?:individual|third-party|model) quota (?:reached|exhausted)\b"
+                          r"|Your AI credits balance is too low to continue|Quota limit reached\W*$|Out of AI credits\W*$)", re.I)
+
+
+def agy_screen(lines):
+    """agy 화면 -> approval / busy / limit / idle. 아는 문구가 없으면 None. 문구별 근거는 test_agy_state.py에 있다."""
+    screen = [line for line in lines[-TAIL_LINES:] if line.strip()]
+    idle = any("? for shortcuts" in line for line in screen[-2:])   # 맨 아래 상태줄은 쉴 때만 이 안내를 보인다
+    option_at = next((i for i in range(len(screen) - 1, max(len(screen) - 13, -1), -1) if AGY_OPTION_RE.match(screen[i])), None)
+    if not idle and option_at is not None and any(AGY_ASK_RE.match(line) for line in screen[:option_at]):
+        return "approval"
+    if not idle and BUSY_RE.search("\n".join(screen[-6:])):
+        return "busy"
+    limit_at = next((i for i in range(len(screen) - 1, -1, -1) if AGY_LIMIT_RE.match(screen[i])), None)
+    # 오류 뒤에 새 요청을 보냈으면 지난 오류다. 맨 아래 두 가로줄 사이는 입력창이고, 입력창이 없으면 선택 메뉴다
+    rules = [i for i, line in enumerate(screen) if re.fullmatch(r"\s*─{10,}\s*", line)]
+    sent = screen[:rules[-2]] if len(rules) > 1 else []
+    if limit_at is not None and not any(re.match(r"\s*>\s+\S", line) for line in sent[limit_at + 1:]):
+        return "limit"
+    return "idle" if idle else None
 
 
 def snapshot(repo, team, maildir, usage, thread_id=None):
