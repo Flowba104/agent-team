@@ -158,6 +158,12 @@ Time: 2026-12-20 10:10
             self.assertEqual(result["availability"]["issues"], {"state": "none", "count": None, "error": None})
             self.assertFalse(result["datasets"]["issue_status"]["available"])
 
+    def test_replaced_request_is_not_waiting(self):
+        (self.maildir / "inbox.md").write_text("## MSG-0001\nFrom: main\nTo: code1\nSubject: 옛\nTime: 2026-12-20 10:00\n\nb\n\n---\n"
+                                               "## MSG-0002\nFrom: main\nTo: code1\nSubject: 새\nTime: 2026-12-20 11:00\n\n대체: MSG-0001\n\n---\n")
+        rows = agent_team.report_snapshot(self.team, {}, now=0)["datasets"]["open_threads"]["rows"]
+        self.assertEqual([r["subject"] for r in rows], ["새"])
+
     def test_missing_repository_has_no_commit_series(self):
         result = agent_team.report_snapshot(self.team, {"commits": {"items": [], "error": None, "status": "no_repo"}}, now=0)
         self.assertEqual(result["availability"]["commits"], {"state": "none", "count": None, "error": None})

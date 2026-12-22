@@ -49,7 +49,8 @@ def _messages(agent_team, maildir):
     for message in msgs:
         message["attn"] = attn_by_id.get(message["id"], [])
         message["delivery"] = relay.get(message["id"], [])
-    return msgs, agent_team.build_threads(msgs), attention, relay
+    names = [a["name"] for a in agent_team.parse_agents(agent_team.read(maildir / "agents.conf"))]
+    return msgs, agent_team.build_threads(msgs, names), attention, relay
 
 
 def _iso(message):
@@ -123,7 +124,7 @@ def build(agent_team, team_info, repo_sources=None, now=None):
     wait_rows, wait_refs, open_rows, open_refs = [], [], [], []
     wait_durations, wait_message_refs = [], []
     for thread in threads:
-        if thread["status"] != "open":
+        if not agent_team.waiting(thread):
             continue
         root = by_id[thread["id"]]
         missing = list(dict.fromkeys(thread["missing"]))

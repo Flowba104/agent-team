@@ -54,6 +54,11 @@ state_cases = [
                                   "Ready", "────────", "❯ ", "────────", "  bypass permissions on"],
      [], ("idle", "쉬는 중")),
 ]
+class NoUsageStub:
+    def get(self):
+        return {}
+
+
 # 본문 맨 앞의 제목·요약 줄만 읽고, 본문은 그대로 둔다
 def shown_as(body):
     m = server.parse_inbox(f"## MSG-0001\nFrom: a\nTo: b\nSubject: s\nTime: t\n\n{body}\n\n---\n")[0]
@@ -65,6 +70,54 @@ assert shown_as("제목: 가 \n요약: 나\n\n본문") == ("가", "나")
 assert shown_as("요약: 나\n본문\n제목: 중간") == (None, "나")
 assert shown_as("본문\n제목: 중간") == (None, None)
 assert shown_as("제목:\n요약:   \n본문") == (None, None)
+
+# 지시 변경과 업무 상태
+def box(*mails):
+    """(from, to, 본문, reply_to) -> {id: 스레드}. id는 순서대로 MSG-0001부터."""
+    text = "".join(f"## MSG-{i:04d}\nFrom: {a}\nTo: {b}\n" + (f"Reply-To: MSG-{r:04d}\n" if r else "Subject: s\n") + f"Time: t\n\n{body}\n\n---\n"
+                   for i, (a, b, body, r) in enumerate(mails, 1))
+    return {t["id"][-1]: t for t in server.build_threads(server.parse_inbox(text), ["main", "code1", "code2"])}
+
+
+first = ("code1", "code2", "일", None)
+for line, state, to in (("대체: MSG-0001", "대체됨", None), ("취소: MSG-0001", "취소됨", None), ("담당 변경: MSG-0001 → code1", "담당 변경됨", "code1")):
+    t = box(first, ("main", "code1", f"제목: 새\n{line}\n\n본문", None))
+    assert t["1"]["work"] == {"state": state, "by": "MSG-0002", "to": to} and t["2"]["changes"] == ["MSG-0001"]
+    assert t["1"]["status"] == "open" and t["1"]["missing"] == ["code2"]
+assert box(first, ("code1", "code2", "취소: MSG-0001", None))["1"]["work"]["state"] == "취소됨"   # 원래 발신자
+for sender, line, reason in (("code2", "취소: MSG-0001", "main"), ("main", "취소: MSG-0002", "앞선"), ("main", "취소: MSG-0009", "없습니다"),
+                             ("main", "담당 변경: MSG-0001 → code2", "받는 사람"), ("main", "업무: 완료", "답장에만")):
+    t = box(first, (sender, "code1", line, None))
+    assert t["1"]["work"]["state"] == "미확인" and reason in t["2"]["ignored"][0]["reason"], line
+assert box(first, ("main", "code1", "취소: MSG-0001", None), ("main", "code1", "대체: MSG-0001", None))["1"]["work"] == {"state": "대체됨", "by": "MSG-0003", "to": None}
+assert box(first, ("code2", "code1", "업무: 막힘\n\n본문", 1))["1"]["work"]["state"] == "막힘"
+assert box(first, ("code2", "code1", "업무: 완료", 1), ("main", "code2", "취소: MSG-0001", None))["1"]["work"]["state"] == "취소됨"
+plain = box(first, ("code2", "code1", "답", 1))["1"]
+assert plain["work"] == {"state": "미확인", "by": None, "to": None} and plain["status"] == "done" and plain["changes"] == []
+with tempfile.TemporaryDirectory() as tmp:
+    for name, extra, count in (("old", "", 1), ("cut", "## MSG-0002\nFrom: main\nTo: main\nSubject: c\nTime: t\n\n취소: MSG-0001\n\n---\n", 1)):
+        maildir = Path(tmp) / name
+        maildir.mkdir()
+        (maildir / "agents.conf").write_text("main:claude:m\ncode1:claude:m\n")
+        (maildir / "inbox.md").write_text("## MSG-0001\nFrom: main\nTo: code1\nSubject: 일\nTime: t\n\n본문\n\n---\n" + extra)
+        state = server.snapshot(Path(tmp), name, maildir, NoUsageStub())
+        shown = server.overview((Path(tmp), name, maildir))["threads"]
+        code1 = state["agents"][1]
+        # 취소 뒤에는 취소를 알린 메일만 답장을 기다린다
+        assert state["thread_counts"]["open"] == count and [x["id"] for x in shown] == (["MSG-0001"] if not extra else ["MSG-0002"])
+        assert [p["id"] for p in code1["pending"]] == ([] if extra else ["MSG-0001"]), name
+
+# 진행 중이거나 막혔다고 답한 업무는 배정된 업무에 남고, 바뀐 지시의 전달 실패는 사람이 볼 일에서 빠진다
+with tempfile.TemporaryDirectory() as tmp:
+    maildir = Path(tmp)
+    (maildir / "agents.conf").write_text("main:claude:m\ncode1:claude:m\n")
+    (maildir / "NEEDS_ATTN").write_text("MSG-0001: 실패\nMSG-0002: 실패\n")
+    mail_text = lambda i, a, b, body, head="Subject: s": f"## MSG-{i:04d}\nFrom: {a}\nTo: {b}\n{head}\nTime: t\n\n{body}\n\n---\n"
+    (maildir / "inbox.md").write_text(mail_text(1, "main", "code1", "일") + mail_text(2, "main", "code1", "일") + mail_text(3, "main", "main", "취소: MSG-0001")
+                                      + mail_text(4, "code1", "main", "업무: 막힘", "Reply-To: MSG-0002"))
+    state = server.snapshot(maildir, "t", maildir, NoUsageStub())
+    assert [(p["id"], p["work"]) for p in state["agents"][1]["pending"]] == [("MSG-0002", "막힘")]
+    assert state["needs_attn"] == ["MSG-0002: 실패"]
 
 for name, lines, pending, expected in state_cases:
     assert server.agent_state({"cli": "claude"}, 99, lines, pending, {}, 100) == expected, name

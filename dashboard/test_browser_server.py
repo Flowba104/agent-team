@@ -29,7 +29,11 @@ def message(i, sender, to, subject, reply=""):
                                + message(3, "main", "code1", "열린 요청")
                                # 제목·요약 줄이 있는 새 메일 (위의 셋은 없는 옛 메일). HTML은 글자로만 나와야 한다
                                + "## MSG-0010\nFrom: main\nTo: code1\nSubject: 내부 제목\nTime: 2026-01-02 08:01\n\n제목: 로그인 화면 정리\n요약: 버튼 배치를 한 줄로 바꿉니다\n\n숨겨야 할 본문 #12\n\n---\n"
-                               + "## MSG-0011\nFrom: code1\nTo: main\nSubject: 내부 제목\nTime: 2026-01-02 08:02\n\n제목: <b>굵게</b>\n요약: <img src=x onerror=alert(1)>\n\n숨겨야 할 본문\n\n---\n")
+                               + "## MSG-0011\nFrom: code1\nTo: main\nSubject: 내부 제목\nTime: 2026-01-02 08:02\n\n제목: <b>굵게</b>\n요약: <img src=x onerror=alert(1)>\n\n숨겨야 할 본문\n\n---\n"
+                               # 대체된 지시, 새 지시, 업무 상태를 적은 답장
+                               + message(12, "main", "code1", "옛 지시")
+                               + "## MSG-0013\nFrom: main\nTo: code1\nSubject: 새 지시\nTime: 2026-01-02 08:03\n\n대체: MSG-0012\n\n새 지시 본문\n\n---\n"
+                               + "## MSG-0014\nFrom: code1\nTo: main\nReply-To: MSG-0013\nTime: 2026-01-02 08:04\n\n업무: 진행 중\n\n확인\n\n---\n")
 FAILED = "자동 배달 실패"
 (mail / "NEEDS_ATTN").write_text(f"MSG-0001: =가짜-팀/code1:에게 {FAILED}\nMSG-0002: =가짜-팀/main:에게 {FAILED}\nMSG-0003: =가짜-팀/code1:에게 {FAILED}\n")
 agent_team.tmux_sessions = lambda: {}

@@ -1,7 +1,7 @@
 // node dashboard/test_app.js  (DOM이 필요 없는 부분만 확인한다)
 const assert = require("assert");
 global.Rich = require("./render.js");
-const { panelParts, ui, blocked, reasonText, shortTime, statsHTML, VIEWS, parseRoute, projectHref } = require("./app.js");
+const { panelParts, ui, blocked, reasonText, shortTime, statsHTML, flags, VIEWS, parseRoute, projectHref } = require("./app.js");
 const Overview = require("./views/overview.js");
 
 assert.deepStrictEqual(parseRoute("#/p/alpha?view=mail&thread=MSG-0061"), {
@@ -74,6 +74,14 @@ const info = parts({ agents: [{ ...agent("code1", "claude"), tail: ["x"], sessio
 assert.deepStrictEqual(info.sections.filter(s => !s.fold).map(s => s.key), ["jobs"]);
 assert(info.sections.filter(s => s.fold).every(s => !s.open));
 ui.panel = null;
+
+// 취소·대체된 지시는 답장 대기가 아니고, 업무 상태가 미확인이면 목록에 적지 않는다
+const gone = mail("MSG-0008", "main", ["code1"], { work: { state: "취소됨", by: "MSG-0009", to: null } });
+assert.deepStrictEqual(flags(gone), []);
+const goneList = VIEWS.mail[1]({ ...d, threads: [gone] });
+assert.match(goneList, /취소됨/);
+assert.match(goneList, /답장 대기 0/);
+assert.doesNotMatch(VIEWS.mail[1](d), /미확인|업무/);
 
 // 내부 식별자는 화면에 글자로 나오지 않는다 (data-id 같은 속성은 괜찮다)
 const text = html => html.replace(/<[^>]+>/g, " ");

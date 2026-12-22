@@ -39,16 +39,25 @@ const route = m => `${esc(m.from)} → ${esc(m.to.join(", "))}`;
 const messages = t => [t, ...t.replies];
 
 // 한 스레드가 여러 상태일 수 있다 (예: 답장 대기이면서 전송 실패)
+// 사람이 볼 문제를 찾을 메일들. 취소되거나 바뀐 지시는 전달되지 않았어도 문제가 아니다
+const live = t => dropped(t) ? t.replies : messages(t);
+
 function flags(t) {
-  const ms = messages(t);
+  const ms = live(t);
   const f = [];
   if (ms.some(m => m.attn.length)) f.push("attn");
   if (ms.some(m => undelivered(m).length)) f.push("failed");
-  f.push(t.status === "open" ? "open" : "done");
+  if (t.status !== "open") f.push("done");
+  else if (!dropped(t)) f.push("open");
   return f;
 }
-const FLAG = { attn: "직접 확인", failed: "전송 실패", open: "답장 대기", done: "완료" };
-const rank = t => Object.keys(FLAG).indexOf(flags(t)[0]);
+// 업무 상태는 답장이 왔는지(status)와 따로다. 취소·대체·담당 변경된 지시는 답장을 기다리지 않는다
+const WORK = { "완료": "업무 완료", "진행 중": "업무 진행 중", "막힘": "업무 막힘", "취소됨": "취소됨", "대체됨": "대체됨", "담당 변경됨": "담당 변경됨" };
+const dropped = t => ["취소됨", "대체됨", "담당 변경됨"].includes(t.work?.state);
+const workClass = t => t.work?.state === "막힘" ? "b-attn" : t.work?.state === "완료" ? "b-done" : "muted";
+const waits = (t, name) => t.missing.includes(name) && !dropped(t);
+const FLAG = { attn: "직접 확인", failed: "전송 실패", open: "답장 대기", done: "답장 옴" };
+const rank = t => (i => i < 0 ? Object.keys(FLAG).length : i)(Object.keys(FLAG).indexOf(flags(t)[0]));
 const badges = t => flags(t).map(f => `<span class="badge b-${f}">${FLAG[f]}</span>`).join("");
 
 // watch.py가 NEEDS_ATTN에 남기는 이유를 사람 말로. 모르는 문구는 그대로 둔다 (원문은 상세 패널에도 있다)
@@ -69,7 +78,7 @@ function deliveryText(m) {
 
 const undelivered = m => m.delivery.filter(x => x.state === "failed" || x.state === "unknown");
 // 이 에이전트 앞 메일 가운데 전달되지 않아 사람이 봐야 하는 스레드. 이미 답한 요청은 뺀다.
-const blocked = (d, name) => d.threads.filter(t => messages(t).some(m => m.to.includes(name) && (m !== t || t.missing.includes(name))
+const blocked = (d, name) => d.threads.filter(t => live(t).some(m => m.to.includes(name) && (m !== t || t.missing.includes(name))
   && (undelivered(m).length ? undelivered(m).some(x => x.to === name) : m.attn.length)));
 
 const limitKey = cli => cli === "antigravity" ? "agy" : cli;
@@ -137,7 +146,7 @@ function statsHTML(d) {
   const at = items.some(l => l.windows.length) && d.usage.limits_at ? ` · ${clock(d.usage.limits_at)} 조회` : "";
   return `<div class="stat limits"><small>API 사용량${at}</small><div class="limit-list">${items.map(l => limitHTML(l, d.now)).join("") || '<span class="muted">확인 불가</span>'}</div></div>
     ${jumpHTML(d, "open", open, "답장 대기", t => `${esc(t.missing.join(", "))}${t.ts ? ` · ${dur(d.now - t.ts)}째` : ""}`)}
-    ${jumpHTML(d, "attn", attn, "직접 확인 필요", t => esc(messages(t).flatMap(problems)[0]))}`;
+    ${jumpHTML(d, "attn", attn, "직접 확인 필요", t => esc(live(t).flatMap(problems)[0]))}`;
 }
 
 function alertsHTML(d) {
@@ -169,10 +178,10 @@ function agentHTML(d, a, style) {
 
 function threadRow(d, t) {
   const f = flags(t);
-  const why = [...new Set(messages(t).flatMap(problems))];
+  const why = [...new Set(live(t).flatMap(problems))];
   const on = ui.panel?.kind === "thread" && ui.panel.id === t.id;
   return `<button class="thread ${on ? "selected" : ""}" data-act="thread" data-id="${esc(t.id)}" aria-pressed="${on}">
-    <span class="line"><span class="route">${route(t)}</span><span class="end"><span class="state b-${t.status}"><i class="dot"></i>${FLAG[t.status === "open" ? "open" : "done"]}</span> · <span title="${esc(t.last)}">${esc(shortTime(t.last, d.now))}</span></span></span>
+    <span class="line"><span class="route">${route(t)}</span><span class="end">${t.status === "done" || !dropped(t) ? `<span class="state b-${t.status}"><i class="dot"></i>${FLAG[t.status === "open" ? "open" : "done"]}</span> · ` : ""}${WORK[t.work?.state] ? `<span class="${workClass(t)}">${WORK[t.work.state]}</span> · ` : ""}<span title="${esc(t.last)}">${esc(shortTime(t.last, d.now))}</span></span></span>
     <span class="subject">${esc(title(t))}</span>${t.display_summary ? `
     <span class="summary clip">${esc(t.display_summary)}</span>` : ""}${why.length ? `
     <span class="facts">${why.map(r => `<span class="state b-${f[0]}">${icon("info")}${esc(r)}</span>`).join("")}</span>` : ""}</button>`;
@@ -204,7 +213,7 @@ function graphHTML(d) {
     const key = [m.from, to].sort((a, b) => pos[a].y - pos[b].y || pos[a].x - pos[b].x).join("\n");
     const e = edges[key] ??= { n: 0, live: false };
     e.n++;
-    if (m === t && t.missing.includes(to)) e.live = true;
+    if (m === t && waits(t, to)) e.live = true;
   }
   const lines = [], labels = [];
   for (const [key, e] of Object.entries(edges)) {
@@ -264,6 +273,11 @@ function msgSection(m, open) {
       <div class="msg-body">${esc(m.body)}</div>` };
 }
 
+function rejected(ms) {
+  const rows = ms.flatMap(m => (m.ignored || []).map(x => `<p><code>${esc(x.line)}</code><br><small>${esc(x.reason)}</small></p>`));
+  return rows.length ? [fixed("ignored", rows.join(""), "인정되지 않은 변경")] : [];
+}
+
 // 저장소 주소(d.repo_url)를 알 때만 이슈를 링크로 건다
 function details(d, ms) {
   const found = ms.flatMap(m => [...`${m.display_title || ""} ${m.subject} ${m.body}`.matchAll(/(?<![\w&#/])#(\d{1,5})(?!\w)/g)].map(x => +x[1]));
@@ -273,11 +287,20 @@ function details(d, ms) {
     <span>메시지 ID</span><span>${ms.map(m => esc(m.id)).join(", ")}</span></span>`);
 }
 
+// 이전 지시 ↔ 새 지시
+function links(d, t) {
+  const go = (id, say) => `<button class="link" data-act="thread" data-id="${esc(id)}">${say}: ${esc((x => x ? title(x) : id)(d.threads.find(x => x.id === id)))}</button>`;
+  const out = [...(t.work?.by ? [go(t.work.by, `${t.work.state.replace("됨", "")}한 메일${t.work.to ? ` (새 담당 ${esc(t.work.to)})` : ""}`)] : []),
+    ...(t.changes || []).map(id => go(id, "이전 지시"))];
+  return out.length ? `<p class="links">${out.join("")}</p>` : "";
+}
+
 function threadParts(d, t) {
   const ms = messages(t), latest = ms.reduce((a, b) => num(b) > num(a) ? b : a);
-  return { head: `${headLine(title(t))}<div class="line meta"><span class="route">${route(t)}</span><small>${esc(t.time)}</small>${badges(t)}${t.missing.length ? `<small>${esc(t.missing.join(", "))}의 답장 대기</small>` : ""}</div>
+  return { head: `${headLine(title(t))}<div class="line meta"><span class="route">${route(t)}</span><small>${esc(t.time)}</small>${badges(t)}<span class="${workClass(t)}">업무 상태: ${esc(t.work?.state || "미확인")}</span>${t.missing.length ? `<small>${esc(t.missing.join(", "))}의 답장 ${dropped(t) ? "없음" : "대기"}</small>` : ""}</div>
+      ${links(d, t)}
       ${t.display_summary ? `<p class="gist">${esc(t.display_summary)}</p>` : ""}`,
-    sections: [...ms.map(m => msgSection(m, m === latest || problems(m).length > 0)), details(d, ms)], flagged: true };
+    sections: [...ms.map(m => msgSection(m, m === latest || problems(m).length > 0)), ...rejected(ms), details(d, ms)], flagged: true };
 }
 
 function agentParts(d, a) {
@@ -287,11 +310,11 @@ function agentParts(d, a) {
   const row = (id, name, sub) => `<button class="item" data-act="thread" data-id="${esc(id)}"><span>${esc(name)}</span><small>${sub}</small></button>`;
   const list = (rows, none) => rows.length ? rows.join("") : nothing(none);
 
-  const jobs = a.pending.map(p => row(p.id, title(p), `${esc(p.from)}에게 받음 · 답장 전`));
-  const stuck = blocked(d, a.name).map(t => row(t.id, title(t), `<span class="b-attn">${esc(messages(t).flatMap(problems)[0])}</span>`));
+  const jobs = a.pending.map(p => row(p.id, title(p), `${esc(p.from)}에게 받음 · ${WORK[p.work] || "답장 전"}`));
+  const stuck = blocked(d, a.name).map(t => row(t.id, title(t), `<span class="b-attn">${esc(live(t).flatMap(problems)[0])}</span>`));
   const done = d.threads.filter(t => t.to.includes(a.name) && !t.missing.includes(a.name))
-    .map(t => row(t.id, title(t), `${esc(t.from)}에게 받음 · 답장함`));
-  const waits = a.delegated.map(x => row(x.id, title(x), `${esc(x.to.join(", "))}의 답장 대기`));
+    .map(t => row(t.id, title(t), `${esc(t.from)}에게 받음 · 답장함 · 업무 상태 ${esc(t.work?.state || "미확인")}`));
+  const asked = a.delegated.map(x => row(x.id, title(x), `${esc(x.to.join(", "))}의 답장 대기`));
   const peers = {};
   for (const { m } of mine) for (const name of new Set(m.from === a.name ? m.to : [m.from])) if (name !== a.name) peers[name] = (peers[name] || 0) + 1;
   const tok = a.tokens, limit = limitItems(d).find(l => l.cli === limitKey(a.cli));
@@ -305,8 +328,8 @@ function agentParts(d, a) {
   return { head: headLine(a.name, `<span class="state s-${a.state}"><i class="dot"></i>${esc(a.label)}</span>`), sections: [
     ...(stuck.length ? [fixed("stuck", stuck.join(""), "직접 확인 필요")] : []),
     fixed("jobs", list(jobs, "없음"), `배정된 업무 ${jobs.length}건`),
-    folded("done", `완료한 업무 ${done.length}건`, list(done, "없음") + basis),
-    folded("waits", `기다리는 대상 ${waits.length}건`, list(waits, "없음")),
+    folded("done", `답장한 업무 ${done.length}건`, list(done, "없음") + basis),
+    folded("waits", `기다리는 대상 ${asked.length}건`, list(asked, "없음")),
     folded("peers", "협업 상대", (Object.keys(peers).length
       ? `<span class="facts-list">${Object.entries(peers).map(([k, n]) => `<span>${esc(k)}</span><span>메일 ${n}통</span>`).join("")}</span>` : nothing("없음")) + basis),
     folded("recent", "최근 메시지", list(mine.slice(0, 5).map(({ m, t }) => row(t.id, title(m.subject || m.display_title ? m : t), `${route(m)} · ${esc(shortTime(m.time, d.now))}`)), "없음") + basis),

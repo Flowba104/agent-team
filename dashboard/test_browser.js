@@ -197,6 +197,19 @@ async function panel({ page, base, go }) {
   await box.getByRole("button", { name: "상세 패널 펼치기" }).click();
   assert(await sec("터미널").isVisible());
 
+  // 대체된 지시와 새 지시를 서로 눌러 간다
+  await go("#/p/가짜-팀?thread=MSG-0012");
+  await page.reload();
+  await box.getByText("업무 상태: 대체됨").waitFor();
+  await box.getByRole("button", { name: /대체한 메일: 새 지시/ }).click();
+  await box.getByText("업무 상태: 진행 중").waitFor();
+  await box.getByRole("button", { name: "이전 지시: 옛 지시" }).click();
+  await box.getByText("code1의 답장 없음").waitFor();
+  assert.doesNotMatch(await page.locator(".thread", { hasText: "옛 지시" }).innerText(), /답장 대기/);
+  await go("#/p/가짜-팀?agent=code1");
+  await page.reload();
+  await sec("터미널").locator("summary").waitFor();
+
   // 업무 줄을 누르면 그 메시지로 간다
   await box.getByRole("button", { name: /로그인 화면 정리/ }).first().click();
   await box.getByRole("heading", { name: "로그인 화면 정리" }).waitFor();

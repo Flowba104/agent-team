@@ -50,7 +50,9 @@ MSG_RE = re.compile(r"^## (MSG-\d+)\s*$")
 FIELD_RE = re.compile(r"^([A-Za-z-]+):\s*(.*)$")
 RELAY_RE = re.compile(r"^\[([^\]]+)\] (MSG-\d+):? (.*)$")
 ATTN_RE = re.compile(r"^(MSG-\d+):\s*(.*)$")
-DISPLAY_RE = re.compile(r"^(제목|요약):(.*)$")
+HEAD_RE = re.compile(r"^(제목|요약|대체|취소|담당 변경|업무):(.*)$")
+CHANGED = {"대체": "대체됨", "취소": "취소됨", "담당 변경": "담당 변경됨"}
+DROPPED = set(CHANGED.values())   # 답장이 없어도 더는 기다리지 않는 지시
 
 
 def read(path):
@@ -61,15 +63,20 @@ def read(path):
 
 
 def display_fields(body):
-    """본문 맨 앞에 이어진 `제목:`·`요약:` 줄. 없거나 비어 있으면 None."""
-    found = {}
+    """본문 맨 앞에 이어진 약속된 줄. 제목·요약은 없거나 비어 있으면 None, 나머지는 directives에 순서대로."""
+    found, directives = {}, []
     for line in body:
-        m = DISPLAY_RE.match(line)
+        m = HEAD_RE.match(line)
         if not m:
             break
-        if m.group(2).strip():
-            found.setdefault(m.group(1), m.group(2).strip())
-    return {"display_title": found.get("제목"), "display_summary": found.get("요약")}
+        key, value = m.group(1), m.group(2).strip()
+        if not value:
+            continue
+        if key in ("제목", "요약"):
+            found.setdefault(key, value)
+        else:
+            directives.append([key, value])
+    return {"display_title": found.get("제목"), "display_summary": found.get("요약"), "directives": directives}
 
 
 def parse_inbox(text):
@@ -146,7 +153,72 @@ def epoch(text):
         return None
 
 
-def build_threads(msgs):
+def work_states(msgs, agents=()):
+    """약속된 줄로 업무 상태를 계산한다. ({지시 id: work}, {메일 id: 바꾼 지시들}, {메일 id: 인정하지 않은 줄들})"""
+    by_id = {m["id"]: m for m in msgs}
+    order = {m["id"]: i for i, m in enumerate(msgs)}
+    leads = {name for name in agents if name.startswith("main")}
+
+    def root_of(m):
+        seen = set()
+        while m["reply_to"] in by_id and m["id"] not in seen:
+            seen.add(m["id"])
+            m = by_id[m["reply_to"]]
+        return m
+
+    work = {m["id"]: {"state": "미확인", "by": None, "to": None} for m in msgs}
+    changes, ignored = {}, {}
+    for m in msgs:
+        for key, value in m.get("directives", []):
+            reason = None
+            if key == "업무":
+                root = root_of(m)
+                if root is m:
+                    reason = "답장에만 쓸 수 있습니다"
+                elif m["from"] not in root["to"]:
+                    reason = "지시를 받은 사람만 쓸 수 있습니다"
+                elif value not in ("완료", "진행 중", "막힘"):
+                    reason = "완료, 진행 중, 막힘 중 하나가 아닙니다"
+                elif work[root["id"]]["state"] not in DROPPED:
+                    work[root["id"]]["state"] = value
+            else:
+                found = re.fullmatch(r"(MSG-\d+)\s*→\s*(\S+)" if key == "담당 변경" else r"(MSG-\d+)", value)
+                target = by_id.get(found.group(1)) if found else None
+                new_owner = found.group(2) if found and key == "담당 변경" else None
+                if m["reply_to"]:
+                    reason = "답장이 아닌 새 메일에만 쓸 수 있습니다"
+                elif not found:
+                    reason = "형식이 맞지 않습니다"
+                elif target is None:
+                    reason = "대상 메일이 없습니다"
+                elif order[target["id"]] >= order[m["id"]]:
+                    reason = "대상이 이 메일보다 앞선 지시가 아닙니다"
+                elif root_of(target) is not target:
+                    reason = "대상이 지시가 아니라 답장입니다"
+                elif m["from"] != target["from"] and m["from"] not in leads:
+                    reason = "원래 발신자나 main 에이전트만 바꿀 수 있습니다"
+                elif new_owner and new_owner not in m["to"]:
+                    reason = "새 담당이 받는 사람에 없습니다"
+                else:
+                    work[target["id"]] = {"state": CHANGED[key], "by": m["id"], "to": new_owner}
+                    changes.setdefault(m["id"], []).append(target["id"])
+            if reason:
+                ignored.setdefault(m["id"], []).append({"line": f"{key}: {value}", "reason": reason})
+    return work, changes, ignored
+
+
+def waiting(thread):
+    return thread["status"] == "open" and thread["work"]["state"] not in DROPPED
+
+
+def unfinished(thread, name):
+    """답장은 했지만 진행 중이거나 막혔다고 적은 업무."""
+    return name in thread["to"] and name not in thread["missing"] and thread["work"]["state"] in ("진행 중", "막힘")
+
+
+def build_threads(msgs, agents=()):
+    work, changes, ignored = work_states(msgs, agents)
+    msgs = [{**m, "changes": changes.get(m["id"], []), "ignored": ignored.get(m["id"], [])} for m in msgs]
     by_id = {m["id"]: m for m in msgs}
     children = {}
     for m in msgs:
@@ -163,7 +235,7 @@ def build_threads(msgs):
         direct = {c["from"] for c in children.get(root["id"], [])}
         missing = [r for r in root["to"] if r not in direct]
         last = max([root["time"]] + [c["time"] for c in flat])
-        threads.append({**root, "depth": 0, "replies": flat,
+        threads.append({**root, "depth": 0, "replies": flat, "work": work[root["id"]],
                         "status": "open" if missing else "done",
                         "missing": missing, "last": last})
     threads.sort(key=lambda t: t["last"], reverse=True)
@@ -337,13 +409,20 @@ def snapshot(repo, team, maildir, usage, thread_id=None):
     attn, delivery = parse_attn(needs_attn), parse_relay(relay_text)
     for m in msgs:
         m.update(ts=epoch(m["time"]), attn=attn.get(m["id"], []), delivery=delivery.get(m["id"], []))
-    threads = build_threads(msgs)
+    threads = build_threads(msgs, [a["name"] for a in agents])
+    # 취소되거나 바뀐 지시는 전달되지 않았어도 사람이 볼 일이 아니다. 답장에 붙은 것은 남긴다
+    void = {t["id"] for t in threads if t["work"]["state"] in DROPPED}
+    needs_attn = [l for l in needs_attn if l.split(":")[0] not in void]
     # 오래된 스레드는 자르되, 직접 확인이 필요한 것은 잘리지 않게 남긴다
     shown = threads[:60] + [t for t in threads[60:] if any(m["attn"] for m in [t, *t["replies"]])]
     if thread_id:
         selected = next((t for t in threads if t["id"] == thread_id or any(m["id"] == thread_id for m in t["replies"])), None)
         if selected is not None and selected not in shown:
             shown.append(selected)
+    # 이전 지시와 새 지시는 서로 눌러 갈 수 있어야 하므로 같이 보낸다 (덧붙인 것의 연결도 따라간다)
+    for t in shown:
+        linked = {t["work"]["by"], *t["changes"]}
+        shown.extend([x for x in threads if x["id"] in linked and x not in shown])
     sessions = tmux_sessions()
     u = usage.get()
     limits = u.get("limits", {}) if isinstance(u, dict) else {}
@@ -354,11 +433,12 @@ def snapshot(repo, team, maildir, usage, thread_id=None):
         sess = f"{team}/{a['name']}"
         act = sessions.get(sess)
         lines = capture(sess) if act is not None else []
-        pending = [{"id": t["id"], "subject": t["subject"], "display_title": t["display_title"], "from": t["from"]}
-                   for t in threads if a["name"] in t["missing"]]
+        pending = [{"id": t["id"], "subject": t["subject"], "display_title": t["display_title"], "from": t["from"], "work": t["work"]["state"]}
+                   for t in threads if a["name"] in t["missing"] and waiting(t) or unfinished(t, a["name"])]
         working_on = [{"id": t["id"], "subject": t["subject"], "display_title": t["display_title"], "to": t["missing"]}
-                      for t in threads if t["from"] == a["name"] and t["status"] == "open"]
-        state, label = agent_state(a, act, lines, pending, limits, now)
+                      for t in threads if t["from"] == a["name"] and waiting(t)]
+        unanswered = [p for p in pending if p["work"] not in ("진행 중", "막힘")]   # 이미 답한 업무는 처리할 메일이 아니다
+        state, label = agent_state(a, act, lines, unanswered, limits, now)
         out_agents.append({
             **a, "session": sess, "state": state, "label": label,
             "last_output": act, "tail": lines, "pending": pending,
@@ -371,7 +451,7 @@ def snapshot(repo, team, maildir, usage, thread_id=None):
         "tmux_ok": tmux("-V") is not None,
         "agents": out_agents,
         "threads": shown,
-        "thread_counts": {"open": sum(t["status"] == "open" for t in threads), "total": len(threads)},
+        "thread_counts": {"open": sum(map(waiting, threads)), "total": len(threads)},
         "context": parse_context(read(maildir / "context.md")),
         "relay": relay_text.splitlines()[-60:],
         "needs_attn": needs_attn,
@@ -387,7 +467,8 @@ def overview(team_info):
     if not maildir.is_dir() or any((maildir / f).exists() and not os.access(maildir / f, os.R_OK) for f in ("inbox.md", "NEEDS_ATTN")):
         return {"team": team, "repo": str(repo), "error": "메일함을 읽지 못했습니다", "attention": [], "threads": [], "agents": []}
     msgs = parse_inbox(read(maildir / "inbox.md"))
-    threads = build_threads(msgs)
+    agents = parse_agents(read(maildir / "agents.conf"))
+    threads = build_threads(msgs, [a["name"] for a in agents])
     attention = []
     message_ids = {message["id"]: message["time"] for message in msgs}
     thread_by_message = {message["id"]: thread["id"] for thread in threads for message in [thread, *thread["replies"]]}
@@ -400,16 +481,16 @@ def overview(team_info):
                           "thread": thread_by_message.get(message_id), "text": line, "time": message_ids.get(message_id)})
     open_threads = [{"id": t["id"], "subject": t["subject"] or "(제목 없음)", "display_title": t["display_title"],
                      "to": t["missing"], "time": t["time"]}
-                    for t in threads if t["status"] == "open"]
+                    for t in threads if waiting(t)]
 
     now = time.time()
     sessions = tmux_sessions()
     human = []
-    for a in parse_agents(read(maildir / "agents.conf")):
+    for a in agents:
         sess = f"{team}/{a['name']}"
         act = sessions.get(sess)
         lines = capture(sess) if act is not None else []
-        pending = [{"id": t["id"], "subject": t["subject"]} for t in threads if a["name"] in t["missing"]]
+        pending = [{"id": t["id"], "subject": t["subject"]} for t in threads if a["name"] in t["missing"] and waiting(t)]
         state, label = agent_state(a, act, lines, pending, {}, now)
         if state != "waiting" or label != "직접 확인 필요":
             continue

@@ -98,3 +98,11 @@
 - **API:** `/api/state`에 `repo_url`을 추가했다. `origin`이 GitHub일 때만 값이 있고, 이슈 번호를 링크로 만들 때 쓴다.
 - **테스트:** 5개 명령과 `test_browser.js` 통과. 두 패널을 1440·1024·390px에서 확인했다(`screens/panel-*.png`). 보고서의 메일 근거 패널도 세 폭에서 열어 봤다.
 - **미해결:** 에이전트 패널의 최근 메시지는 5건까지만 나온다. 나머지는 팀 대화 목록에서 본다.
+
+### Phase 4 (#33)
+
+- **변경:** 메시지 상태(답장 대기, 답장 옴)와 업무 상태(완료, 진행 중, 막힘, 취소됨, 대체됨, 담당 변경됨, 미확인)를 나눠 보여 준다. 바뀐 지시는 답장 대기에서 빠지고, 패널에서 이전 지시와 새 지시를 오갈 수 있다. 인정하지 않은 변경은 이유를 적는다. 보고서의 답장 대기도 같은 기준이다.
+- **파일:** `modules/agent_team.py`, `reports/engine.py`, `views/agent-team.js`, `views/overview.js`, `style.css`, `ROLE_RULES.md`, 테스트 5개 파일
+- **API:** 메시지에 `directives`, `changes`, `ignored`, 스레드와 `pending`에 `work`를 추가했다. 기존 `status`와 `missing`은 그대로다.
+- **테스트:** 5개 명령과 `test_browser.js` 통과. 목록과 패널을 확인했다(`screens/work-*.png`).
+- **미해결:** `agt status`는 바뀐 지시를 계속 `OPEN`으로 보여 준다. 원본 수정이라 diff를 보고한 뒤 정한다.
