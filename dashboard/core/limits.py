@@ -1,10 +1,14 @@
 """Shared API usage limits and Agent Team usage reader."""
 
 import os
+import re
+import subprocess
 import sys
 import threading
 import time
 import urllib.error
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from email.utils import parsedate_to_datetime
 
 USAGE_TTL = 30          # usage.py 결과 캐시 (세션 로그를 통째로 읽어서 비쌈)
@@ -53,22 +57,22 @@ class Limits:
                 "retry_at": retry, "error": s["error"],
                 "windows": [{"label": k, "pct": v[0], "resets": v[1]} for k, v in info.items()]}
 
-    def get(self, mod):
-        out = {}
+    def cached(self, key, fetch):
         with self.lock:
             now = time.time()
-            for cli in ("claude", "codex"):
-                s = self.state.setdefault(cli, {"value": None, "at": None, "next": 0, "wait": 0, "error": None})
-                if now >= s["next"]:
-                    try:
-                        s.update(value=getattr(mod, f"{cli}_limits")(), at=now, next=now + LIMITS_TTL, wait=0, error=None)
-                    except Exception as e:  # 토큰 만료 같은 오류도 30초마다 묻지 않도록 똑같이 쉰다
-                        s["wait"] = min(s["wait"] * 2 or BACKOFF[0], BACKOFF[1])
-                        ra = retry_after(e)
-                        s["next"] = now + (s["wait"] if ra is None else ra)
-                        s["error"] = "조회 제한 중" if rate_limited(e) else f"조회 불가 ({type(e).__name__})"
-                out[cli] = self._result(s)
-        return out
+            s = self.state.setdefault(key, {"value": None, "at": None, "next": 0, "wait": 0, "error": None})
+            if now >= s["next"]:
+                try:
+                    s.update(value=fetch(), at=now, next=now + LIMITS_TTL, wait=0, error=None)
+                except Exception as e:  # 토큰 만료 같은 오류도 30초마다 묻지 않도록 똑같이 쉰다
+                    s["wait"] = min(s["wait"] * 2 or BACKOFF[0], BACKOFF[1])
+                    ra = retry_after(e)
+                    s["next"] = now + (s["wait"] if ra is None else ra)
+                    s["error"] = "조회 제한 중" if rate_limited(e) else f"조회 불가 ({type(e).__name__})"
+            return self._result(s)
+
+    def get(self, mod):
+        return {cli: self.cached(cli, lambda: getattr(mod, f"{cli}_limits")()) for cli in ("claude", "codex")}
 
     def snapshot(self):
         """Return the current shared cache without triggering a provider request."""
@@ -77,6 +81,43 @@ class Limits:
 
 
 LIMITS = Limits()
+# agy는 최대 15초 걸려 Claude·Codex 조회를 막지 않게 따로 둔다. Google 구독의 한 묶음만 소진돼도
+# 팀원 전체를 "한도 소진"으로 읽지 않도록 팀 화면의 limits에도 넣지 않는다
+AGY_LIMITS = Limits()
+
+AGY_ROW = re.compile(r"(\S.*?)\s+(Weekly|Five Hour) Limit Remaining\s+(\d+(?:\.\d+)?)%(?:\s+(\S.*))?")
+AGY_WINDOWS = {"Five Hour": "5시간", "Weekly": "7일"}
+
+
+def agy_reset(text):
+    """초기화 시각 -> epoch. 터미널에서는 '2026-01-02 03:04 KST', 파이프로 받으면 '2026-01-01T18:04:00Z'로 나온다.
+    없거나 모르는 시간대면 None."""
+    try:
+        at = datetime.fromisoformat(re.sub(r" KST$", "+09:00", (text or "").strip()))
+    except ValueError:
+        return None
+    return at.timestamp() if at.tzinfo else None
+
+
+def parse_agy_usage(text):
+    """agy usage 출력 -> {(묶음, 기간): (사용 %, 초기화)}. agy는 남은 %를 주므로 다른 카드처럼 사용 %로 바꾼다."""
+    rows = {}
+    for line in text.splitlines():
+        m = AGY_ROW.fullmatch(line.strip())
+        if m and float(m[3]) <= 100:
+            rows[m[1], AGY_WINDOWS[m[2]]] = (100 - float(m[3]), agy_reset(m[4]))
+    if not rows:
+        raise ValueError("agy usage 출력에 한도가 없습니다")   # 1.5.22 미만이거나 한도가 없는 요금제
+    return rows
+
+
+def agy_limits():
+    done = subprocess.run(["agy", "usage"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15)
+    if done.returncode and "sign in" in done.stderr.lower():
+        raise RuntimeError("agy에 로그인되어 있지 않습니다")   # _provider_status가 미연결로 읽는다
+    if done.returncode:
+        raise ValueError("agy usage 실패")
+    return parse_agy_usage(done.stdout)
 
 
 class Usage:
@@ -149,7 +190,7 @@ class Usage:
 
 
 PROVIDER_LABELS = {"claude": "Claude Code", "codex": "Codex"}
-UNVERIFIED_PROVIDERS = (("gemini", "Gemini CLI"), ("antigravity", "Antigravity"))
+UNVERIFIED_PROVIDERS = (("gemini", "Gemini CLI"),)   # Antigravity CLI로 대체됐다. 화면에는 없고 응답만 유지한다
 TOKEN_FIELDS = (("input_tokens", "inp"), ("output_tokens", "out"),
                 ("cache_read_tokens", "cache_r"), ("cache_write_tokens", "cache_w"))
 TOKEN_SCOPE = "최근 36시간 내 수정된 세션의 누적값"
@@ -252,6 +293,9 @@ def control_center_usage(teams):
             group["teams"].append(team)
         group["usages"].append(usage)
 
+    pool = ThreadPoolExecutor(1)
+    agy = pool.submit(AGY_LIMITS.cached, "antigravity", agy_limits)
+    pool.shutdown(wait=False)
     limit_mod = next((getattr(usage, "mod", None)
                       for group in repos.values() for usage in group["usages"]
                       if getattr(usage, "mod", None)), None)
@@ -323,6 +367,14 @@ def control_center_usage(teams):
             "token_usage": {"source": "로컬 세션 로그", "scope": TOKEN_SCOPE,
                             "status": token_status, "entries": entries},
         })
+    info = agy.result()
+    status = _provider_status(info)
+    windows = [{"group": w["label"][0], "label": w["label"][1], "pct": w["pct"], "resets": w["resets"]} for w in info.get("windows", [])]
+    providers.append({
+        "id": "antigravity", "label": "Antigravity", "status": status, "observed_at": info.get("at"),
+        "retry_at": info.get("retry_at"), "error": _public_error(info, status), "plan": None,
+        "windows": sorted(windows, key=lambda w: w["label"]),
+        "token_usage": {"status": "unverified", "entries": []}})
     for provider, label in UNVERIFIED_PROVIDERS:
         providers.append({"id": provider, "label": label, "status": "unverified",
                           "windows": [], "token_usage": {"status": "unverified", "entries": []}})

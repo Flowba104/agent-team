@@ -46,6 +46,9 @@ def fail_when(name, fn):
 
 now = time.time()
 WINDOWS = [{"label": "5시간", "pct": 38, "resets": now + 7200}, {"label": "7일", "pct": 84, "resets": now + 400000}]
+AGY_WINDOWS = [{"group": group, "label": label, "pct": pct, "resets": resets} for label, group, pct, resets in (
+    ("5시간", "Gemini Models", 12, now + 7200), ("5시간", "Claude and GPT models", 0, None),
+    ("7일", "Gemini Models", 41, now + 400000), ("7일", "Claude and GPT models", 0, None))]
 TOKENS = {"repo_name": "가짜-팀", "teams": ["가짜-팀"], "input_tokens": 100, "output_tokens": 10, "cache_read_tokens": 30,
           "cache_write_tokens": 0, "total_tokens": 110, "updated_at": now}
 
@@ -57,7 +60,8 @@ def provider(name, label, status, windows, retry=None):
 
 
 limits.control_center_usage = fail_when("usage", lambda teams: {"providers": [
-    provider("claude", "Claude Code", "connected", WINDOWS), provider("codex", "Codex", "backoff", [], now + 600)]})
+    provider("claude", "Claude Code", "connected", WINDOWS), provider("codex", "Codex", "backoff", [], now + 600),
+    {**provider("antigravity", "Antigravity", "connected", AGY_WINDOWS), "token_usage": {"status": "unverified", "entries": []}}]})
 projects.scan_teams = fail_when("scan", projects.scan_teams)
 
 

@@ -71,6 +71,14 @@ require("./views/usage.js").render(box, { providers: [
     token_usage: { status: "available", entries: [{ repo_name: "r", total_tokens: 5, updated_at: 1000 }] } },
   { id: "codex", status: "backoff", retry_at: soon, windows: [], token_usage: { status: "no_data", entries: [] } },
 ] }, { compact: true });
+// Antigravity는 묶음마다 따로 보이고, 초기화가 없으면 쓰지 않으며, 다른 회사 한도와 별개임을 적는다
+const agyBox = node(), agy = [["Gemini Models", "5시간", 2, soon], ["Gemini Models", "7일", 100, 1000], ["Claude and GPT models", "5시간", 0, null]]
+  .map(([group, label, pct, resets]) => ({ group, label, pct, resets }));
+const agyWords = compact => { require("./views/usage.js").render(agyBox, { providers: [{ id: "antigravity", status: "connected", observed_at: 1000, windows: agy, token_usage: { status: "unverified" } }] }, { compact }); return words(agyBox); };
+assert.match(agyWords(true), /Antigravity[\s\S]*Gemini Models · 5시간 2% · 7일 확인 불가[\s\S]*Claude and GPT models · 5시간 0%/);
+assert.match(agyWords(false), /연결됨 · 계정 한도 조회[\s\S]*남은 %를 사용 %로 바꾼 값[\s\S]*별개[\s\S]*현재 사용률 확인 불가/);
+assert.doesNotMatch(agyWords(false).split("Claude and GPT models")[1], /초기화/);
+assert.doesNotMatch(agyWords(true), /Gemini CLI|미확인/);
 delete global.document;
 for (const part of [/조회 제한 중 · 아래 한도는 이전 값\(.*조회\) · .*이후 다시 조회/, /5시간[^%]*현재 사용률 확인 불가[^%]*초기화 지남 · 지난 값 38%/,
   /7일\s*· 이전 값 21%/, /로컬 로그\(r\) · 누적 5 토큰 · .*갱신/, /조회 제한 중 · 한도 확인 불가/, /조회 제한 중 · 한도 확인 불가 · .*이후 다시 조회/]) assert.match(words(box), part);

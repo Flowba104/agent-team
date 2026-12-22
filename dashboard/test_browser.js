@@ -253,7 +253,7 @@ async function pages({ page, go, overflow, focused }) {
   await page.locator("#home-attention .request-row").first().waitFor();
   // 끝난 요청의 낡은 알림은 빼고, 전달되지 않은 답장과 열린 요청만 남는다
   assert.strictEqual(await page.locator("#home-attention .request-row").count(), 2);
-  assert.deepStrictEqual(await page.locator("#home-usage .tile").evaluateAll(tiles => tiles.map(x => [...x.querySelectorAll(".bar i")].map(i => i.style.width))), [["38%", "84%"], []]);
+  assert.deepStrictEqual(await page.locator("#home-usage .tile").evaluateAll(tiles => tiles.map(x => [...x.querySelectorAll(".bar i")].map(i => i.style.width))), [["38%", "84%"], [], []]);
   const row = await page.locator("#home-attention li").first().boundingBox();
   assert(row.y + row.height <= page.viewportSize().height, "확인 필요 첫 행이 첫 화면 밖에 있다");
   await page.locator("#home-attention a").first().focus();

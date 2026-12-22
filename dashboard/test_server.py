@@ -187,6 +187,8 @@ with tempfile.TemporaryDirectory() as tmp:
     for m in mods:
         m.http_json, m.time, m.CACHE = fake_http, fake_time, home / f"{id(m)}.json"
     real_time, limit_module.time, limit_module.LIMITS = limit_module.time, fake_time, limit_module.Limits()
+    real_agy, limit_module.AGY_LIMITS, limit_module.subprocess = limit_module.AGY_LIMITS, limit_module.Limits(), types.SimpleNamespace(
+        run=lambda *a, **k: (_ for _ in ()).throw(FileNotFoundError()), DEVNULL=subprocess.DEVNULL)   # 실제 agy를 부르지 않는다
     try:
         def at(t):
             clock[0] = t
@@ -270,10 +272,58 @@ with tempfile.TemporaryDirectory() as tmp:
         assert (entry["repo_name"], entry["teams"]) == ("repo", ["u"])
         assert [entry[k] for k in ("input_tokens", "output_tokens", "cache_read_tokens", "total_tokens")] == [100, 10, 30, 110], entry
         assert shown["claude"]["status"] == "not_connected" and shown["claude"]["windows"] == []
-        for name in ("gemini", "antigravity"):
+        for name in ("gemini",):
             assert shown[name]["status"] == "unverified" and shown[name]["windows"] == [] and shown[name]["token_usage"]["entries"] == []
     finally:
-        limit_module.time, limit_module.LIMITS = real_time, limit_module.Limits()
+
+        # Antigravity: 고정 명령 하나를 5분에 한 번만 부르고, 묶음마다 사용 %로 바꾼다. 초기화 시각은 없으면 비운다
+        agy_calls, agy_reply = [], [None]
+
+        def agy_run(argv, **options):
+            agy_calls.append((argv, options))
+            if isinstance(agy_reply[0], Exception):
+                raise agy_reply[0]
+            return subprocess.CompletedProcess(argv, *agy_reply[0])
+
+        def antigravity(t):
+            clock[0] = t
+            return next(x for x in limit_module.control_center_usage([])["providers"] if x["id"] == "antigravity")
+
+        limit_module.subprocess.run = agy_run
+        terminal = """Quota:
+Gemini Models          Weekly Limit Remaining     100%  2026-01-09 02:17 KST
+Gemini Models          Five Hour Limit Remaining  98.5%  2026-01-02 07:17 KST
+Claude and GPT models  Weekly Limit Remaining     100%
+Claude and GPT models  Five Hour Limit Remaining  0%
+"""
+        piped = ("Gemini Models\tWeekly Limit Remaining\t100%\t2026-01-08T17:17:00Z\n"
+                 "Gemini Models\tFive Hour Limit Remaining\t98.5%\t2026-01-01T22:17:00Z\n"
+                 "Claude and GPT models\tWeekly Limit Remaining\t100%\t\nClaude and GPT models\tFive Hour Limit Remaining\t0%\t\n")
+        assert limit_module.parse_agy_usage(terminal) == limit_module.parse_agy_usage(piped) == {
+            ("Gemini Models", "7일"): (0, 1767892620), ("Gemini Models", "5시간"): (1.5, 1767305820),
+            ("Claude and GPT models", "7일"): (0, None), ("Claude and GPT models", "5시간"): (100, None)}
+        assert limit_module.agy_reset("2026-01-02 07:17 XYZ") is None   # 모르는 시간대는 지어내지 않는다
+        for i, (answer, status) in enumerate((
+                (FileNotFoundError(), "not_connected"), (subprocess.TimeoutExpired("agy", 15), "unavailable"),
+                ((1, "", "Error: Please sign in to view account usage."), "not_connected"),
+                ((1, "", "unknown command"), "unavailable"), ((0, "", ""), "unavailable"))):
+            limit_module.AGY_LIMITS, agy_reply[0] = limit_module.Limits(), answer
+            got = antigravity(50000)
+            assert (got["status"], got["windows"], got["observed_at"]) == (status, [], None), (answer, got)
+            assert len(agy_calls) == i + 1 and antigravity(50599)["status"] == status and len(agy_calls) == i + 1   # 실패하면 10분 쉰다
+        limit_module.AGY_LIMITS, agy_reply[0], agy_calls[:] = limit_module.Limits(), (0, piped, ""), []
+        got = antigravity(60000)
+        assert (got["status"], got["observed_at"]) == ("connected", 60000)
+        assert [(w["group"], w["label"], w["pct"]) for w in got["windows"]] == [
+            ("Gemini Models", "5시간", 1.5), ("Claude and GPT models", "5시간", 100), ("Gemini Models", "7일", 0), ("Claude and GPT models", "7일", 0)]
+        antigravity(60299)
+        assert len(agy_calls) == 1 and agy_calls[0][0] == ["agy", "usage"] and agy_calls[0][1]["timeout"] == 15 and not agy_calls[0][1].get("shell")
+        agy_reply[0] = subprocess.TimeoutExpired("agy", 15)
+        got = antigravity(60300)
+        assert len(agy_calls) == 2 and (got["status"], got["observed_at"], got["retry_at"]) == ("stale", 60000, 60900)
+        # 한 묶음이 소진돼도 팀원 상태를 정하는 limits에는 들어가지 않는다
+        assert set(limit_module.LIMITS.get(mods[0])) == {"claude", "codex"}
+        limit_module.time, limit_module.LIMITS, limit_module.AGY_LIMITS, limit_module.subprocess = real_time, limit_module.Limits(), real_agy, subprocess
         if old_home is not None:
             os.environ["HOME"] = old_home
 
@@ -539,7 +589,8 @@ with tempfile.TemporaryDirectory() as tmp:
     assert used.err is None and Path(used.mod.__file__) == server.HERE.parent / "scripts/agent-team/usage.py", used.err
 real, limit_module.LIMITS = limit_module.LIMITS, limit_module.Limits()
 try:
-    assert [x["status"] for x in limit_module.control_center_usage([])["providers"]] == ["pending", "pending", "unverified", "unverified"]
+    limit_module.AGY_LIMITS.state["antigravity"] = {"value": None, "at": None, "next": float("inf"), "wait": 0, "error": "조회 불가 (FileNotFoundError)"}
+    assert [x["status"] for x in limit_module.control_center_usage([])["providers"]] == ["pending", "pending", "not_connected", "unverified"]
 finally:
     limit_module.LIMITS = real
 

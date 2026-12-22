@@ -4,8 +4,9 @@ const UsageView = (() => {
   const PROVIDERS = [
     ["claude", "Claude Code"],
     ["codex", "Codex"],
+    ["antigravity", "Antigravity"],
   ];
-  const UNVERIFIED = ["Gemini CLI", "Antigravity"];
+  const AGY_NOTE = "agy usage의 남은 %를 사용 %로 바꾼 값 · Google 구독 한도이며 Claude Code·Codex 한도와 별개";
   const TOKEN_FIELDS = [
     ["input_tokens", "입력"],
     ["output_tokens", "출력"],
@@ -52,7 +53,7 @@ const UsageView = (() => {
     const reset = timeLabel(windowInfo.resets);
     const pct = `${integer.format(windowInfo.pct)}%`;
     // 초기화가 지난 값은 지금 사용률이 아니다. 막대를 그리지 않는다
-    if (reset && windowInfo.resets * 1000 <= Date.now()) {
+    if (reset && expired(windowInfo)) {
       row.append(el("span", null, " · 현재 사용률 확인 불가"));
       row.append(el("span", "muted", ` · ${reset} 초기화 지남 · 지난 값 ${pct}`));
       return row;
@@ -66,6 +67,27 @@ const UsageView = (() => {
     bar.append(fill);
     row.append(bar);
     return row;
+  }
+
+  const expired = row => finite(row.resets) && row.resets * 1000 <= Date.now();
+
+  // Antigravity는 한도가 모델 묶음마다 따로다. 홈에서는 묶음당 한 줄로 줄인다
+  function groupedWindows(windows, stale, compact) {
+    const list = el("ul", "rows");
+    for (const group of new Set(windows.map(row => row.group))) {
+      const rows = windows.filter(row => row.group === group);
+      const item = el("li");
+      item.append(el("strong", null, group));
+      if (compact) {
+        item.append(el("span", null, rows.map(row => ` · ${row.label} ${expired(row) ? "확인 불가" : `${integer.format(row.pct)}%`}`).join("")));
+      } else {
+        const inner = el("ul", "rows");
+        rows.forEach(row => inner.append(windowRow(row, stale)));
+        item.append(inner);
+      }
+      list.append(item);
+    }
+    return list;
   }
 
   function tokenRow(entry, providerId) {
@@ -105,8 +127,14 @@ const UsageView = (() => {
 
     const windows = Array.isArray(provider.windows) ? provider.windows.filter(value => value && typeof value.label === "string"
       && value.label && finite(value.pct)) : [];
-    const windowList = el("ul", "rows");
-    if (windows.length) windows.forEach(value => windowList.append(windowRow(value, provider.status === "stale")));
+    const grouped = provider.id === "antigravity" && windows.length > 0;
+    if (provider.id === "antigravity") {
+      tile.title = AGY_NOTE;
+      if (!compact) tile.append(el("p", "muted", AGY_NOTE));
+    }
+    const windowList = grouped ? groupedWindows(windows, provider.status === "stale", compact) : el("ul", "rows");
+    if (grouped) { /* 위에서 채웠다 */ }
+    else if (windows.length) windows.forEach(value => windowList.append(windowRow(value, provider.status === "stale")));
     else windowList.append(el("li", "muted", "계정 한도 창 확인 불가"));
     if (windows.length || !compact) tile.append(windowList);   // 홈에서는 첫 줄이 이미 이유를 말한다
 
@@ -178,7 +206,6 @@ const UsageView = (() => {
       else grid.append(el("article", "tile", `${label} · 제공자 정보 없음`));
     }
     container.append(grid);
-    container.append(el("p", "muted", UNVERIFIED.map(label => `${label} · 미확인`).join(" · ")));
   }
 
   return { render };
