@@ -128,6 +128,11 @@ Time: 2026-12-20 10:10
         self.assertFalse(any(x["type"].startswith("issue_") or x["type"] == "commit"
                              for x in result["datasets"]["timeline_events"]["items"]))
 
+    def test_disconnected_github_is_not_zero_issues(self):
+        result = agent_team.report_snapshot(self.team, {"issues": {"issues": [], "error": None, "status": "not_connected"}}, now=0)
+        self.assertEqual((result["availability"]["issues"]["state"], result["availability"]["issues"]["error"]), ("unavailable", "GitHub 미연결"))
+        self.assertFalse(result["datasets"]["issue_status"]["available"])
+
     def test_empty_team_returns_empty_datasets(self):
         (self.maildir / "inbox.md").write_text("")
         (self.maildir / "agents.conf").write_text("")

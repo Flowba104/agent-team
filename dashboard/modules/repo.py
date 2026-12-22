@@ -1,12 +1,30 @@
 """Read-only GitHub and git queries used by Control Center views and reports."""
 
 import json
+import os
 import re
 import subprocess
 import threading
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
+
+
+def _github_remote(repo, timeout, run):
+    """Return whether gh has a configured remote to inspect."""
+    argv = ["git", "remote", "-v"]
+    try:
+        reply = run(argv, cwd=str(Path(repo).resolve()), timeout=timeout, text=True, capture_output=True,
+                    env={**os.environ, "LC_ALL": "C"})
+    except (OSError, subprocess.TimeoutExpired):
+        return "error"
+    if reply.returncode:
+        return "not_connected" if "not a git repository" in (reply.stderr or "").lower() else "error"
+    return "connected" if (reply.stdout or "").strip() else "not_connected"
+
+
+def _remote_unavailable(reply):
+    return "none of the git remotes configured for this repository point to a known GitHub host" in (reply.stderr or "")
 
 
 class IssueCache:
@@ -39,21 +57,27 @@ class IssueCache:
             return result
 
     def _list(self, repo):
+        remote_status = _github_remote(repo, self.timeout, self.run)
+        if remote_status != "connected":
+            return {"issues": [], "error": "GitHub 저장소 확인에 실패했습니다" if remote_status == "error" else None,
+                    "status": remote_status}
         argv = ["gh", "issue", "list", "--state", "open", "--label", "결정 필요",
                 "--json", "number,title,url,labels,updatedAt", "--limit", "1000"]
         try:
             reply = self.run(argv, cwd=repo, timeout=self.timeout, text=True, capture_output=True)
         except (OSError, subprocess.TimeoutExpired):
-            return {"issues": [], "error": "gh 조회에 실패했거나 제한 시간을 넘었습니다"}
+            return {"issues": [], "error": "gh 조회에 실패했거나 제한 시간을 넘었습니다", "status": "error"}
         if reply.returncode:
             detail = (reply.stderr or "").strip()
-            return {"issues": [], "error": detail[:240] or "gh issue list가 실패했습니다"}
+            if _remote_unavailable(reply):
+                return {"issues": [], "error": None, "status": "not_connected"}
+            return {"issues": [], "error": detail[:240] or "gh issue list가 실패했습니다", "status": "error"}
         try:
             rows = json.loads(reply.stdout)
         except (TypeError, json.JSONDecodeError):
-            return {"issues": [], "error": "gh가 올바르지 않은 JSON을 반환했습니다"}
+            return {"issues": [], "error": "gh가 올바르지 않은 JSON을 반환했습니다", "status": "error"}
         if not isinstance(rows, list):
-            return {"issues": [], "error": "gh가 이슈 목록을 반환하지 않았습니다"}
+            return {"issues": [], "error": "gh가 이슈 목록을 반환하지 않았습니다", "status": "error"}
         issues = []
         for row in rows:
             if not isinstance(row, dict):
@@ -74,7 +98,7 @@ class IssueCache:
             if not isinstance(number, int) or number < 1:
                 continue
             issues.append({"number": number, "title": str(row.get("title") or "(제목 없음)"), "url": url, "updated_at": row.get("updatedAt")})
-        return {"issues": issues, "error": None}
+        return {"issues": issues, "error": None, "status": "connected"}
 
 
 def commit_activity(repo, timeout=8, run=subprocess.run):
@@ -97,20 +121,26 @@ def commit_activity(repo, timeout=8, run=subprocess.run):
 
 def issue_status(repo, timeout=8, run=subprocess.run):
     """Read open and closed issues from one registered repository, without changing C2's cache."""
+    remote_status = _github_remote(repo, timeout, run)
+    if remote_status != "connected":
+        return {"issues": [], "error": "GitHub 저장소 확인에 실패했습니다" if remote_status == "error" else None,
+                "status": remote_status}
     argv = ["gh", "issue", "list", "--state", "all", "--json",
             "number,title,url,state,createdAt,closedAt,body", "--limit", "1000"]
     try:
         reply = run(argv, cwd=str(Path(repo).resolve()), timeout=timeout, text=True, capture_output=True)
     except (OSError, subprocess.TimeoutExpired):
-        return {"issues": [], "error": "GitHub 이슈 조회가 불가능하거나 제한 시간을 넘었습니다"}
+        return {"issues": [], "error": "GitHub 이슈 조회가 불가능하거나 제한 시간을 넘었습니다", "status": "error"}
     if reply.returncode:
-        return {"issues": [], "error": "GitHub 이슈 조회 권한이 없거나 명령이 실패했습니다"}
+        if _remote_unavailable(reply):
+            return {"issues": [], "error": None, "status": "not_connected"}
+        return {"issues": [], "error": "GitHub 이슈 조회 권한이 없거나 명령이 실패했습니다", "status": "error"}
     try:
         rows = json.loads(reply.stdout)
     except (TypeError, json.JSONDecodeError):
-        return {"issues": [], "error": "GitHub 이슈 조회가 올바른 JSON을 반환하지 않았습니다"}
+        return {"issues": [], "error": "GitHub 이슈 조회가 올바른 JSON을 반환하지 않았습니다", "status": "error"}
     if not isinstance(rows, list):
-        return {"issues": [], "error": "GitHub 이슈 목록을 읽을 수 없습니다"}
+        return {"issues": [], "error": "GitHub 이슈 목록을 읽을 수 없습니다", "status": "error"}
     issues = []
     for row in rows:
         if not isinstance(row, dict):
@@ -134,4 +164,4 @@ def issue_status(repo, timeout=8, run=subprocess.run):
         if isinstance(body, str):
             issue["body"] = body[:4000]
         issues.append(issue)
-    return {"issues": issues, "error": None}
+    return {"issues": issues, "error": None, "status": "connected"}

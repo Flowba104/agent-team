@@ -251,6 +251,8 @@ async function pages({ page, go, overflow, focused }) {
   await go("#/home");
   await page.locator("#home-usage .tile").first().waitFor();   // 사용량이 나온 뒤라야 확인 필요의 자리가 정해진다
   await page.locator("#home-attention .request-row").first().waitFor();
+  await page.locator("#overview-status").getByText("GitHub 미연결: 가짜-팀").waitFor();   // 오류가 아니라 조용한 안내다
+  assert.strictEqual(await page.locator("#overview-warnings li").count(), 0);
   // 끝난 요청의 낡은 알림은 빼고, 전달되지 않은 답장과 열린 요청만 남는다
   assert.strictEqual(await page.locator("#home-attention .request-row").count(), 2);
   assert.deepStrictEqual(await page.locator("#home-usage .tile").evaluateAll(tiles => tiles.map(x => [...x.querySelectorAll(".bar i")].map(i => i.style.width))), [["38%", "84%"], [], []]);

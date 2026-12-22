@@ -20,6 +20,10 @@ assert.deepStrictEqual(Overview.issueRows({ repositories: [
   { repo: "/one", teams: ["alpha"], issues: [{ number: 1, title: "결정", url: "https://github.com/a/b/issues/1" }], error: null },
   { repo: "/two", teams: ["beta"], issues: [], error: "gh 권한 없음" },
 ] }).map(x => x.kind), ["issue", "error"]);
+assert.deepStrictEqual(Overview.issueRows({ repositories: [
+  { repo: "/local", teams: ["local"], issues: [], error: null, status: "not_connected" },
+  { repo: "/broken", teams: ["broken"], issues: [], error: "gh 권한 없음", status: "error" },
+] }).map(x => x.kind), ["error"]);
 
 const mail = (id, from, to, o = {}) => ({ id, from, to, subject: "제목", body: "본문", time: "2026-12-20 10:00", last: "2026-12-20 10:00",
   ts: 1000, attn: [], delivery: [], replies: [], missing: to, status: "open", ...o });

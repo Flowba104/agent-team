@@ -183,6 +183,8 @@ def build(agent_team, team_info, repo_sources=None, now=None):
                            "ref": f"commit:{commit['hash']}"})
 
     issues_src = repo_sources.get("issues") or {"issues": [], "error": "GitHub 이슈를 읽지 못했습니다"}
+    if issues_src.get("status") == "not_connected":   # 오류는 아니지만 0개로 세면 안 된다
+        issues_src = {**issues_src, "error": "GitHub 미연결"}
     issues = issues_src.get("issues") or []
     issue_rows, issue_refs = [], []
     for issue in issues:

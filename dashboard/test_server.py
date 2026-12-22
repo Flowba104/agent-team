@@ -87,7 +87,9 @@ issues_json = json.dumps([
     {"number": 16, "title": "잘못된 포트 제외", "url": "https://github.com:bad/acme/demo/issues/16", "labels": [{"name": "결정 필요"}]},
 ])
 
-def gh_ok(argv, *, cwd, timeout, text, capture_output):
+def gh_ok(argv, *, cwd, timeout, text, capture_output, env=None):
+    if argv == ["git", "remote", "-v"]:
+        return subprocess.CompletedProcess(argv, 0, "origin\thttps://github.com/acme/demo.git (fetch)\n", "")
     calls.append((argv, cwd, timeout))
     return subprocess.CompletedProcess(argv, 0, issues_json, "")
 
@@ -104,15 +106,19 @@ assert len(calls) == 2
 
 empty_calls = []
 def gh_empty(argv, **kwargs):
+    if argv == ["git", "remote", "-v"]:
+        return subprocess.CompletedProcess(argv, 0, "origin\thttps://github.com/acme/demo.git (fetch)\n", "")
     empty_calls.append(argv)
     return subprocess.CompletedProcess(argv, 0, "[]", "")
 
 empty_cache = repo_module.IssueCache(run=gh_empty, clock=lambda: clock[0])
-assert empty_cache.get(Path("/tmp/empty")) == {"issues": [], "error": None}
-assert empty_cache.get(Path("/tmp/empty")) == {"issues": [], "error": None} and len(empty_calls) == 1
+assert empty_cache.get(Path("/tmp/empty")) == {"issues": [], "error": None, "status": "connected"}
+assert empty_cache.get(Path("/tmp/empty")) == {"issues": [], "error": None, "status": "connected"} and len(empty_calls) == 1
 
 concurrent_calls = []
 def gh_slow(argv, **kwargs):
+    if argv == ["git", "remote", "-v"]:
+        return subprocess.CompletedProcess(argv, 0, "origin\thttps://github.com/acme/demo.git (fetch)\n", "")
     concurrent_calls.append(argv)
     time.sleep(0.02)
     return subprocess.CompletedProcess(argv, 0, "[]", "")
@@ -125,6 +131,8 @@ assert len(concurrent_calls) == 1
 
 failure_calls = []
 def gh_fail(argv, **kwargs):
+    if argv == ["git", "remote", "-v"]:
+        return subprocess.CompletedProcess(argv, 0, "origin\thttps://github.com/acme/demo.git (fetch)\n", "")
     failure_calls.append(argv)
     return subprocess.CompletedProcess(argv, 1, "", "authentication required")
 
@@ -141,6 +149,8 @@ all_issues = json.dumps([
      "createdAt": "2026-12-19T01:00:00Z", "closedAt": "2026-12-20T02:00:00Z", "body": "body"},
 ])
 def issue_status_ok(argv, **kwargs):
+    if argv == ["git", "remote", "-v"]:
+        return subprocess.CompletedProcess(argv, 0, "origin\tgit@github.com:acme/demo.git (fetch)\n", "")
     repo_calls.append((argv, kwargs))
     return subprocess.CompletedProcess(argv, 0, all_issues, "")
 issue_result = repo_module.issue_status(Path("/tmp/registered"), timeout=5, run=issue_status_ok)
@@ -157,6 +167,35 @@ assert "--format=%H%x09%cI%x09%s" in repo_calls[-1][0] and repo_calls[-1][1]["ti
 def issue_timeout(argv, **kwargs):
     raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
 assert repo_module.issue_status(Path("/tmp/registered"), run=issue_timeout)["error"]
+
+# Repositories without a GitHub remote are quietly disconnected; real GitHub lookup failures stay errors.
+remote_calls = []
+def remote_result(stdout="", returncode=0, stderr="", gh_stderr=""):
+    def run(argv, **kwargs):
+        remote_calls.append((argv, kwargs))
+        if argv != ["git", "remote", "-v"]:
+            return subprocess.CompletedProcess(argv, 1 if gh_stderr else 0, "[]", gh_stderr)
+        return subprocess.CompletedProcess(argv, returncode, stdout, stderr)
+    return run
+no_remote = repo_module.issue_status(Path("/tmp/registered"), run=remote_result())
+assert no_remote["status"] == "not_connected" and no_remote["issues"] == [] and no_remote["error"] is None
+assert remote_calls[-1][0] == ["git", "remote", "-v"] and remote_calls[-1][1]["env"]["LC_ALL"] == "C"
+non_github = repo_module.issue_status(Path("/tmp/registered"), run=remote_result(
+    "origin\thttps://example.com/acme/demo.git (fetch)\n", gh_stderr="none of the git remotes configured for this repository point to a known GitHub host"))
+assert non_github["status"] == "not_connected" and non_github["error"] is None
+remote_failure = repo_module.issue_status(Path("/tmp/registered"), run=remote_result(returncode=128, stderr="fatal: not a git repository"))
+assert remote_failure["status"] == "not_connected" and remote_failure["error"] is None
+remote_error = repo_module.issue_status(Path("/tmp/registered"), run=remote_result(returncode=128, stderr="fatal: detected dubious ownership"))
+assert remote_error["status"] == "error" and remote_error["error"]
+github = repo_module.issue_status(Path("/tmp/registered"), run=remote_result("origin\tgit@work-alias:acme/demo.git (fetch)\n"))
+assert github["status"] == "connected" and github["error"] is None
+assert remote_calls[-1][0][0:2] == ["gh", "issue"]
+def gh_missing(argv, **kwargs):
+    if argv == ["git", "remote", "-v"]:
+        return subprocess.CompletedProcess(argv, 0, "origin\thttps://github.com/acme/demo.git (fetch)\n", "")
+    raise FileNotFoundError()
+gh_missing = repo_module.issue_status(Path("/tmp/registered"), run=gh_missing)
+assert gh_missing["status"] == "error" and gh_missing["error"]
 
 assert server.static_file("/") == server.HERE / "index.html"
 assert server.static_file("/views/overview.js") == server.HERE / "views/overview.js"

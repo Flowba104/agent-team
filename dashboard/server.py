@@ -252,7 +252,7 @@ def make_handler(live, issue_cache=None, repo_reader=None, issue_status_reader=N
                         result = issue_cache.get(group["path"])
                         return {"repo": group["repo"], "teams": group["teams"], **result}
                     except Exception as e:
-                        return {"repo": group["repo"], "teams": group["teams"], "issues": [], "error": repr(e)}
+                        return {"repo": group["repo"], "teams": group["teams"], "issues": [], "error": repr(e), "status": "error"}
                 with ThreadPoolExecutor(max_workers=max(1, min(8, len(groups)))) as pool:
                     results = list(pool.map(issues, groups.values()))
                 self.send_json(200, {"repositories": results})
@@ -275,7 +275,7 @@ def make_handler(live, issue_cache=None, repo_reader=None, issue_status_reader=N
                     commits_future = pool.submit(safe_read, lambda: repo_reader(team[0]),
                                                  {"items": [], "error": "git 저장소 조회를 사용할 수 없습니다"})
                     issues_future = pool.submit(safe_read, lambda: issue_status_reader(team[0]),
-                                                {"issues": [], "error": "GitHub 이슈 조회를 사용할 수 없습니다"})
+                                                {"issues": [], "error": "GitHub 이슈 조회를 사용할 수 없습니다", "status": "error"})
                     sources = {"commits": commits_future.result(), "issues": issues_future.result()}
                 try:
                     report = agent_team.report_snapshot(team, sources)

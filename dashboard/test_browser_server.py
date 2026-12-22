@@ -72,7 +72,7 @@ class NoUsage:
 
 class NoIssues:
     def get(self, repo):
-        return {"issues": [], "error": None}
+        return {"issues": [], "error": None, "status": "not_connected"}
 
 
 registry = projects.Registry(base / "conf/projects.json", [base / "scanned"], base / "made")
