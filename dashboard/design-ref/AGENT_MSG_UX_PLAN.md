@@ -79,7 +79,7 @@
 | 단계 | 내용 | 주요 파일 | 이슈 |
 | --- | --- | --- | --- |
 | 1 | 목록에서 본문 제거, 제목·요약, 낮은 카드, "배정된 업무" 표기 | `agent_team.py`, `agent-team.js`, `style.css` | #29 |
-| 2 | 에이전트와 메시지 패널을 같은 구조로, 접고 펼치기, 원문과 MSG 번호 | `agent-team.js`, `style.css` | 시작할 때 만든다 |
+| 2 | 에이전트와 메시지 패널을 같은 구조로, 접고 펼치기, 원문과 MSG 번호 | `agent-team.js`, `style.css` | #31 |
 | 3 | 기본 역할, 팀장, 현재 업무, 대기 사유 | `agent_team.py`, `agent-team.js` | 시작할 때 만든다 |
 | 4 | 대체, 취소, 응답 불필요, 이전·이후 메시지 연결 | `agent_team.py`, `agent-team.js`, `overview.js` | 시작할 때 만든다 |
 | 5 | 전체 테스트, 실제 화면 검증, UI 리뷰 | 테스트, `screens/` | 시작할 때 만든다 |
@@ -88,4 +88,12 @@
 
 ### Phase 1 (#29)
 
-진행 중. 변경 파일, 테스트 결과, 미해결 사항은 끝난 뒤 적는다.
+- **변경:** 메시지 목록은 발신자 → 수신자, 제목, 한 줄 요약, 상태, 시각만 보인다. 카드는 164px에서 96px로 낮아졌고 답하지 않은 메일을 "배정된 업무"로 적는다. 알림에서도 MSG 번호를 뺐다.
+- **파일:** `modules/agent_team.py`, `views/agent-team.js`, `style.css`, `test_server.py`, `test_app.js`, `test_browser.js`, `test_browser_server.py`
+- **API:** 메시지에 `display_title`, `display_summary`, `pending`·`delegated`와 `/api/overview`의 `threads`에 `display_title`을 추가했다. 기존 필드는 그대로다.
+- **테스트:** 5개 명령과 `test_browser.js` 통과. 에이전트 5명의 가짜 팀을 1440·1024·390px에서 눈으로 확인했다(`screens/agents-*.png`). 협업 그래프는 1440·390px에서 확인했다.
+- **미해결:** `제목:`·`요약:` 줄이 없는 옛 메일은 기존 제목이 그대로 나온다. 목록에는 첫 메일의 제목과 요약만 나오고 마지막 답장의 요약은 나오지 않는다. 홈의 확인 필요 목록은 Phase 4에서 바꾼다.
+
+### Phase 2 (#31)
+
+진행 중.

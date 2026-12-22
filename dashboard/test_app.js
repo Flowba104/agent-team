@@ -49,6 +49,14 @@ assert.match(stats, /한도 임박: <span><button[^>]*data-id="main"/);
 assert.match(stats, /agy.*확인 불가/);
 assert.doesNotMatch(stats, /data-id="r1"/);
 
+// 목록은 본문 없이 제목·요약만. 요약이 없으면 줄을 만들지 않고, 옛 메일 제목은 그대로다
+const fresh = mail("MSG-0004", "main", ["code1"], { display_title: "<b>새 제목</b>", display_summary: "한 줄 <img>", body: "숨길 본문" });
+const oldList = VIEWS.mail[1](d), newList = VIEWS.mail[1]({ ...d, threads: [fresh] });
+assert.doesNotMatch(oldList, /class="summary|본문/);
+assert.match(oldList, /class="subject">제목</);
+assert.match(newList, /&lt;b&gt;새 제목[\s\S]*한 줄 &lt;img&gt;/);
+assert.doesNotMatch(newList, /<b>|<img|숨길 본문/);
+
 // 내부 식별자는 화면에 글자로 나오지 않는다 (data-id 같은 속성은 괜찮다)
 const text = html => html.replace(/<[^>]+>/g, " ");
 for (const v of ["mail", "log"]) assert.doesNotMatch(text(VIEWS[v][1](d)), /MSG-|depth|NEEDS_ATTN|send-keys/);

@@ -49,6 +49,7 @@ MSG_RE = re.compile(r"^## (MSG-\d+)\s*$")
 FIELD_RE = re.compile(r"^([A-Za-z-]+):\s*(.*)$")
 RELAY_RE = re.compile(r"^\[([^\]]+)\] (MSG-\d+):? (.*)$")
 ATTN_RE = re.compile(r"^(MSG-\d+):\s*(.*)$")
+DISPLAY_RE = re.compile(r"^(제목|요약):(.*)$")
 
 
 def read(path):
@@ -56,6 +57,18 @@ def read(path):
         return path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return ""
+
+
+def display_fields(body):
+    """본문 맨 앞에 이어진 `제목:`·`요약:` 줄. 없거나 비어 있으면 None."""
+    found = {}
+    for line in body:
+        m = DISPLAY_RE.match(line)
+        if not m:
+            break
+        if m.group(2).strip():
+            found.setdefault(m.group(1), m.group(2).strip())
+    return {"display_title": found.get("제목"), "display_summary": found.get("요약")}
 
 
 def parse_inbox(text):
@@ -76,6 +89,7 @@ def parse_inbox(text):
             body.append(lines[i])
             i += 1
         i += 1
+        text_body = "\n".join(body).strip("\n")
         msgs.append({
             "id": mid,
             "from": fields.get("From", "").strip(),
@@ -83,7 +97,8 @@ def parse_inbox(text):
             "reply_to": fields.get("Reply-To", "").strip() or None,
             "subject": fields.get("Subject", "").strip(),
             "time": fields.get("Time", "").strip(),
-            "body": "\n".join(body).strip("\n"),
+            "body": text_body,
+            **display_fields(text_body.splitlines()),
         })
     return msgs
 
@@ -324,9 +339,9 @@ def snapshot(repo, team, maildir, usage, thread_id=None):
         sess = f"{team}/{a['name']}"
         act = sessions.get(sess)
         lines = capture(sess) if act is not None else []
-        pending = [{"id": t["id"], "subject": t["subject"], "from": t["from"]}
+        pending = [{"id": t["id"], "subject": t["subject"], "display_title": t["display_title"], "from": t["from"]}
                    for t in threads if a["name"] in t["missing"]]
-        working_on = [{"id": t["id"], "subject": t["subject"], "to": t["missing"]}
+        working_on = [{"id": t["id"], "subject": t["subject"], "display_title": t["display_title"], "to": t["missing"]}
                       for t in threads if t["from"] == a["name"] and t["status"] == "open"]
         state, label = agent_state(a, act, lines, pending, limits, now)
         out_agents.append({
@@ -368,7 +383,7 @@ def overview(team_info):
         message_id = match.group(1) if match and match.group(1) in message_ids else None
         attention.append({"key": str(line_no), "id": message_id,
                           "thread": thread_by_message.get(message_id), "text": line, "time": message_ids.get(message_id)})
-    open_threads = [{"id": t["id"], "subject": t["subject"] or "(제목 없음)",
+    open_threads = [{"id": t["id"], "subject": t["subject"] or "(제목 없음)", "display_title": t["display_title"],
                      "to": t["missing"], "time": t["time"]}
                     for t in threads if t["status"] == "open"]
 

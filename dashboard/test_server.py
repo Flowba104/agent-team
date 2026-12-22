@@ -54,6 +54,18 @@ state_cases = [
                                   "Ready", "────────", "❯ ", "────────", "  bypass permissions on"],
      [], ("idle", "쉬는 중")),
 ]
+# 본문 맨 앞의 제목·요약 줄만 읽고, 본문은 그대로 둔다
+def shown_as(body):
+    m = server.parse_inbox(f"## MSG-0001\nFrom: a\nTo: b\nSubject: s\nTime: t\n\n{body}\n\n---\n")[0]
+    assert m["body"] == body and m["subject"] == "s"
+    return m["display_title"], m["display_summary"]
+
+
+assert shown_as("제목: 가 \n요약: 나\n\n본문") == ("가", "나")
+assert shown_as("요약: 나\n본문\n제목: 중간") == (None, "나")
+assert shown_as("본문\n제목: 중간") == (None, None)
+assert shown_as("제목:\n요약:   \n본문") == (None, None)
+
 for name, lines, pending, expected in state_cases:
     assert server.agent_state({"cli": "claude"}, 99, lines, pending, {}, 100) == expected, name
 assert server.agent_state({"cli": "codex"}, 99, ["❯ "], [], {}, 100) == ("busy", "작업 중")

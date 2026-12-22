@@ -248,6 +248,14 @@ async function pages({ page, go, overflow, focused }) {
     await settled(page);
     assert(await overflow() <= 0, `가로 넘침 ${hash}`);
   }
+  // 목록에는 본문 없이 제목과 요약만. 옛 메일의 제목은 그대로, HTML은 글자로만
+  await go("#/p/가짜-팀");
+  await page.locator(".thread").first().waitFor();
+  const list = await page.locator(".threads").innerText();
+  for (const shown of ["로그인 화면 정리", "버튼 배치를 한 줄로 바꿉니다", "열린 요청", "끝난 요청", "<b>굵게</b>", "<img src=x onerror=alert(1)>"]) assert(list.includes(shown), shown);
+  assert.doesNotMatch(list, /가짜 본문|숨겨야 할 본문|내부 제목|MSG-/);
+  assert.strictEqual(await page.locator(".threads img, .threads b, .agents img, .agents b").count(), 0);
+  assert.match(await page.locator("#agents").innerText(), /배정된 업무/);
   await go("#/home");
   await page.locator("#home-usage .tile").first().waitFor();   // 사용량이 나온 뒤라야 확인 필요의 자리가 정해진다
   await page.locator("#home-attention .request-row").first().waitFor();

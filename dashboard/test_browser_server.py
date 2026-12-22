@@ -26,7 +26,10 @@ def message(i, sender, to, subject, reply=""):
 
 (mail / "agents.conf").write_text("main:claude:opus\ncode1:codex:m\n")
 (mail / "inbox.md").write_text(message(1, "main", "code1", "끝난 요청") + message(2, "code1", "main", "답장", "Reply-To: MSG-0001\n")
-                               + message(3, "main", "code1", "열린 요청"))
+                               + message(3, "main", "code1", "열린 요청")
+                               # 제목·요약 줄이 있는 새 메일 (위의 셋은 없는 옛 메일). HTML은 글자로만 나와야 한다
+                               + "## MSG-0010\nFrom: main\nTo: code1\nSubject: 내부 제목\nTime: 2026-01-02 08:01\n\n제목: 로그인 화면 정리\n요약: 버튼 배치를 한 줄로 바꿉니다\n\n숨겨야 할 본문\n\n---\n"
+                               + "## MSG-0011\nFrom: code1\nTo: main\nSubject: 내부 제목\nTime: 2026-01-02 08:02\n\n제목: <b>굵게</b>\n요약: <img src=x onerror=alert(1)>\n\n숨겨야 할 본문\n\n---\n")
 FAILED = "자동 배달 실패"
 (mail / "NEEDS_ATTN").write_text(f"MSG-0001: =가짜-팀/code1:에게 {FAILED}\nMSG-0002: =가짜-팀/main:에게 {FAILED}\nMSG-0003: =가짜-팀/code1:에게 {FAILED}\n")
 agent_team.tmux_sessions = lambda: {}

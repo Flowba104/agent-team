@@ -34,7 +34,7 @@ function shortTime(s, now) {
   if (+y !== n.getFullYear()) return `${y}년 ${+mo}월 ${+d}일`;
   return +mo === n.getMonth() + 1 && +d === n.getDate() ? hm : `${+mo}월 ${+d}일 ${hm}`;
 }
-const title = t => t.subject || Rich.preview(t.body) || "(제목 없음)";
+const title = t => t.display_title || t.subject || (t.body && Rich.preview(t.body)) || "(제목 없음)";
 const route = m => `${esc(m.from)} → ${esc(m.to.join(", "))}`;
 const messages = t => [t, ...t.replies];
 
@@ -137,49 +137,43 @@ function alertsHTML(d) {
   // 스레드에 붙일 수 없는 NEEDS_ATTN 줄만 여기에. 나머지는 해당 스레드에 이유와 함께 나온다.
   const shown = new Set(d.threads.flatMap(messages).map(m => m.id));
   for (const l of d.needs_attn) {
-    if (!shown.has(l.split(":")[0])) out.push(`<div class="alert">직접 확인 필요: ${esc(reasonText(l.replace(/^MSG-\d+:\s*/, "")))} <small>${esc(l)}</small></div>`);
+    if (shown.has(l.split(":")[0])) continue;
+    const raw = l.replace(/^MSG-\d+:\s*/, ""), say = reasonText(raw);
+    out.push(`<div class="alert">직접 확인 필요: ${esc(say)}${say === raw ? "" : ` <small>${esc(raw)}</small>`}</div>`);
   }
   return out.join("");
 }
 
-// 받은 일이 먼저, 없으면 남에게 맡기고 기다리는 일
-function task(a) {
-  const jobs = a.pending.length ? a.pending : a.delegated;
-  return jobs.length ? (jobs[0].subject || "(제목 없음)") + (jobs.length > 1 ? ` 외 ${jobs.length - 1}건` : "") : "맡은 일 없음";
-}
 const waitingFor = a => [...new Set(a.delegated.flatMap(x => x.to))].join(", ");
 
 // style을 주면 그래프 위에 놓는 작은 카드
 function agentHTML(d, a, style) {
   const on = ui.panel?.kind === "agent" && ui.panel.id === a.name, stuck = blocked(d, a.name).length;
+  const model = `<small class="clip">${esc(a.cli)} · ${esc(a.model)}</small>`;
+  const need = stuck ? `<span class="need">${icon("info")}직접 확인 필요${stuck > 1 ? ` ${stuck}건` : ""}</span>` : "";
   return `<button class="agent ${on ? "selected" : ""}" data-act="agent" data-id="${esc(a.name)}" aria-pressed="${on}" style="${style || ""}">
-    <span class="agent-top"><strong class="clip">${esc(a.name)}</strong><span class="state s-${a.state}"><i class="dot"></i>${esc(a.label)}</span></span>
-    <small class="clip">${esc(a.cli)} · ${esc(a.model)}</small>${style ? "" : `<span class="agent-rows">
-      <span>작업</span><span class="task">${esc(task(a))}</span>
-      <span>대기</span><span class="clip">${a.delegated.length ? `${esc(waitingFor(a))}의 답장` : "없음"}</span></span>`}
-    ${stuck ? `<span class="need">${icon("info")}직접 확인 필요${stuck > 1 ? ` ${stuck}건` : ""}</span>` : ""}</button>`;
+    <span class="agent-top"><strong class="clip">${esc(a.name)}</strong>${style ? "" : model}<span class="state s-${a.state}"><i class="dot"></i>${esc(a.label)}</span></span>
+    ${style ? `${model}${need}` : `<span class="agent-task"><small>배정된 업무</small><span class="clip">${a.pending.length ? esc(title(a.pending[0])) : "없음"}</span>${a.pending.length > 1 ? `<small>외 ${a.pending.length - 1}건</small>` : ""}</span>${a.delegated.length || need ? `
+    <span class="agent-foot">${a.delegated.length ? `<span class="agent-wait clip"><small>대기</small> ${esc(waitingFor(a))}의 답장</span>` : ""}${need}</span>` : ""}`}</button>`;
 }
 
 function agentFacts(d, a) {
   const t = a.tokens;
-  const mail = xs => xs.map(p => p.subject || "(제목 없음)").join(" / ") || "없음";
+  const mail = xs => xs.map(title).join(" / ") || "없음";
   const rows = [["받은 일", mail(a.pending)], ["맡긴 일", mail(a.delegated)], ["마지막 출력", ago(a.last_output, d.now)],
     ["토큰", t ? `입력 ${fmtTok(t.inp)} · 출력 ${fmtTok(t.out)} · 캐시 ${fmtTok(t.cache_r + t.cache_w)}` : "확인 불가"]];
   return `<span class="facts-list">${rows.map(([k, v]) => `<span>${k}</span><span>${esc(v)}</span>`).join("")}</span>`;
 }
 
 function threadRow(d, t) {
-  const ms = messages(t), f = flags(t);
-  const last = ms.reduce((a, b) => parseInt(b.id.slice(4)) > parseInt(a.id.slice(4)) ? b : a);
-  const why = [...new Set(ms.flatMap(problems))];
+  const f = flags(t);
+  const why = [...new Set(messages(t).flatMap(problems))];
   const on = ui.panel?.kind === "thread" && ui.panel.id === t.id;
-  const wait = t.status === "open" ? `${esc(t.missing.join(", "))}의 답장 대기${t.ts ? ` · ${dur(d.now - t.ts)}째` : ""}` : "완료";
   return `<button class="thread ${on ? "selected" : ""}" data-act="thread" data-id="${esc(t.id)}" aria-pressed="${on}">
-    <span class="line"><span class="route">${route(t)}</span>${t.replies.length ? `<small>답장 ${t.replies.length}개</small>` : ""}<span class="end" title="${esc(t.last)}">${esc(shortTime(t.last, d.now))}</span></span>
-    <span class="subject">${esc(title(t))}</span>
-    <span class="preview">${last === t ? "" : `<b>${esc(last.from)}</b> `}${esc(Rich.preview(last.body).slice(0, 200))}</span>
-    <span class="facts"><span class="state b-${t.status}"><i class="dot"></i>${wait}</span>
-      ${why.map(r => `<span class="state b-${f[0]}">${icon("info")}${esc(r)}</span>`).join("")}</span></button>`;
+    <span class="line"><span class="route">${route(t)}</span><span class="end"><span class="state b-${t.status}"><i class="dot"></i>${FLAG[t.status === "open" ? "open" : "done"]}</span> · <span title="${esc(t.last)}">${esc(shortTime(t.last, d.now))}</span></span></span>
+    <span class="subject">${esc(title(t))}</span>${t.display_summary ? `
+    <span class="summary clip">${esc(t.display_summary)}</span>` : ""}${why.length ? `
+    <span class="facts">${why.map(r => `<span class="state b-${f[0]}">${icon("info")}${esc(r)}</span>`).join("")}</span>` : ""}</button>`;
 }
 
 function mailHTML(d) {
