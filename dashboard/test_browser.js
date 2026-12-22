@@ -181,6 +181,41 @@ async function seen({ page, base, go, saved }) {
   assert.strictEqual(await rows.filter({ hasText: "열린 요청" }).count(), 0);
 }
 
+// 상세 패널: 갱신돼도 펼침·초점·글자 선택이 남고, 접기와 닫기, 기존 주소가 동작한다
+async function panel({ page, base, go }) {
+  const box = page.locator("#panel"), sec = name => box.locator("details", { has: page.locator(`summary:text-is("${name}")`) });
+  const inbox = path.join(base, "scanned/가짜-팀/.agent-mail/inbox.md");
+  const add = (id, from, to, head, body) => fs.appendFileSync(inbox, `## ${id}\nFrom: ${from}\nTo: ${to}\n${head}\nTime: 2026-01-02 09:00\n\n${body}\n\n---\n`);
+  await go("#/p/가짜-팀?agent=code1");
+  await sec("터미널").locator("summary").click();
+  add("MSG-0020", "main", "code1", "Subject: 새 업무", "본문");
+  await box.getByRole("button", { name: /새 업무/ }).waitFor();   // 3초 갱신이 지나갔다
+  assert(await sec("터미널").evaluate(x => x.open), "갱신 뒤 펼친 구역이 닫혔다");
+  assert.strictEqual(await page.evaluate(() => document.activeElement.textContent), "터미널");
+  await box.getByRole("button", { name: "상세 패널 접기" }).click();
+  assert.strictEqual(await page.locator("#panel-body").isVisible(), false);
+  await box.getByRole("button", { name: "상세 패널 펼치기" }).click();
+  assert(await sec("터미널").isVisible());
+
+  // 업무 줄을 누르면 그 메시지로 간다
+  await box.getByRole("button", { name: /로그인 화면 정리/ }).first().click();
+  await box.getByRole("heading", { name: "로그인 화면 정리" }).waitFor();
+  assert(await box.evaluate(x => x.contains(document.activeElement)), "패널을 바꾼 뒤 초점이 패널 밖으로 나갔다");
+  const body = box.locator(".msg-body").first();
+  await body.evaluate(x => getSelection().selectAllChildren(x));
+  add("MSG-0021", "code1", "main", "Reply-To: MSG-0010", "새 답장");
+  await box.getByText("새 답장").waitFor();
+  assert.match(await page.evaluate(() => String(getSelection())), /숨겨야 할 본문/);
+
+  await go("#/p/가짜-팀?thread=MSG-0010");
+  await page.reload();
+  await box.getByText("새 답장").waitFor();
+  assert.deepStrictEqual(await box.locator("details.msg").evaluateAll(xs => xs.map(x => x.open)), [false, true]);
+  await box.getByRole("button", { name: "상세 패널 닫기" }).click();
+  assert.strictEqual(await box.isVisible(), false);
+  assert.strictEqual(await page.evaluate(() => document.activeElement.dataset.id), "MSG-0010");
+}
+
 // 6. 실패는 빈 목록처럼 보이지 않고, 원인이 풀리면 화면에서 다시 시도할 수 있다
 async function failures(t) {
   const { page, view, go, fail, base, dialog } = t, alert = view.getByRole("alert"), star = view.locator("[data-do=favorite]");
@@ -256,6 +291,14 @@ async function pages({ page, go, overflow, focused }) {
   assert.doesNotMatch(list, /가짜 본문|숨겨야 할 본문|내부 제목|MSG-/);
   assert.strictEqual(await page.locator(".threads img, .threads b, .agents img, .agents b").count(), 0);
   assert.match(await page.locator("#agents").innerText(), /배정된 업무/);
+  // 카드 아래에서 열린 패널도 화면 안으로 들어온다
+  const size = page.viewportSize();
+  await page.setViewportSize({ width: 1024, height: 500 });
+  await page.evaluate(() => scrollTo(0, 0));
+  await page.locator(".agent").first().click();
+  await page.waitForFunction(() => { const r = document.querySelector("#panel").getBoundingClientRect(); return r.height && r.top < innerHeight - 200; });
+  await page.locator('#panel [data-act="close"]').click();
+  await page.setViewportSize(size);
   await go("#/home");
   await page.locator("#home-usage .tile").first().waitFor();   // 사용량이 나온 뒤라야 확인 필요의 자리가 정해진다
   await page.locator("#home-attention .request-row").first().waitFor();
@@ -283,6 +326,7 @@ async function pages({ page, go, overflow, focused }) {
     scenario(browser, "프로젝트 관리", 1440, manage), scenario(browser, "프로젝트 관리", 390, manage),
     scenario(browser, "검색", 1024, search), scenario(browser, "읽음과 해결", 1440, seen), scenario(browser, "실패와 복구", 1024, failures),
     ...[1440, 1024, 390].map(width => scenario(browser, "주소와 폭", width, pages)),
+    scenario(browser, "상세 패널", 1440, panel), scenario(browser, "상세 패널", 390, panel),
   ]);
   await browser.close();
   const failed = results.filter(r => r.status === "rejected");

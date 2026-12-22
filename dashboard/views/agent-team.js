@@ -10,7 +10,7 @@ const projectColor = name => COLORS[[...name].reduce((h, c) => (h * 31 + c.codeP
 const symbol = name => `<span class="symbol p-${projectColor(name)}" aria-hidden="true">${esc([...name][0])}</span>`;
 
 // panel: null | {kind: "thread"|"agent", id}
-const ui = { view: "mail", filter: "all", panel: null, tab: "term" };
+const ui = { view: "mail", filter: "all", panel: null, folded: false };
 
 // ── 값 다듬기 ────────────────────────────────────────────────────────────────
 
@@ -110,7 +110,7 @@ function limitHTML(l, now) {
     if (passed(w)) return `<span class="window">${esc(w.label)} 확인 불가 <small>초기화 지남 · 지난 값 ${pct}%</small></span>`;
     const reset = w.resets ? `${dur(w.resets - now)} 뒤 초기화` : "";
     return `<span class="window">${esc(w.label)} <span class="bar" aria-hidden="true"><i class="${cls}" style="width:${Math.max(0, Math.min(100, pct))}%"></i></span>${pct}% <small>${reset}</small></span>`;
-  }).join("")}${top >= 80 ? `<span class="window ${top >= 100 ? "full" : "warn"}">${top >= 100 ? "한도 소진" : "한도 임박"}: <span>${l.agents.map(n => `<button class="link" data-act="agent" data-id="${esc(n)}">${esc(n)}</button>`).join(", ")}</span></span>` : ""}</div>`;
+  }).join("")}${top >= 80 ? `<span class="window ${top >= 100 ? "full" : "warn"}">${top >= 100 ? "한도 소진" : "한도 임박"}${l.agents.length ? ": " : ""}<span>${l.agents.map(n => `<button class="link" data-act="agent" data-id="${esc(n)}">${esc(n)}</button>`).join(", ")}</span></span>` : ""}</div>`;
 }
 
 // 숫자 카드. 누르면 목록을 거르고, 먼저 볼 메시지(target)를 패널에 연다.
@@ -118,7 +118,7 @@ const target = (d, flag) => d.threads.filter(t => flags(t).includes(flag)).sort(
 function jumpHTML(d, flag, n, name, hint) {
   const t = target(d, flag);
   return `<button class="stat ${n ? `hot-${flag}` : ""}" data-act="jump" data-id="${flag}">
-    <small>${name}</small><b>${n}건</b><span class="hint">${t ? `${esc(title(t))}<br><small>${hint(t)}</small>` : "<small>지금은 없습니다</small>"}</span></button>`;
+    <small>${name}</small><b>${n}건</b><span class="hint">${t ? `<span class="clamp">${esc(title(t))}</span><small>${hint(t)}</small>` : "<small>지금은 없습니다</small>"}</span></button>`;
 }
 
 function statsHTML(d) {
@@ -139,7 +139,7 @@ function alertsHTML(d) {
   for (const l of d.needs_attn) {
     if (shown.has(l.split(":")[0])) continue;
     const raw = l.replace(/^MSG-\d+:\s*/, ""), say = reasonText(raw);
-    out.push(`<div class="alert">직접 확인 필요: ${esc(say)}${say === raw ? "" : ` <small>${esc(raw)}</small>`}</div>`);
+    out.push(`<div class="alert">${icon("info")} 직접 확인 필요: ${esc(say)}${say === raw ? "" : ` <small>${esc(raw)}</small>`}</div>`);
   }
   return out.join("");
 }
@@ -155,14 +155,6 @@ function agentHTML(d, a, style) {
     <span class="agent-top"><strong class="clip">${esc(a.name)}</strong>${style ? "" : model}<span class="state s-${a.state}"><i class="dot"></i>${esc(a.label)}</span></span>
     ${style ? `${model}${need}` : `<span class="agent-task"><small>배정된 업무</small><span class="clip">${a.pending.length ? esc(title(a.pending[0])) : "없음"}</span>${a.pending.length > 1 ? `<small>외 ${a.pending.length - 1}건</small>` : ""}</span>${a.delegated.length || need ? `
     <span class="agent-foot">${a.delegated.length ? `<span class="agent-wait clip"><small>대기</small> ${esc(waitingFor(a))}의 답장</span>` : ""}${need}</span>` : ""}`}</button>`;
-}
-
-function agentFacts(d, a) {
-  const t = a.tokens;
-  const mail = xs => xs.map(title).join(" / ") || "없음";
-  const rows = [["받은 일", mail(a.pending)], ["맡긴 일", mail(a.delegated)], ["마지막 출력", ago(a.last_output, d.now)],
-    ["토큰", t ? `입력 ${fmtTok(t.inp)} · 출력 ${fmtTok(t.out)} · 캐시 ${fmtTok(t.cache_r + t.cache_w)}` : "확인 불가"]];
-  return `<span class="facts-list">${rows.map(([k, v]) => `<span>${k}</span><span>${esc(v)}</span>`).join("")}</span>`;
 }
 
 function threadRow(d, t) {
@@ -243,57 +235,96 @@ const tabsHTML = () => Object.entries(VIEWS).map(([k, [n, , i]]) =>
 
 // ── 오른쪽 패널 ──────────────────────────────────────────────────────────────
 
-const PANEL_TABS = { term: ["터미널", "terminal"], mail: ["메일", "mail"], log: ["로그", "activity"], ctx: ["컨텍스트", "list"] };
-const closeBtn = `<button class="close" data-act="close" aria-label="상세 패널 닫기">${icon("x")}</button>`;
+// {head, sections, flagged}. 구역 하나는 {key, html, label?, fold?, open?, cls?, body?}.
+// fold면 <details>. open은 처음 만들 때만 쓰고, 그 뒤로는 사람이 연 상태를 그대로 둔다. body는 열렸을 때 Markdown으로 그린다
+const headBtns = () => `<button class="close" data-act="fold" aria-expanded="${!ui.folded}" aria-label="상세 패널 ${ui.folded ? "펼치기" : "접기"}">${ui.folded ? "펼치기" : "접기"}</button><button class="close" data-act="close" aria-label="상세 패널 닫기">${icon("x")}</button>`;
+const headLine = (name, extra = "") => `<div class="line"><h3>${esc(name)}</h3>${extra}${headBtns()}</div>`;
+const fixed = (key, html, label) => ({ key, html, label });
+const folded = (key, label, html, more = {}) => ({ key, label: esc(label), html, fold: true, ...more });
+const nothing = text => `<p class="muted">${esc(text)}</p>`;
+const only = (name, text) => ({ head: headLine(name), sections: [fixed("empty", `<div class="empty">${esc(text)}</div>`)] });
+const num = m => parseInt(m.id.slice(4));
 
-function msgHTML(m) {
-  return `<article class="msg ${problems(m).length ? "flagged" : ""}" style="margin-left:${Math.min(m.depth || 0, 3) * 12}px">
-    <div class="msg-head"><b>${route(m)}</b><span>${esc(m.time)}</span><span>${esc(m.id)}</span><span>${esc(deliveryText(m))}</span></div>
-    ${m.attn.map(r => `<div class="reason">직접 확인: ${esc(reasonText(r))}${reasonText(r) === r ? "" : ` <small>${esc(r)}</small>`}</div>`).join("")}
-    <div class="msg-body">${esc(m.body)}</div></article>`;
+function msgSection(m, open) {
+  const bad = problems(m).length;
+  return { key: m.id, fold: true, open, cls: `msg ${bad ? "flagged" : ""}`, depth: Math.min(m.depth || 0, 3), body: m.body,
+    label: `<b>${route(m)}</b> <span>${esc(m.time)}</span>${bad ? ' <span class="b-attn">확인 필요</span>' : ""}`,
+    html: `${m.sample ? "" : `<small>${esc(deliveryText(m))}</small>`}
+      ${m.attn.map(r => `<div class="reason">직접 확인: ${esc(reasonText(r))}${reasonText(r) === r ? "" : ` <small>${esc(r)}</small>`}</div>`).join("")}
+      <div class="msg-body">${esc(m.body)}</div>` };
 }
 
-// {head, body, msgs, bottom}. msgs 가 있으면 body 대신 메일을 그린다.
-function panelParts(d) {
-  if (ui.panel.kind === "mail") {
-    // 샘플 근거는 샘플 원문, 실제 보고서 근거는 같은 팀 메일함에서 찾는다.
-    if (d.report_mail_loading === ui.panel.id)
-      return { head: `<div class="line"><h3>${esc(ui.panel.id)}</h3>${closeBtn}</div>`, body: '<div class="empty">원본 메일을 불러오는 중…</div>' };
-    const sample = Report.current() === "live" ? null : sampleMail(ui.panel.id);
-    const m = sample || d.threads.flatMap(messages).find(x => x.id === ui.panel.id)
-      || (d.report_mail?.id === ui.panel.id ? d.report_mail : null);
-    if (!m && d.report_mail_error)
-      return { head: `<div class="line"><h3>${esc(ui.panel.id)}</h3>${closeBtn}</div>`, body: `<div class="empty">${esc(d.report_mail_error)}</div>` };
-    if (!m) return { head: `<div class="line"><h3>${esc(ui.panel.id)}</h3>${closeBtn}</div>`, body: '<div class="empty">이 메일을 찾을 수 없습니다.</div>' };
-    return { head: `<div class="line"><h3>${esc(m.subject || "(제목 없음)")}</h3>${closeBtn}</div><div class="line"><small>${esc(m.id)}</small>${m.sample ? "<small>샘플 메일</small>" : ""}</div>`,
-             msgs: [{ ...m, depth: 0 }] };
-  }
-  if (ui.panel.kind === "thread") {
-    const t = d.threads.find(x => x.id === ui.panel.id);
-    if (!t) return { head: `<div class="line"><h3>${esc(ui.panel.id)}</h3>${closeBtn}</div>`, body: '<div class="empty">이 스레드는 더 이상 목록에 없습니다.</div>' };
-    return { head: `<div class="line"><h3>${esc(title(t))}</h3>${closeBtn}</div><div class="line">${badges(t)}<small>${esc(t.id)}</small>${t.missing.length ? `<small>대기: ${esc(t.missing.join(", "))}</small>` : ""}</div>`,
-             msgs: messages(t) };
-  }
-  const a = d.agents.find(x => x.name === ui.panel.id);
-  if (!a) return { head: `<div class="line"><h3>${esc(ui.panel.id)}</h3>${closeBtn}</div>`, body: '<div class="empty">agents.conf에 없는 에이전트입니다.</div>' };
-  const head = `<div class="line"><div class="clip"><h3>${esc(a.name)}</h3><small>${esc(a.cli)} · ${esc(a.model)}</small></div><span class="state s-${a.state}"><i class="dot"></i>${esc(a.label)}</span>${closeBtn}</div>
-    ${agentFacts(d, a)}
-    <div class="tabs">${Object.entries(PANEL_TABS).map(([k, [n, i]]) => `<button class="${ui.tab === k ? "on" : ""}" aria-pressed="${ui.tab === k}" data-act="tab" data-id="${k}">${icon(i)}${n}</button>`).join("")}</div>`;
-  if (ui.tab === "term")
-    return { head, body: a.state === "off" ? '<div class="empty">tmux 세션이 없습니다.</div>' : a.tail.length ? `<pre class="term">${esc(a.tail.join("\n"))}</pre>` : '<div class="empty">터미널 화면이 비어 있습니다.</div>', bottom: true };
-  if (ui.tab === "mail") {
-    const msgs = d.threads.flatMap(messages).filter(m => m.from === a.name || m.to.includes(a.name))
-      .sort((x, y) => parseInt(y.id.slice(4)) - parseInt(x.id.slice(4))).map(m => ({ ...m, depth: 0 }));
-    return { head, body: '<div class="empty">이 에이전트의 메일이 없습니다.</div>', msgs };
-  }
-  if (ui.tab === "log") {
-    const ids = new Set(d.threads.flatMap(messages).filter(m => m.from === a.name || m.to.includes(a.name)).map(m => m.id));
-    const lines = d.relay.filter(l => ids.has(l.match(/MSG-\d+/)?.[0]));
-    return { head, body: (lines.length ? `<pre class="term">${logLines(lines)}</pre>` : '<div class="empty">최근 relay.log에 이 에이전트의 기록이 없습니다.</div>') + `<p class="session"><small>tmux 세션: ${esc(a.session)}</small></p>`, bottom: true };
-  }
+// 저장소 주소(d.repo_url)를 알 때만 이슈를 링크로 건다
+function details(d, ms) {
+  const found = ms.flatMap(m => [...`${m.display_title || ""} ${m.subject} ${m.body}`.matchAll(/(?<![\w&#/])#(\d{1,5})(?!\w)/g)].map(x => +x[1]));
+  const issues = [...new Set(found)].sort((a, b) => a - b).map(n => d.repo_url
+    ? `<a href="${esc(d.repo_url)}/issues/${n}" target="_blank" rel="noopener noreferrer">#${n}</a>` : `#${n}`);
+  return folded("details", "세부 정보", `<span class="facts-list">${issues.length ? `<span>관련 이슈</span><span>${issues.join(", ")}</span>` : ""}
+    <span>메시지 ID</span><span>${ms.map(m => esc(m.id)).join(", ")}</span></span>`);
+}
+
+function threadParts(d, t) {
+  const ms = messages(t), latest = ms.reduce((a, b) => num(b) > num(a) ? b : a);
+  return { head: `${headLine(title(t))}<div class="line meta"><span class="route">${route(t)}</span><small>${esc(t.time)}</small>${badges(t)}${t.missing.length ? `<small>${esc(t.missing.join(", "))}의 답장 대기</small>` : ""}</div>
+      ${t.display_summary ? `<p class="gist">${esc(t.display_summary)}</p>` : ""}`,
+    sections: [...ms.map(m => msgSection(m, m === latest || problems(m).length > 0)), details(d, ms)], flagged: true };
+}
+
+function agentParts(d, a) {
+  const all = d.threads.flatMap(t => messages(t).map(m => ({ m, t })));
+  const mine = all.filter(({ m }) => m.from === a.name || m.to.includes(a.name)).sort((x, y) => num(y.m) - num(x.m));
+  const basis = `<p><small>표시된 스레드 ${d.threads.length}개 기준</small></p>`;
+  const row = (id, name, sub) => `<button class="item" data-act="thread" data-id="${esc(id)}"><span>${esc(name)}</span><small>${sub}</small></button>`;
+  const list = (rows, none) => rows.length ? rows.join("") : nothing(none);
+
+  const jobs = a.pending.map(p => row(p.id, title(p), `${esc(p.from)}에게 받음 · 답장 전`));
+  const stuck = blocked(d, a.name).map(t => row(t.id, title(t), `<span class="b-attn">${esc(messages(t).flatMap(problems)[0])}</span>`));
+  const done = d.threads.filter(t => t.to.includes(a.name) && !t.missing.includes(a.name))
+    .map(t => row(t.id, title(t), `${esc(t.from)}에게 받음 · 답장함`));
+  const waits = a.delegated.map(x => row(x.id, title(x), `${esc(x.to.join(", "))}의 답장 대기`));
+  const peers = {};
+  for (const { m } of mine) for (const name of new Set(m.from === a.name ? m.to : [m.from])) if (name !== a.name) peers[name] = (peers[name] || 0) + 1;
+  const tok = a.tokens, limit = limitItems(d).find(l => l.cli === limitKey(a.cli));
+  const facts = [["CLI", a.cli], ["모델", a.model], ["마지막 출력", ago(a.last_output, d.now)],
+    ["토큰", tok ? `입력 ${fmtTok(tok.inp)} · 출력 ${fmtTok(tok.out)} · 캐시 ${fmtTok(tok.cache_r + tok.cache_w)}` : "확인 불가"]];
+  const ids = new Set(mine.map(x => x.m.id));
+  const lines = d.relay.filter(l => ids.has(l.match(/MSG-\d+/)?.[0]));
   // 자기 섹션을 먼저, 나머지 섹션은 그 아래에
   const ctx = Object.entries(d.context).sort(([x], [y]) => (y === a.name) - (x === a.name));
-  return { head, body: ctx.map(([k, v]) => `<section class="ctx"><h4>${esc(k)}</h4><pre class="term">${esc(v) || "(비어 있음)"}</pre></section>`).join("") || '<div class="empty">context.md가 없거나 비어 있습니다.</div>' };
+
+  return { head: headLine(a.name, `<span class="state s-${a.state}"><i class="dot"></i>${esc(a.label)}</span>`), sections: [
+    ...(stuck.length ? [fixed("stuck", stuck.join(""), "직접 확인 필요")] : []),
+    fixed("jobs", list(jobs, "없음"), `배정된 업무 ${jobs.length}건`),
+    folded("done", `완료한 업무 ${done.length}건`, list(done, "없음") + basis),
+    folded("waits", `기다리는 대상 ${waits.length}건`, list(waits, "없음")),
+    folded("peers", "협업 상대", (Object.keys(peers).length
+      ? `<span class="facts-list">${Object.entries(peers).map(([k, n]) => `<span>${esc(k)}</span><span>메일 ${n}통</span>`).join("")}</span>` : nothing("없음")) + basis),
+    folded("recent", "최근 메시지", list(mine.slice(0, 5).map(({ m, t }) => row(t.id, title(m.subject || m.display_title ? m : t), `${route(m)} · ${esc(shortTime(m.time, d.now))}`)), "없음") + basis),
+    folded("model", "모델과 사용량", `<span class="facts-list">${facts.map(([k, v]) => `<span>${k}</span><span>${esc(v)}</span>`).join("")}</span>${limit ? limitHTML({ ...limit, agents: [] }, d.now) : ""}`),
+    folded("term", "터미널", a.state === "off" ? nothing("tmux 세션이 없습니다.") : a.tail.length ? `<pre class="term">${esc(a.tail.join("\n"))}</pre>` : nothing("터미널 화면이 비어 있습니다."), { cls: "tail" }),
+    folded("log", "로그", `${lines.length ? `<pre class="term">${logLines(lines)}</pre>` : nothing("최근 relay.log에 이 에이전트의 기록이 없습니다.")}<p><small>tmux 세션: ${esc(a.session)}</small></p>`),
+    folded("ctx", "컨텍스트", ctx.map(([k, v]) => `<h4>${esc(k)}</h4><pre class="term">${esc(v) || "(비어 있음)"}</pre>`).join("") || nothing("context.md가 없거나 비어 있습니다.")),
+  ] };
+}
+
+function panelParts(d) {
+  const id = ui.panel.id;
+  if (ui.panel.kind === "mail") {
+    // 샘플 근거는 샘플 원문, 실제 보고서 근거는 같은 팀 메일함에서 찾는다.
+    if (d.report_mail_loading === id) return only(id, "원본 메일을 불러오는 중…");
+    const sample = Report.current() === "live" ? null : sampleMail(id);
+    const m = sample || d.threads.flatMap(messages).find(x => x.id === id) || (d.report_mail?.id === id ? d.report_mail : null);
+    if (!m) return only(id, d.report_mail_error || "이 메일을 찾을 수 없습니다.");
+    return { head: `${headLine(title(m))}<div class="line meta"><span class="route">${route(m)}</span><small>${esc(m.time)}</small>${m.sample ? "<small>샘플 메일</small>" : ""}</div>
+        ${m.display_summary ? `<p class="gist">${esc(m.display_summary)}</p>` : ""}`,
+      sections: [msgSection({ ...m, depth: 0 }, true), details(d, [m])] };
+  }
+  if (ui.panel.kind === "thread") {
+    const t = d.threads.find(x => x.id === id);
+    return t ? threadParts(d, t) : only(id, "이 스레드는 더 이상 목록에 없습니다.");
+  }
+  const a = d.agents.find(x => x.name === id);
+  return a ? agentParts(d, a) : only(id, "agents.conf에 없는 에이전트입니다.");
 }
 
 const sampleMail = id => {
@@ -320,42 +351,65 @@ function focusOn(root, act, id) {
   [...root.querySelectorAll(`[data-act="${act}"]`)].find(x => x.dataset.id === id)?.focus({ preventScroll: true });
 }
 
-// 이미 그린 메일은 노드를 그대로 쓴다. 새 답장이 와도 차트가 다시 그려지거나 스크롤이 튀지 않는다.
-let shown = new Map();   // msgHTML -> 노드
-function putMsgs(el, msgs) {
-  const next = new Map(msgs.map(m => {
-    const html = msgHTML(m);
-    let node = shown.get(html);
-    if (!node) {
-      const box = document.createElement("div");
-      box.innerHTML = html;
-      node = box.firstElementChild;
-      Rich.render(node.querySelector(".msg-body"), m.body);
-    }
-    return [html, node];
-  }));
-  const nodes = [...next.values()];
-  if (nodes.length !== el.children.length || nodes.some((n, i) => n !== el.children[i])) el.replaceChildren(...nodes);
-  shown = next;
-  delete drawn["panel-body"];
+// 패널 구역은 key마다 노드를 하나씩 두고 내용이 바뀐 곳만 고친다. 펼침, 스크롤, 초점, 글자 선택이 3초 갱신에도 남는다
+const nodes = new Map();
+const selecting = el => { const s = getSelection(); return !s.isCollapsed && el.contains(s.anchorNode); };
+function drawBody(node) {
+  if (!node.pending || (node.tagName === "DETAILS" && !node.open)) return;   // 닫힌 곳의 도표는 크기를 잴 수 없다
+  Rich.render(node.querySelector(".msg-body"), node.pending);
+  node.pending = null;
+}
+function sectionNode(s) {
+  let node = nodes.get(s.key);
+  if (!node) {
+    node = document.createElement(s.fold ? "details" : "section");
+    node.append(document.createElement(s.fold ? "summary" : "h4"), document.createElement("div"));
+    node.open = !!s.open;
+    node.addEventListener("toggle", () => drawBody(node));
+    nodes.set(s.key, node);
+  }
+  const [label, box] = node.children;
+  node.className = `sec ${s.cls || ""}`;
+  node.style.marginLeft = s.depth ? `${s.depth * 12}px` : "";
+  label.hidden = !s.label;
+  if (node.label !== s.label) label.innerHTML = node.label = s.label || "";
+  if (node.html !== s.html && !selecting(box)) {
+    const f = box.contains(document.activeElement) ? document.activeElement.dataset : null;
+    box.innerHTML = node.html = s.html;
+    if (f?.act) focusOn(box, f.act, f.id);
+    node.pending = s.body;
+    drawBody(node);
+  }
+  return node;
+}
+function putSections(el, sections) {
+  const wanted = sections.map(sectionNode);
+  wanted.forEach((n, i) => { if (el.children[i] !== n) el.insertBefore(n, el.children[i] || null); });
+  while (el.children.length > wanted.length) el.lastChild.remove();
 }
 
 let panelKey = null;
 function renderPanel(d) {
-  $("panel").hidden = !ui.panel;
+  const panel = $("panel");
+  panel.hidden = !ui.panel;
   $("columns").classList.toggle("open", !!ui.panel);
   if (!ui.panel) { panelKey = null; return; }
-  const p = panelParts(d), el = $("panel-body");
-  const key = JSON.stringify([ui.panel, ui.panel.kind === "agent" && ui.tab]);
-  const top = el.scrollTop, atBottom = el.scrollHeight - top - el.clientHeight < 8;
-  put("panel-head", p.head);
-  if (p.msgs?.length) putMsgs(el, p.msgs);
-  else { put("panel-body", p.body); shown.clear(); }
-  if (key !== panelKey) {
-    el.scrollTop = p.bottom ? el.scrollHeight : 0;
-    if (ui.panel.kind === "thread") el.querySelector(".msg.flagged")?.scrollIntoView({ block: "nearest" });
+  const key = JSON.stringify(ui.panel), fresh = key !== panelKey, el = $("panel-body");
+  const hadFocus = panel.contains(document.activeElement);
+  if (fresh) { ui.folded = false; nodes.clear(); el.replaceChildren(); }
+  panel.classList.toggle("folded", !!ui.folded);
+  $("columns").classList.toggle("folded", !!ui.folded);
+  const p = panelParts(d);
+  if (fresh || !selecting($("panel-head"))) put("panel-head", p.head);
+  putSections(el, p.sections);
+  if (fresh) {
+    el.scrollTop = 0;
+    // 카드가 여러 줄이면 패널이 화면 아래에서 열려 누른 반응이 없어 보인다
+    if (panel.getBoundingClientRect().top > innerHeight - 200) panel.scrollIntoView({ block: "nearest" });
+    if (p.flagged) el.querySelector(".msg.flagged")?.scrollIntoView({ block: "nearest" });
   }
-  else el.scrollTop = p.bottom && atBottom ? el.scrollHeight : top;
+  // 누른 줄이 사라지면 초점을 패널에 남긴다
+  if (hadFocus && !panel.contains(document.activeElement)) focusOn(panel, "close");
   panelKey = key;
 }
 
@@ -398,7 +452,7 @@ function render(last, conn, team) {
 
 const AgentTeamView = { limitHTML,
   ui, blocked, reasonText, shortTime, flags, limitItems, projectHTML, statsHTML, alertsHTML,
-  VIEWS, PANEL_TABS, panelParts, target, focusOn, render, $,
+  VIEWS, panelParts, target, focusOn, render, $,
 };
 
 if (typeof module !== "undefined") module.exports = AgentTeamView;

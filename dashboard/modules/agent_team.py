@@ -1,5 +1,6 @@
 """Agent Team discovery, parsing, and live state assembly."""
 
+import functools
 import os
 import re
 import subprocess
@@ -195,6 +196,20 @@ def parse_context(text):
     return {k: "\n".join(v).strip() for k, v in sections.items()}
 
 
+REMOTE_RE = re.compile(r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)([\w.-]+/[\w.-]+?)(?:\.git)?/?")
+
+
+@functools.lru_cache(maxsize=None)   # shortcut: 원격 주소가 바뀌면 대시보드를 다시 켜야 반영된다
+def repo_url(repo):
+    """origin이 GitHub일 때만 웹 주소, 모르면 None."""
+    try:
+        r = subprocess.run(["git", "-C", str(repo), "remote", "get-url", "origin"], capture_output=True, text=True, timeout=3)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    m = REMOTE_RE.fullmatch(r.stdout.strip()) if r.returncode == 0 else None
+    return f"https://github.com/{m.group(1)}" if m else None
+
+
 # ── tmux ─────────────────────────────────────────────────────────────────────
 
 def tmux(*args):
@@ -352,7 +367,7 @@ def snapshot(repo, team, maildir, usage, thread_id=None):
         })
 
     return {
-        "now": now, "team": team, "repo": str(repo), "maildir": str(maildir),
+        "now": now, "team": team, "repo": str(repo), "repo_url": repo_url(repo), "maildir": str(maildir),
         "tmux_ok": tmux("-V") is not None,
         "agents": out_agents,
         "threads": shown,

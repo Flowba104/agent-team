@@ -322,7 +322,7 @@ const ACTIONS = {
     ui.filter = id;
     if (thread) ui.panel = { kind: "thread", id: thread.id };
   },
-  tab: id => ui.tab = id,
+  fold: () => ui.folded = !ui.folded,
   raw: () => ui.raw = !ui.raw,
   thread: id => toggle("thread", id),
   mail: id => Report.current() === "live" ? openReportMail(id) : toggle("mail", id),

@@ -1,7 +1,7 @@
 // node dashboard/test_app.js  (DOM이 필요 없는 부분만 확인한다)
 const assert = require("assert");
 global.Rich = require("./render.js");
-const { ui, blocked, reasonText, shortTime, statsHTML, VIEWS, parseRoute, projectHref } = require("./app.js");
+const { panelParts, ui, blocked, reasonText, shortTime, statsHTML, VIEWS, parseRoute, projectHref } = require("./app.js");
 const Overview = require("./views/overview.js");
 
 assert.deepStrictEqual(parseRoute("#/p/alpha?view=mail&thread=MSG-0061"), {
@@ -56,6 +56,20 @@ assert.doesNotMatch(oldList, /class="summary|본문/);
 assert.match(oldList, /class="subject">제목</);
 assert.match(newList, /&lt;b&gt;새 제목[\s\S]*한 줄 &lt;img&gt;/);
 assert.doesNotMatch(newList, /<b>|<img|숨길 본문/);
+
+// 패널: 가장 최근 메일과 확인이 필요한 메일만 펼치고, 이슈는 저장소 주소를 알 때만 링크다
+const long = mail("MSG-0005", "main", ["code1"], { body: "#12 처리 <b>", replies: [mail("MSG-0006", "code1", ["main"], { depth: 1 }), mail("MSG-0007", "main", ["code1"], { depth: 1 })] });
+ui.panel = { kind: "thread", id: "MSG-0005" };
+const parts = extra => panelParts({ ...d, context: {}, threads: [long], ...extra });
+assert.deepStrictEqual(parts().sections.map(s => [s.key, !!s.open]), [["MSG-0005", false], ["MSG-0006", false], ["MSG-0007", true], ["details", false]]);
+assert.match(parts().sections.at(-1).html, /<span>#12<\/span>/);
+assert.match(parts({ repo_url: "https://github.com/a/b" }).sections.at(-1).html, /href="https:\/\/github.com\/a\/b\/issues\/12"/);
+assert.doesNotMatch(parts().head + parts().sections[0].html, /MSG-|<b>/);
+ui.panel = { kind: "agent", id: "code1" };
+const info = parts({ agents: [{ ...agent("code1", "claude"), tail: ["x"], session: "t/code1" }], usage: {} });
+assert.deepStrictEqual(info.sections.filter(s => !s.fold).map(s => s.key), ["jobs"]);
+assert(info.sections.filter(s => s.fold).every(s => !s.open));
+ui.panel = null;
 
 // 내부 식별자는 화면에 글자로 나오지 않는다 (data-id 같은 속성은 괜찮다)
 const text = html => html.replace(/<[^>]+>/g, " ");
