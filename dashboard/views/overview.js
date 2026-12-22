@@ -58,38 +58,84 @@ function reconcile(list, items, keyOf, htmlOf, emptyText) {
   if (focusedKey) [...list.children].find(row => row.dataset.key === focusedKey)?.querySelector("a")?.focus({ preventScroll: true });
 }
 
-function render(data, issueData, conn) {
-  const now = data?.now ? new Date(data.now * 1000).toLocaleTimeString("ko-KR", { hour12: false }) : "";
-  const status = conn.state === "loading" ? "불러오는 중" : conn.state === "ok" ? `${now} 갱신` : conn.state === "lost" ? "서버 연결 끊김 · 다시 연결 중" : `서버 오류 · ${conn.msg || "응답 없음"}`;
-  document.getElementById("overview-status").textContent = status;
-  const attention = data?.attention || [];
-  const threads = data?.threads || [];
-  const agents = data?.agents || [];
-  const repositories = issueData?.repositories || [];
-  const allIssues = issueRows(issueData);
-  const issues = allIssues.filter(row => row.kind === "issue");
-  const warnings = (data?.teams || []).filter(team => team.error).map(team => ({ team: team.team, error: team.error }));
+const teamAPI = () => typeof module !== "undefined" ? require("./agent-team.js") : globalThis.AgentTeamView;
+const toMs = v => typeof v === "number" ? v * 1000 : Date.parse(String(v ?? "").replace(" ", "T"));
 
-  const counts = { attention, threads, agents, issues };
-  for (const [key, items] of Object.entries(counts)) document.getElementById(`count-${key}`).textContent = items.length;
-  reconcile(document.getElementById("overview-attention"), attention, x => `${x.team}:${x.key ?? x.text}`,
-    x => `<a href="${linkFor({ ...x, kind: "attention" })}"><b>${esc(x.team)}</b><span>${esc(x.text)}</span></a>`,
-    conn.state === "loading" && !data ? "불러오는 중" : "직접 확인 항목이 없습니다.");
-  reconcile(document.getElementById("overview-threads"), threads, x => `${x.team}:${x.id}`,
-    x => `<a href="${linkFor({ ...x, kind: "thread" })}"><b>${esc(x.team)} · ${esc(x.to.join(", "))}</b><span>${esc(x.subject)}</span></a>`,
-    conn.state === "loading" && !data ? "불러오는 중" : "답장을 기다리는 요청이 없습니다.");
-  reconcile(document.getElementById("overview-agents"), agents, x => `${x.team}:${x.name}`,
-    x => `<a href="${linkFor({ kind: "agent", team: x.team, id: x.name })}"><b>${esc(x.team)} · ${esc(x.name)}</b><span>${esc(x.cli)} · ${esc(x.label)}</span></a>`,
-    conn.state === "loading" && !data ? "불러오는 중" : "사람의 확인을 기다리는 에이전트가 없습니다.");
-  reconcile(document.getElementById("overview-issues"), allIssues, x => x.kind === "issue" ? `${x.repo}:${x.number}` : `${x.repo}:error`,
-    x => x.kind === "error" ? `<span><b>${esc(x.teams.join(", ") || x.repo)}</b><span>GitHub 조회 실패 · ${esc(x.error)}</span></span>`
-      : `<a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer"><b>${esc(x.teams.join(", "))} · #${x.number}</b><span>${esc(x.title)}</span></a>`,
-    repositories.some(r => r.error) ? "GitHub 조회에 실패한 저장소가 있습니다." : issueData ? "결정이 필요한 열린 이슈가 없습니다." : "GitHub 확인 중");
-  reconcile(document.getElementById("overview-warnings"), warnings, x => x.team,
-    x => `<span><b>${esc(x.team)}</b> · ${esc(x.error)}</span>`, "");
+function waited(time, now) {
+  const min = Math.floor((now - toMs(time)) / 60000);
+  if (!(min >= 0)) return "";
+  return min < 60 ? `${min}분 대기` : min < 1440 ? `${Math.floor(min / 60)}시간 대기` : `${Math.floor(min / 1440)}일 대기`;
 }
 
-const OverviewView = { projectHref, linkFor, issueRows, render };
+// 사람의 확인이 필요한 것만 요청당 한 행. 답장 대기 스레드(data.threads)는 제목·시각을 빌려 오는 데만 쓴다.
+function attentionRows(data, issueData) {
+  const rows = new Map();
+  for (const x of data?.attention || []) {
+    const thread = (data.threads || []).find(t => t.team === x.team && t.id === (x.thread || x.id));
+    // threads는 답장 대기만 온다. 거기 없는 원 요청의 알림은 답장이 끝난 것. 답장 자체의 전달 실패·보류는 남긴다
+    if (x.thread && x.id === x.thread && !thread && !(data.teams || []).some(t => t.team === x.team && t.error)) continue;
+    const key = `${x.team}:${x.thread || x.id || x.text}`;
+    const reason = teamAPI().reasonText(String(x.text).replace(/^MSG-\d+:\s*/, ""));
+    const row = rows.get(key);
+    if (row) { if (!row.reasons.includes(reason)) row.reasons.push(reason); continue; }
+    rows.set(key, { key, project: x.team, who: "", type: "메일 확인", title: thread?.subject || "", reasons: [reason],
+      time: thread?.time, href: linkFor({ ...x, kind: "attention" }), action: "검토하기" });
+  }
+  for (const a of data?.agents || []) {
+    const key = `${a.team}:agent:${a.name}`;
+    rows.set(key, { key, project: a.team, who: `${a.name} · ${a.cli}`, type: "입력 대기", title: a.label, reasons: [],
+      href: linkFor({ kind: "agent", team: a.team, id: a.name }), action: "확인하기" });
+  }
+  for (const x of issueRows(issueData)) {
+    if (x.kind !== "issue") continue;
+    const key = `${x.repo}#${x.number}`;
+    rows.set(key, { key, project: x.teams.join(", "), who: `#${x.number}`, type: "결정 이슈", title: x.title, reasons: [],
+      href: x.url, external: true, action: "검토하기" });
+  }
+  return [...rows.values()];
+}
+
+function pickProjects(registry) {
+  const active = (registry?.projects || []).filter(p => !p.archived_at);
+  return { active, favorites: active.filter(p => p.favorite),
+    recent: active.filter(p => p.last_opened_at).sort((a, b) => toMs(b.last_opened_at) - toMs(a.last_opened_at)).slice(0, 5) };
+}
+
+const registeredHref = id => `#/projects/${encodeURIComponent(id)}`;
+const mark = p => globalThis.ProjectsView?.markHTML?.(p) ?? `<span class="project-mark" aria-hidden="true">${esc([...String(p.display_name)].slice(0, 2).join(""))}</span>`;
+
+function render(data, issueData, registry, conn) {
+  const now = data?.now ? data.now * 1000 : Date.now();
+  const status = conn.state === "loading" ? "불러오는 중" : conn.state === "ok" ? `${new Date(now).toLocaleTimeString("ko-KR", { hour12: false })} 갱신` : conn.state === "lost" ? "서버 연결 끊김 · 다시 연결 중" : `서버 오류 · ${conn.msg || "응답 없음"}`;
+  document.getElementById("overview-status").textContent = status;
+
+  // 읽지 못한 원본은 해결로 보지 않고 경고로 남긴다
+  const warnings = [
+    ...(data?.teams || []).filter(t => t.error).map(t => ({ name: t.team, error: t.error })),
+    ...issueRows(issueData).filter(x => x.kind === "error").map(x => ({ name: x.teams.join(", ") || x.repo, error: `GitHub 조회 실패 · ${x.error}` })),
+  ];
+  reconcile(document.getElementById("overview-warnings"), warnings, x => `${x.name}:${x.error}`,
+    x => `<span><b>${esc(x.name)}</b> · ${esc(x.error)}</span>`, "");
+
+  const rows = attentionRows(data, issueData);
+  document.getElementById("count-attention").textContent = rows.length;
+  reconcile(document.getElementById("home-attention"), rows, x => x.key,
+    x => `<div class="request-row"><div><div class="muted"><b>${esc(x.project)}</b> ${esc(x.who)} <span class="request-type">${x.type}</span> ${waited(x.time, now)}</div>
+      <p>${esc(x.title || x.reasons[0])}</p>${x.title ? `<small>${esc(x.reasons.join(" · "))}</small>` : ""}</div>
+      <a class="ui-action" href="${esc(x.href)}"${x.external ? ' target="_blank" rel="noopener noreferrer"' : ""} aria-label="${esc(`${x.project} ${x.title || x.reasons[0]} ${x.action}`)}">${x.action}</a></div>`,
+    !data ? (conn.state === "loading" ? "불러오는 중" : "확인 목록을 읽지 못했습니다.") : !issueData ? "GitHub 확인 중" : warnings.length ? "일부 원본을 읽지 못해 남은 항목이 있는지 알 수 없습니다." : "확인할 항목이 없습니다.");
+
+  const { favorites, recent } = pickProjects(registry);
+  const unread = !registry ? "불러오는 중" : registry.error ? "등록 목록을 읽지 못했습니다." : "";
+  reconcile(document.getElementById("home-favorites"), favorites, p => p.id,
+    p => `<a class="tile" href="${esc(registeredHref(p.id))}">${mark(p)}<span><b>${esc(p.display_name)}</b><small>${p.exists === false ? "폴더 없음" : p.teams?.length ? "에이전트 연결됨" : "로컬 프로젝트"}</small></span><span aria-label="즐겨찾기">★</span></a>`,
+    unread || "즐겨찾기한 프로젝트가 없습니다.");
+  reconcile(document.getElementById("home-recent"), recent, p => p.id,
+    p => `<a class="pick-row" href="${esc(registeredHref(p.id))}">${mark(p)}<span><b>${esc(p.display_name)}</b>${p.favorite ? ' <span aria-label="즐겨찾기">★</span>' : ""}</span><small>${esc(new Date(toMs(p.last_opened_at)).toLocaleString("ko-KR", { month: "long", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }))}</small></a>`,
+    unread || "최근에 연 프로젝트가 없습니다.");
+}
+
+const OverviewView = { projectHref, linkFor, issueRows, attentionRows, pickProjects, registeredHref, render };
 if (typeof module !== "undefined") module.exports = OverviewView;
 else globalThis.OverviewView = OverviewView;
 })();

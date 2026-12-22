@@ -17,7 +17,8 @@ function parseRoute(hash = (typeof location !== "undefined" ? location.hash : ""
     return { page: "project", team, view: ["mail", "graph", "log", "report"].includes(view) ? view : "mail",
       thread: params.get("thread"), agent: params.get("agent") };
   };
-  if (!raw || raw === "/" || raw === "/overview") return { page: "overview", team: null, view: "mail", thread: null, agent: null };
+  const shell = (page, id) => ({ page, team: null, view: "mail", thread: null, agent: null, ...(id ? { id } : {}) });
+  if (!raw || ["/", "/home", "/overview"].includes(raw)) return shell("home");
   if (raw.startsWith("team=")) {
     const team = new URLSearchParams(raw).get("team");
     return team ? project(team) : { page: "invalid", team: null, view: "mail", thread: null, agent: null };
@@ -25,7 +26,12 @@ function parseRoute(hash = (typeof location !== "undefined" ? location.hash : ""
   const split = raw.indexOf("?");
   const path = split < 0 ? raw : raw.slice(0, split);
   const query = split < 0 ? "" : raw.slice(split + 1);
-  if (path === "/settings") return { page: "settings", team: null, view: "mail", thread: null, agent: null };
+  if (["/projects", "/usage", "/archive", "/settings"].includes(path)) return shell(path.slice(1));
+  const registered = /^\/projects\/([^/]+)$/.exec(path);
+  if (registered) {
+    try { return shell("registered", decodeURIComponent(registered[1])); }
+    catch { return shell("invalid"); }
+  }
   const match = /^\/p\/([^/]+)$/.exec(path);
   if (match) {
     try { return project(decodeURIComponent(match[1]), query); }
@@ -39,13 +45,13 @@ let projectData = null, overviewData = null, settingsData = null, issuesData = n
 let conn = { state: "loading" }, timer, turn = 0;
 let projectList = [];
 let issueRequestedAt = 0, issueRequest = null;
-let navRequest = null;
+let registryData = null, registryTurn = 0;
+let usageData = null, usageRequestedAt = 0, usageRequest = null;
 let mailRequest = 0;
 let routePanelResolved = false;
 
-function syncProjects(projects, current) {
-  const list = $("nav-projects");
-  if (projects) projectList = projects;
+function syncTeams() {
+  const list = $("team-list");
   const existing = new Map([...list.children].map(row => [row.dataset.team, row]));
   const wanted = [];
   for (const p of projectList) {
@@ -59,8 +65,6 @@ function syncProjects(projects, current) {
     const href = Overview.projectHref(p.team);
     if (link.getAttribute("href") !== href) link.setAttribute("href", href);
     if (link.textContent !== p.team) link.textContent = p.team;
-    const active = current.page === "project" && current.team === p.team;
-    if (active) link.setAttribute("aria-current", "page"); else link.removeAttribute("aria-current");
     wanted.push(row);
     existing.delete(p.team);
   }
@@ -68,10 +72,35 @@ function syncProjects(projects, current) {
   wanted.forEach((row, i) => {
     if (list.children[i] !== row) list.insertBefore(row, list.children[i] || null);
   });
-  for (const [id, active] of [["nav-overview", current.page === "overview"], ["nav-settings", current.page === "settings"]]) {
-    const link = $(id);
-    if (active) link.setAttribute("aria-current", "page"); else link.removeAttribute("aria-current");
-  }
+}
+
+const PAGES = {
+  home: ["home", "홈"], invalid: ["home", "홈"], usage: ["usage-page", "사용량"], settings: ["settings", "설정"],
+  projects: ["projects-page", "프로젝트"], registered: ["projects-page", "프로젝트"], archive: ["projects-page", "보관함"],
+  project: ["detail", "프로젝트"],
+};
+
+function renderUsage(id, compact) {
+  const box = $(id);
+  if (!globalThis.UsageView) { box.textContent = "사용량 화면을 불러오지 못했습니다."; return; }
+  if (box.usageData === usageData) return;   // 3초 갱신마다 다시 그리지 않는다
+  box.usageData = usageData;
+  globalThis.UsageView.render(box, usageData, { compact });
+}
+
+function renderSearch() {
+  const query = $("search-input").value.trim().toLowerCase();
+  const list = $("search-results");
+  list.hidden = !query;
+  const found = Overview.pickProjects(registryData).active.filter(p => String(p.display_name).toLowerCase().includes(query));
+  list.replaceChildren(...(found.length ? found : [null]).map(p => {
+    const row = document.createElement("li"), el = document.createElement(p ? "a" : "span");
+    el.className = "pick-row";
+    el.textContent = p ? p.display_name : !registryData ? "불러오는 중" : registryData.error ? "등록 목록을 읽지 못했습니다." : "일치하는 등록 프로젝트가 없습니다.";
+    if (p) el.href = Overview.registeredHref(p.id);
+    row.append(el);
+    return row;
+  }));
 }
 
 function renderConnection() {
@@ -86,24 +115,32 @@ function renderConnection() {
 }
 
 function render() {
-  if (route.page === "project" && projectData && !projectList.some(p => p.team === projectData.team)) {
-    projectList = [...projectList, { team: projectData.team, repo: projectData.repo }];
-  }
+  const [main, name] = PAGES[route.page];
   document.body.classList.toggle("detail", route.page === "project");
-  $("home").hidden = route.page !== "overview" && route.page !== "invalid";
-  $("settings").hidden = route.page !== "settings";
-  $("detail").hidden = route.page !== "project";
-  syncProjects(null, route);
-  if (route.page === "project") {
-    $("settings").hidden = true;
-    View.render(projectData, conn, route.team);
-  } else {
-    document.title = route.page === "settings" ? "Settings · agentstudio." : "Overview · agentstudio.";
-    document.body.classList.toggle("stale", !!(overviewData || settingsData) && conn.state !== "ok");
-    renderConnection();
-    if (route.page === "settings") Settings.render(settingsData, conn);
-    else if (route.page === "invalid") Overview.render(null, issuesData, { state: "error", msg: "주소가 올바르지 않습니다." });
-    else Overview.render(overviewData, issuesData, conn);
+  for (const id of new Set(Object.values(PAGES).map(page => page[0]))) $(id).hidden = id !== main;
+  const nav = { home: "home", invalid: "home", registered: "projects", project: "projects" }[route.page] || route.page;
+  for (const key of ["home", "projects", "usage", "archive", "settings"]) {
+    const link = $(`nav-${key}`);
+    if (key === nav) link.setAttribute("aria-current", "page"); else link.removeAttribute("aria-current");
+  }
+  if (route.page === "project") { View.render(projectData, conn, route.team); return; }
+
+  document.title = `${name} · Control Center`;
+  document.body.classList.toggle("stale", !!(route.page === "settings" ? settingsData : overviewData) && conn.state !== "ok");
+  renderConnection();
+  if (route.page === "home") {
+    Overview.render(overviewData, issuesData, registryData, conn);
+    renderUsage("home-usage", true);
+  } else if (route.page === "invalid") {
+    Overview.render(null, issuesData, registryData, { state: "error", msg: "주소가 올바르지 않습니다." });
+  } else if (route.page === "usage") renderUsage("usage-view", false);
+  else if (route.page === "settings") Settings.render(settingsData, conn, registryData);
+  else {
+    $("teams-section").hidden = route.page !== "projects";
+    syncTeams();
+    if (globalThis.ProjectsView) {
+      globalThis.ProjectsView.render($("projects-view"), { page: route.page === "registered" ? "project" : route.page, id: route.id || null, registry: registryData, conn });
+    } else $("projects-view").textContent = "프로젝트 화면을 불러오지 못했습니다.";
   }
 }
 
@@ -119,28 +156,36 @@ function loadIssues() {
     .catch(() => { issuesData = { repositories: [{ repo: "", teams: [], issues: [], error: "GitHub 조회에 실패했습니다" }] }; })
     .finally(() => {
       issueRequest = null;
-      if (parseRoute().page === "overview") render();
+      if (parseRoute().page === "home") render();
     });
 }
 
-function primeProjects() {
-  if (navRequest) return navRequest;
-  navRequest = getJSON("/api/settings").then(data => {
-    if (data.projects) {
-      projectList = data.projects;
-      syncProjects(null, route);
-    }
-  }).catch(() => {}).finally(() => { navRequest = null; });
-  return navRequest;
+function loadRegistry() {
+  const mine = ++registryTurn;
+  getJSON("/api/registry").catch(() => null).then(data => {
+    if (mine !== registryTurn) return;
+    // 실패하면 예전 값을 버려 오류 화면이 되고, 그동안 화면에서 쓰기를 할 수 없다
+    registryData = data?.projects ? data : { error: data?.error || "서버 연결 끊김" };
+    if (route.page !== "project") { render(); renderSearch(); }
+  });
+}
+
+function loadUsage() {
+  if (usageRequest || Date.now() - usageRequestedAt < 60000) return;
+  usageRequestedAt = Date.now();
+  usageRequest = getJSON("/api/usage").catch(() => null).then(data => {
+    usageRequest = null;
+    usageData = data?.providers ? data : { providers: [], error: data?.error || "사용량 조회에 실패했습니다" };
+    if (route.page === "home" || route.page === "usage") render();
+  });
 }
 
 async function tick() {
   clearTimeout(timer);
   const mine = ++turn, hash = location.hash, current = parseRoute(hash);
   if (current.page === "invalid") { render(); return; }
-  if (current.page === "settings") {
-    conn = { state: "loading" };
-    render();
+  if (current.page !== "home" && current.page !== "project") {
+    if (current.page === "usage") loadUsage();
     let data = null;
     try { data = await getJSON("/api/settings"); } catch { /* connection state below */ }
     if (mine !== turn || hash !== location.hash) return;
@@ -149,6 +194,7 @@ async function tick() {
     else if (data.error) conn = { state: "error", msg: data.error };
     else { conn = { state: "ok" }; projectList = data.projects; }
     render();
+    timer = setTimeout(() => { loadRegistry(); tick(); }, current.page === "usage" ? 60000 : 30000);
     return;
   }
 
@@ -180,11 +226,11 @@ async function tick() {
     else { overviewData = data; projectList = data.teams; }
   }
   render();
-  if (current.page === "overview") loadIssues();
+  if (current.page === "home") { loadIssues(); loadUsage(); if (registryData?.error) loadRegistry(); }
   timer = setTimeout(tick, 3000);
 }
 
-function navigate() {
+function navigate(event) {
   Report.reset();
   mailRequest++;
   route = parseRoute();
@@ -192,15 +238,19 @@ function navigate() {
   turn++;
   conn = { state: "loading" };
   projectData = null;
-  if (route.page === "settings") settingsData = null;
   ui.view = route.view;
   ui.filter = "all";
   ui.panel = route.thread ? { kind: "thread", id: route.thread } : route.agent ? { kind: "agent", id: route.agent } : null;
-  $("app-shell").classList.remove("nav-open");
-  $("nav-toggle").setAttribute("aria-expanded", "false");
+  $("search-input").value = "";
+  $("search-results").hidden = true;
   render();
+  // 링크로 화면을 바꿔 초점 둘 곳이 사라졌을 때만 main으로 옮긴다. 첫 로드, 입력 중, 열린 창은 건드리지 않는다
+  const active = document.activeElement;
+  if (event && !document.querySelector("dialog[open]") && (!active || active === document.body || active.closest("[hidden]"))) {
+    $(PAGES[route.page][0]).focus({ preventScroll: true });
+  }
   window.scrollTo(0, 0);
-  if (route.page === "project") primeProjects();
+  if (route.page !== "project") loadRegistry();
   tick();
 }
 
@@ -293,12 +343,6 @@ if (typeof module !== "undefined") {
     render();
   });
   document.addEventListener("keydown", e => {
-    if (e.key === "Escape" && $("app-shell").classList.contains("nav-open")) {
-      $("app-shell").classList.remove("nav-open");
-      $("nav-toggle").setAttribute("aria-expanded", "false");
-      $("nav-toggle").focus({ preventScroll: true });
-      return;
-    }
     if (e.key === "Escape" && route.page === "project" && ui.panel) closePanel();
     if ((e.key === "Enter" || e.key === " ") && e.target instanceof SVGElement && e.target.dataset.act) {
       e.preventDefault();
@@ -307,16 +351,19 @@ if (typeof module !== "undefined") {
   });
   $("skip-link").addEventListener("click", e => {
     e.preventDefault();
-    const main = route.page === "project" ? $("detail") : route.page === "settings" ? $("settings") : $("home");
+    const main = $(PAGES[route.page][0]);
     main.focus({ preventScroll: true });
   });
   window.addEventListener("hashchange", navigate);
-  $("nav-toggle").addEventListener("click", () => {
-    const open = $("app-shell").classList.toggle("nav-open");
-    $("nav-toggle").setAttribute("aria-expanded", String(open));
-    if (open) $("sidebar").querySelector("a.nav-item")?.focus({ preventScroll: true });
-    else $("nav-toggle").focus({ preventScroll: true });
+  document.addEventListener("registry:changed", loadRegistry);
+  $("add-project").addEventListener("click", e => globalThis.ProjectsView?.openAdd(e.currentTarget));
+  $("search-input").addEventListener("input", renderSearch);
+  $("search").addEventListener("keydown", e => {
+    if (e.key === "Escape") { $("search-input").value = ""; renderSearch(); $("search-input").focus(); }
+    if (e.key === "Enter" && e.target === $("search-input")) $("search-results").querySelector("a")?.click();
   });
+  $("search").addEventListener("focusout", e => { if (!$("search").contains(e.relatedTarget)) $("search-results").hidden = true; });
+  $("search-input").addEventListener("focus", renderSearch);
   const bar = $("resizer");
   bar.addEventListener("pointerdown", e => { e.preventDefault(); bar.focus(); bar.setPointerCapture(e.pointerId); });
   bar.addEventListener("pointermove", e => {
