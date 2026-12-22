@@ -18,7 +18,7 @@ function linkFor(item) {
 function issueRows(issueData) {
   const repositories = issueData?.repositories || [];
   const issues = repositories.flatMap(r => r.issues.map(issue => ({ kind: "issue", ...issue, team: r.teams[0], teams: r.teams, repo: r.repo })));
-  const errors = repositories.filter(r => r.error && r.status !== "not_connected").map(r => ({ kind: "error", repo: r.repo, teams: r.teams, error: r.error }));
+  const errors = repositories.filter(r => r.error).map(r => ({ kind: "error", repo: r.repo, teams: r.teams, error: r.error }));
   return [...issues, ...errors];
 }
 
@@ -117,9 +117,7 @@ const mark = p => globalThis.ProjectsView?.markHTML?.(p) ?? `<span class="projec
 
 function render(data, issueData, registry, conn) {
   const now = data?.now ? data.now * 1000 : Date.now();
-  const disconnected = (issueData?.repositories || []).filter(r => r.status === "not_connected").flatMap(r => r.teams).join(", ");
-  const status = (conn.state === "loading" ? "불러오는 중" : conn.state === "ok" ? `${new Date(now).toLocaleTimeString("ko-KR", { hour12: false })} 갱신` : conn.state === "lost" ? "서버 연결 끊김 · 다시 연결 중" : `서버 오류 · ${conn.msg || "응답 없음"}`)
-    + (disconnected && ` · GitHub 미연결: ${disconnected}`);
+  const status = (conn.state === "loading" ? "불러오는 중" : conn.state === "ok" ? `${new Date(now).toLocaleTimeString("ko-KR", { hour12: false })} 갱신` : conn.state === "lost" ? "서버 연결 끊김 · 다시 연결 중" : `서버 오류 · ${conn.msg || "응답 없음"}`);
   document.getElementById("overview-status").textContent = status;
 
   // 읽지 못한 원본은 해결로 보지 않고 경고로 남긴다

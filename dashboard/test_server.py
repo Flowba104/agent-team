@@ -190,13 +190,13 @@ def remote_result(stdout="", returncode=0, stderr="", gh_stderr=""):
         return subprocess.CompletedProcess(argv, returncode, stdout, stderr)
     return run
 no_remote = repo_module.issue_status(Path("/tmp/registered"), run=remote_result())
-assert no_remote["status"] == "not_connected" and no_remote["issues"] == [] and no_remote["error"] is None
+assert no_remote["status"] == "no_remote" and no_remote["issues"] == [] and no_remote["error"] is None
 assert remote_calls[-1][0] == ["git", "remote", "-v"] and remote_calls[-1][1]["env"]["LC_ALL"] == "C"
 non_github = repo_module.issue_status(Path("/tmp/registered"), run=remote_result(
     "origin\thttps://example.com/acme/demo.git (fetch)\n", gh_stderr="none of the git remotes configured for this repository point to a known GitHub host"))
 assert non_github["status"] == "not_connected" and non_github["error"] is None
 remote_failure = repo_module.issue_status(Path("/tmp/registered"), run=remote_result(returncode=128, stderr="fatal: not a git repository"))
-assert remote_failure["status"] == "not_connected" and remote_failure["error"] is None
+assert remote_failure["status"] == "no_repo" and remote_failure["error"] is None
 remote_error = repo_module.issue_status(Path("/tmp/registered"), run=remote_result(returncode=128, stderr="fatal: detected dubious ownership"))
 assert remote_error["status"] == "error" and remote_error["error"]
 github = repo_module.issue_status(Path("/tmp/registered"), run=remote_result("origin\tgit@work-alias:acme/demo.git (fetch)\n"))
@@ -208,6 +208,28 @@ def gh_missing(argv, **kwargs):
     raise FileNotFoundError()
 gh_missing = repo_module.issue_status(Path("/tmp/registered"), run=gh_missing)
 assert gh_missing["status"] == "error" and gh_missing["error"]
+
+# 저장소 없음, 로컬만, 원격 있음, 실제 오류를 서로 다른 값으로 나눈다 (진짜 git, 임시 폴더)
+with tempfile.TemporaryDirectory() as tmp:
+    where = Path(tmp)
+    def git(*argv):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *argv], cwd=where, check=True, capture_output=True)
+    assert repo_module.git_info(where) == {"status": "no_repo"}
+    assert repo_module.commit_activity(where) == {"items": [], "error": None, "status": "no_repo"}
+    git("init", "-b", "work")
+    assert repo_module.git_info(where) == {"status": "no_remote", "branch": "work", "changed": 0, "last_commit": None}
+    assert repo_module.commit_activity(where)["error"] is None   # 아직 커밋이 없는 것은 오류가 아니다
+    (where / "a").write_text("1")
+    git("add", "a")
+    git("commit", "-m", "첫 커밋")
+    (where / "a").write_text("2")
+    (where / "b").write_text("1")
+    local = repo_module.git_info(where)
+    assert (local["branch"], local["changed"], local["last_commit"]["subject"]) == ("work", 2, "첫 커밋")
+    git("remote", "add", "origin", "https://github.com/acme/demo.git")
+    assert repo_module.git_info(where) == {"status": "connected"}
+    (where / ".git/config").write_text("[broken")
+    assert repo_module.git_info(where) == {"status": "error"} and repo_module.commit_activity(where)["error"]
 
 assert server.static_file("/") == server.HERE / "index.html"
 assert server.static_file("/views/overview.js") == server.HERE / "views/overview.js"

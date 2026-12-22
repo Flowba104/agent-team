@@ -185,8 +185,9 @@ def build(agent_team, team_info, repo_sources=None, now=None):
                            "ref": f"commit:{commit['hash']}"})
 
     issues_src = repo_sources.get("issues") or {"issues": [], "error": "GitHub 이슈를 읽지 못했습니다"}
-    if issues_src.get("status") == "not_connected":   # 오류는 아니지만 0개로 세면 안 된다
-        issues_src = {**issues_src, "error": "GitHub 미연결"}
+    # 저장소나 원격이 없는 것은 오류가 아니지만 0개로 세면 안 된다
+    no_issues = issues_src.get("status") in ("no_repo", "no_remote", "not_connected")
+    no_commits = commits_src.get("status") == "no_repo"
     issues = issues_src.get("issues") or []
     issue_rows, issue_refs = [], []
     for issue in issues:
@@ -220,7 +221,7 @@ def build(agent_team, team_info, repo_sources=None, now=None):
     # 조회 한도에 걸렸으면 가장 오래된 커밋의 날까지는 다 읽지 못했다. 0으로 적지 않는다
     unread = min(daily_commits, default="") if commits_src.get("truncated") else ""
     activity_series = [{"name": "메일", "unit": "건", "data": [daily_mail[day] for day in days]}]
-    if commits_src.get("error") is None:
+    if commits_src.get("error") is None and not no_commits:
         activity_series.append({"name": "커밋", "unit": "건", "data": [None if day <= unread else daily_commits[day] for day in days]})
 
     edge_refs = defaultdict(list)
@@ -234,12 +235,12 @@ def build(agent_team, team_info, repo_sources=None, now=None):
              "edges": [{"from": source, "to": target, "label": f"{len(refs)}건", "weight": len(refs), "refs": refs}
                        for (source, target), refs in edge_refs.items()]}
 
-    issue_available = issues_src.get("error") is None
+    issue_available = issues_src.get("error") is None and not no_issues
     issue_dataset = {"kind": "table", "available": issue_available,
                      "columns": [{"key": "num", "label": "이슈"}, {"key": "title", "label": "제목"}, {"key": "state", "label": "상태"}],
                      "rows": issue_rows, "row_refs": issue_refs}
     if not issue_available:
-        issue_dataset["reason"] = str(issues_src["error"])[:240]
+        issue_dataset["reason"] = str(issues_src["error"] or "GitHub 저장소 없음")[:240]
 
     metric_values = {"total_mail_count": {"value": len(msgs), "unit": "건", "refs": []}}
     if relay_available:
@@ -286,10 +287,10 @@ def build(agent_team, team_info, repo_sources=None, now=None):
                               "count": len(relay_items) if relay_available else None},
                     "needs_attn": {"state": "available" if attn_available else "unavailable",
                                    "count": len(attn_lines) if attn_available else None},
-                    "commits": {"state": "available" if commits_src.get("error") is None else "unavailable",
-                                "count": len(commits) if commits_src.get("error") is None else None,
+                    "commits": {"state": "none" if no_commits else "available" if commits_src.get("error") is None else "unavailable",
+                                "count": len(commits) if commits_src.get("error") is None and not no_commits else None,
                                 "error": commits_src.get("error")},
-                    "issues": {"state": "available" if issue_available else "unavailable",
+                    "issues": {"state": "none" if no_issues else "available" if issue_available else "unavailable",
                                "count": len(issues) if issue_available else None, "error": issues_src.get("error")}}
     return {"team": team, "repo": str(repo), "datasets": datasets, "mails": by_id,
             "agents": configured, "availability": availability,

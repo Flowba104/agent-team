@@ -311,7 +311,7 @@ def make_handler(live, issue_cache=None, repo_reader=None, issue_status_reader=N
                 if team is None:
                     return self.send_json(404, {"error": f"없는 팀입니다: {name}"})
                 try:
-                    data = snapshot(*team, thread_id=query.get("thread", [None])[0])
+                    data = {**snapshot(*team, thread_id=query.get("thread", [None])[0]), "git": repo_module.cached_git_info(team[0])}
                 except Exception as e:
                     return self.send_json(500, {"error": repr(e)})
                 self.send_json(200, data)

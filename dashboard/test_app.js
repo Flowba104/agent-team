@@ -21,13 +21,17 @@ assert.deepStrictEqual(Overview.issueRows({ repositories: [
   { repo: "/two", teams: ["beta"], issues: [], error: "gh 권한 없음" },
 ] }).map(x => x.kind), ["issue", "error"]);
 assert.deepStrictEqual(Overview.issueRows({ repositories: [
-  { repo: "/local", teams: ["local"], issues: [], error: null, status: "not_connected" },
+  { repo: "/local", teams: ["local"], issues: [], error: null, status: "no_repo" },
   { repo: "/broken", teams: ["broken"], issues: [], error: "gh 권한 없음", status: "error" },
 ] }).map(x => x.kind), ["error"]);
 
 const mail = (id, from, to, o = {}) => ({ id, from, to, subject: "제목", body: "본문", time: "2026-12-20 10:00", last: "2026-12-20 10:00",
   ts: 1000, attn: [], delivery: [], replies: [], missing: to, status: "open", ...o });
 const depth = "depth=2 (1회 왕복 초과, 자동 배달 안 함)";
+const head = git => require("./views/agent-team.js").headHTML({ team: "t", repo: "/r", now: 1000, git });
+for (const status of ["no_repo", "connected", "not_connected"]) assert.doesNotMatch(head({ status }), /class="git/);
+assert.match(head({ status: "no_remote", branch: "<b>", changed: 2, last_commit: { subject: "고침", time: "1970-01-01T00:10:00Z" } }), /브랜치 &lt;b&gt; · 최근 커밋 고침 \(.+\) · 바뀐 파일 2개/);
+assert.match(head({ status: "error" }), /Git 정보를 읽지 못했습니다/);
 const threads = [
   mail("MSG-0001", "main", ["code1", "code2"], { attn: ["=t/code2:에게 tmux send-keys 타임아웃 (자동 배달 실패)"], delivery: [{ to: "code1", state: "sent", time: "2026-12-20 10:00:01" }, { to: "code2", state: "failed", time: "2026-12-20 10:00:02" }] }),
   mail("MSG-0002", "main", ["code3"], { status: "done", missing: [], attn: ["=t/code3:에게"], replies: [mail("MSG-0003", "code3", ["main"], { depth: 1, attn: [depth] })] }),

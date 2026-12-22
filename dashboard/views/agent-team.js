@@ -95,8 +95,18 @@ function projectHTML(p) {
       ${p.limited ? `<span>한도 소진 ${p.limited}명</span>` : ""}`}</div></a>`;
 }
 
+// 저장소가 없거나 원격까지 연결됐으면 줄을 만들지 않는다. 원격이 없을 때만 로컬 정보를 보인다
+function gitLine(git, now) {
+  if (git?.status === "error") return '<small class="git b-attn">Git 정보를 읽지 못했습니다</small>';
+  if (git?.status !== "no_remote") return "";
+  const last = git.last_commit;
+  return `<small class="git">${[git.branch ? `브랜치 ${esc(git.branch)}` : "브랜치 없음",
+    last ? `최근 커밋 ${esc(last.subject)} (${esc(ago(Date.parse(last.time) / 1000, now))})` : "커밋 없음",
+    `바뀐 파일 ${git.changed}개`].join(" · ")}</small>`;
+}
+
 function headHTML(d) {
-  return `<div class="clip"><a class="crumb" href="#/overview">${icon("left")}프로젝트</a><div class="line">${symbol(d.team)}<h1 class="clip">${esc(d.team)}</h1></div><small>${esc(d.repo)}</small></div>`;
+  return `<div class="clip"><a class="crumb" href="#/overview">${icon("left")}프로젝트</a><div class="line">${symbol(d.team)}<h1 class="clip">${esc(d.team)}</h1></div><small>${esc(d.repo)}</small>${gitLine(d.git, d.now)}</div>`;
 }
 
 // CLI 하나가 한 줄. 80%를 넘으면 그 한도를 같이 쓰는 에이전트로 바로 갈 수 있게 한다.
@@ -451,7 +461,7 @@ function render(last, conn, team) {
 }
 
 const AgentTeamView = { limitHTML,
-  ui, blocked, reasonText, shortTime, flags, limitItems, projectHTML, statsHTML, alertsHTML,
+  ui, blocked, reasonText, shortTime, flags, limitItems, projectHTML, statsHTML, alertsHTML, headHTML,
   VIEWS, panelParts, target, focusOn, render, $,
 };
 

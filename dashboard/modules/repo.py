@@ -1,5 +1,6 @@
 """Read-only GitHub and git queries used by Control Center views and reports."""
 
+import functools
 import json
 import os
 import re
@@ -13,17 +14,54 @@ from urllib.parse import urlsplit
 COMMIT_LIMIT = 1000
 
 
-def _github_remote(repo, timeout, run):
-    """Return whether gh has a configured remote to inspect."""
-    argv = ["git", "remote", "-v"]
+# 메시지를 읽어 구분하므로 영어로 고정하고, 다른 git 작업의 잠금과 부딪히지 않게 한다
+GIT_ENV = {"LC_ALL": "C", "GIT_OPTIONAL_LOCKS": "0"}
+
+
+def _git(repo, argv, timeout, run):
+    """(상태, 출력). 상태는 ok, no_repo(git 저장소가 아님), error."""
     try:
-        reply = run(argv, cwd=str(Path(repo).resolve()), timeout=timeout, text=True, capture_output=True,
-                    env={**os.environ, "LC_ALL": "C"})
+        reply = run(["git", *argv], cwd=str(Path(repo).resolve()), timeout=timeout, text=True, capture_output=True,
+                    env={**os.environ, **GIT_ENV})
     except (OSError, subprocess.TimeoutExpired):
-        return "error"
+        return "error", ""
     if reply.returncode:
-        return "not_connected" if "not a git repository" in (reply.stderr or "").lower() else "error"
-    return "connected" if (reply.stdout or "").strip() else "not_connected"
+        err = (reply.stderr or "").lower()
+        return ("no_repo" if "not a git repository" in err else "empty" if "does not have any commits yet" in err else "error"), ""
+    return "ok", reply.stdout or ""
+
+
+def _github_remote(repo, timeout, run):
+    """connected, no_remote, no_repo, error. 원격이 GitHub인지는 gh가 정한다."""
+    status, out = _git(repo, ["remote", "-v"], timeout, run)
+    return status if status != "ok" else "connected" if out.strip() else "no_remote"
+
+
+def git_info(repo, timeout=5, run=subprocess.run):
+    """팀 상세의 Git 줄. 원격이 없을 때만 로컬 정보를 더 읽는다."""
+    status = _github_remote(repo, timeout, run)
+    if status != "no_remote":
+        return {"status": status}
+    state, out = _git(repo, ["status", "--porcelain=v2", "--branch"], timeout, run)
+    logged, last = _git(repo, ["log", "-1", "--format=%h%x09%cI%x09%s"], timeout, run)
+    if state != "ok" or logged not in ("ok", "empty"):
+        return {"status": "error"}
+    lines = out.splitlines()
+    branch = next((x.removeprefix("# branch.head ") for x in lines if x.startswith("# branch.head ")), None)
+    commit = last.strip().split("\t", 2)
+    return {"status": status, "branch": None if branch == "(detached)" else branch,
+            "changed": sum(not x.startswith("#") for x in lines),
+            "last_commit": dict(zip(("hash", "time", "subject"), commit)) if len(commit) == 3 else None}
+
+
+@functools.lru_cache(maxsize=64)
+def _git_info_at(repo, _slot):
+    return git_info(repo)
+
+
+def cached_git_info(repo):
+    """화면은 3초마다 묻지만 git은 30초에 한 번만 부른다."""
+    return _git_info_at(str(repo), int(time.monotonic() // 30))
 
 
 def _remote_unavailable(reply):
@@ -106,20 +144,18 @@ class IssueCache:
 
 def commit_activity(repo, timeout=8, run=subprocess.run):
     """Read a bounded commit history from a registered repository with fixed argv."""
-    argv = ["git", "log", f"-{COMMIT_LIMIT}", "--format=%H%x09%cI%x09%s"]
-    try:
-        reply = run(argv, cwd=str(Path(repo).resolve()), timeout=timeout, text=True, capture_output=True)
-    except (OSError, subprocess.TimeoutExpired):
-        return {"items": [], "error": "git 저장소 조회에 실패했거나 제한 시간을 넘었습니다"}
-    if reply.returncode:
-        return {"items": [], "error": "git log 조회에 실패했습니다"}
+    status, out = _git(repo, ["log", f"-{COMMIT_LIMIT}", "--format=%H%x09%cI%x09%s"], timeout, run)
+    if status == "error":
+        return {"items": [], "error": "git 기록 조회에 실패했거나 제한 시간을 넘었습니다", "status": status}
+    if status == "no_repo":
+        return {"items": [], "error": None, "status": status}
     items = []
-    for line in (reply.stdout or "").splitlines()[:COMMIT_LIMIT]:
+    for line in out.splitlines()[:COMMIT_LIMIT]:
         parts = line.split("\t", 2)
         if len(parts) != 3 or not re.fullmatch(r"[0-9a-fA-F]{7,40}", parts[0]) or len(parts[1]) > 40:
             continue
         items.append({"hash": parts[0], "time": parts[1], "subject": parts[2][:240]})
-    return {"items": items, "error": None, "truncated": len(items) >= COMMIT_LIMIT}
+    return {"items": items, "error": None, "status": "ok", "truncated": len(items) >= COMMIT_LIMIT}
 
 
 def issue_status(repo, timeout=8, run=subprocess.run):

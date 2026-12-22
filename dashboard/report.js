@@ -765,7 +765,7 @@ const Report = (() => {
           }
         }
         const missing = [availability.commits?.state === "unavailable" ? "저장소 기록 조회 불가" : "",
-          availability.issues?.state === "unavailable" ? (availability.issues.error === "GitHub 미연결" ? "GitHub 미연결" : "GitHub 이슈 조회 불가") : ""].filter(Boolean);
+          availability.issues?.state === "unavailable" ? "GitHub 이슈 조회 불가" : ""].filter(Boolean);
         status.textContent = rendered.length
           ? `계산 블록 ${rendered.length}개 표시${missing.length ? ` · ${missing.join(" · ")}` : ""}`
           : "표시할 계산 데이터가 없습니다.";
