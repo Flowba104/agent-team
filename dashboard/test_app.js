@@ -60,4 +60,18 @@ assert.match(Projects.detailHTML({ ...evil, archived_at: 1 }), /data-do="restore
 const reg = { projects: [], scan_roots: [], create_root: "/p" };
 assert.doesNotMatch(Projects.dialogHTML(reg, { mode: "create", values: {} }), /data-do="create"/);
 assert.match(Projects.dialogHTML(reg, { mode: "create", values: {}, preview: { path: "/p/new", display_name: "new" } }), /\/p\/new<\/code>[\s\S]*data-do="create"/);
+// 사용량: 오래된 값·백오프·초기화 지난 창을 현재 값처럼 쓰지 않는다 (DOM은 글자만 모으는 흉내)
+const node = () => ({ kids: [], style: {}, textContent: "", append(...x) { this.kids.push(...x); }, setAttribute() {}, replaceChildren() { this.kids = []; } });
+const words = n => typeof n === "string" ? n : n.textContent + n.kids.map(words).join("") + (n.textContent ? "" : "\n");
+global.document = { createElement: node };
+const box = node(), soon = Date.now() / 1000 + 3600;
+require("./views/usage.js").render(box, { providers: [
+  { id: "claude", status: "stale", error: "조회 제한 중", observed_at: 1000, retry_at: soon,
+    windows: [{ label: "5시간", pct: 38, resets: 1000 }, { label: "7일", pct: 21, resets: soon }],
+    token_usage: { status: "available", entries: [{ repo_name: "r", total_tokens: 5, updated_at: 1000 }] } },
+  { id: "codex", status: "backoff", retry_at: soon, windows: [], token_usage: { status: "no_data", entries: [] } },
+] }, { compact: true });
+delete global.document;
+for (const part of [/조회 제한 중 · 아래 한도는 이전 값\(.*조회\) · .*이후 다시 조회/, /5시간[^%]*현재 사용률 확인 불가[^%]*초기화 지남 · 지난 값 38%/,
+  /7일\s*· 이전 값 21%/, /로컬 로그\(r\) · 누적 5 토큰 · .*갱신/, /조회 제한 중 · 한도 확인 불가/, /계정 한도 창 확인 불가/]) assert.match(words(box), part);
 console.log("ok");

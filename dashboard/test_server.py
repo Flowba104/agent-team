@@ -191,6 +191,9 @@ with tempfile.TemporaryDirectory() as tmp:
         assert len(calls) == 7 and got["stale"] and got["at"] == 11400 and got["retry_at"] == 11820, got
         at(11819)
         assert len(calls) == 7
+        stale, = [x for x in limit_module.control_center_usage([("/r", "t", None, type("U", (), {"mod": mods[0], "get_local": lambda self: {"tokens": {}}})())])["providers"] if x["id"] == "claude"]
+        assert (stale["status"], stale["error"], stale["observed_at"], stale["retry_at"]) == ("stale", "조회 제한 중", 11400, 11820), stale
+        assert len(calls) == 7
         reply[0] = urllib.error.URLError("down")
         assert at(11820)["retry_at"] == 11820 + 1200 and len(calls) == 8   # 백오프는 Retry-After와 따로 늘어난다
 

@@ -29,25 +29,34 @@ const UsageView = (() => {
     return date.toLocaleString("ko-KR", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
   }
 
+  // 첫 줄은 항상 계정 한도의 상태다. 토큰(로컬 로그)은 아래에 따로 적는다
   function stateLabel(provider) {
     const retry = timeLabel(provider.retry_at);
     const observed = timeLabel(provider.observed_at);
+    const next = retry ? ` · ${retry} 이후 다시 조회` : "";
     switch (provider.status) {
-      case "connected": return observed ? `연결됨 · 한도 조회 ${observed}` : "연결됨";
-      case "stale": return `이전 조회값${observed ? ` · 조회 ${observed}` : ""}${retry ? ` · 재시도 ${retry}` : ""}`;
-      case "backoff": return `재시도 대기${retry ? ` · ${retry}` : ""}`;
+      case "connected": return observed ? `연결됨 · 계정 한도 조회 ${observed}` : "연결됨 · 계정 한도 조회 시각 확인 불가";
+      case "stale": return `${provider.error === "조회 제한 중" ? "조회 제한 중" : "조회 실패"} · 아래 한도는 이전 값(${observed ? `${observed} 조회` : "조회 시각 확인 불가"})${next}`;
+      case "backoff": return `조회 제한 중 · 한도 확인 불가${next}`;
       case "not_connected": return "미연결";
-      case "unavailable": return "조회 불가";
+      case "unavailable": return `계정 한도 조회 실패 · 한도 확인 불가${next}`;
       case "pending": return "한도를 조회할 팀 없음";   // 조회는 요청 안에서 끝나므로 읽을 팀이 없을 때만 온다
       default: return "조회 상태 확인 불가";
     }
   }
 
-  function windowRow(windowInfo) {
+  function windowRow(windowInfo, stale) {
     const row = el("li");
     row.append(el("strong", null, windowInfo.label));
-    row.append(el("span", null, ` · ${integer.format(windowInfo.pct)}%`));
     const reset = timeLabel(windowInfo.resets);
+    const pct = `${integer.format(windowInfo.pct)}%`;
+    // 초기화가 지난 값은 지금 사용률이 아니다. 막대를 그리지 않는다
+    if (reset && windowInfo.resets * 1000 <= Date.now()) {
+      row.append(el("span", null, " · 현재 사용률 확인 불가"));
+      row.append(el("span", "muted", ` · ${reset} 초기화 지남 · 지난 값 ${pct}`));
+      return row;
+    }
+    row.append(el("span", null, ` · ${stale ? "이전 값 " : ""}${pct}`));
     if (reset) row.append(el("span", "muted", ` · ${reset} 초기화`));
     // 팀 상세의 한도 막대와 같은 모양과 기준. 숫자를 옆에 쓰므로 막대는 읽어 주지 않는다
     const bar = el("div", "bar"), fill = el("i", windowInfo.pct >= 100 ? "full" : windowInfo.pct >= 80 ? "warn" : "");
@@ -96,19 +105,26 @@ const UsageView = (() => {
     const windows = Array.isArray(provider.windows) ? provider.windows.filter(value => value && typeof value.label === "string"
       && value.label && finite(value.pct)) : [];
     const windowList = el("ul", "rows");
-    if (windows.length) windows.forEach(value => windowList.append(windowRow(value)));
-    else windowList.append(el("li", "muted", "조회된 한도 창 정보 없음"));
+    if (windows.length) windows.forEach(value => windowList.append(windowRow(value, provider.status === "stale")));
+    else windowList.append(el("li", "muted", "계정 한도 창 확인 불가"));
     tile.append(windowList);
 
     const tokenUsage = provider.token_usage && typeof provider.token_usage === "object" ? provider.token_usage : {};
     if (tokenUsage.status === "unverified") return tile;
     const entries = Array.isArray(tokenUsage.entries) ? tokenUsage.entries.filter(value => value && typeof value === "object") : [];
     if (compact) {
-      if (tokenUsage.status === "unavailable") tile.append(el("p", "muted", "로컬 로그 조회 불가"));
-      else if (entries.length && finite(entries[0].total_tokens)) {
-        tile.append(el("p", "muted", `로컬 로그 · 누적 ${integer.format(entries[0].total_tokens)} 토큰`));
-      } else if (entries.length) tile.append(el("p", "muted", "로컬 로그 · 누적 합계 미확인"));
-      else tile.append(el("p", "muted", "로컬 로그 기록 없음"));
+      // 홈은 한 줄. 첫 저장소의 값이라는 것과 로그 시각을 같이 적는다
+      const first = entries[0];
+      let line = "로컬 로그 기록 없음";
+      if (tokenUsage.status === "unavailable") line = "로컬 로그 조회 불가";
+      else if (first) {
+        const updated = timeLabel(first.updated_at);
+        line = [`로컬 로그(${first.repo_name || "저장소"}${entries.length > 1 ? ` 외 ${entries.length - 1}곳 제외` : ""})`,
+          finite(first.total_tokens) ? `누적 ${integer.format(first.total_tokens)} 토큰` : "누적 합계 확인 불가",
+          updated ? `${updated} 갱신` : "갱신 시각 확인 불가"].join(" · ");
+      }
+      if (tokenUsage.status === "partial") line += " · 일부 조회 불가";
+      tile.append(el("p", "muted", line));
       return tile;
     }
     if (typeof tokenUsage.source === "string" && tokenUsage.source) {
@@ -125,9 +141,8 @@ const UsageView = (() => {
       tile.append(el("p", "muted", "최근 갱신된 세션 로그 없음"));
       return tile;
     }
-    const shown = compact ? entries.slice(0, 1) : entries;
     const tokenList = el("ul", "rows");
-    shown.forEach(entry => tokenList.append(tokenRow(entry, provider.id)));
+    entries.forEach(entry => tokenList.append(tokenRow(entry, provider.id)));
     tile.append(tokenList);
     return tile;
   }

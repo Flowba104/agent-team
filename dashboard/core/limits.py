@@ -179,6 +179,8 @@ def _provider_status(info):
 
 
 def _public_error(info, status):
+    if status == "stale":   # 이전 값을 보여 주는 이유
+        return "조회 제한 중" if info.get("error") == "조회 제한 중" else "조회에 실패했습니다"
     if status == "not_connected":
         return "계정이 연결되어 있지 않습니다"
     if status == "backoff":
