@@ -26,7 +26,8 @@ const UsageView = (() => {
     if (!finite(epoch)) return null;
     const date = new Date(epoch * 1000);
     if (!Number.isFinite(date.getTime())) return null;
-    return date.toLocaleString("ko-KR", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+    const day = date.toDateString() === new Date().toDateString() ? {} : { month: "short", day: "numeric" };   // 오늘이면 시각만
+    return date.toLocaleString("ko-KR", { ...day, hour: "2-digit", minute: "2-digit" });
   }
 
   // 첫 줄은 항상 계정 한도의 상태다. 토큰(로컬 로그)은 아래에 따로 적는다
@@ -107,7 +108,7 @@ const UsageView = (() => {
     const windowList = el("ul", "rows");
     if (windows.length) windows.forEach(value => windowList.append(windowRow(value, provider.status === "stale")));
     else windowList.append(el("li", "muted", "계정 한도 창 확인 불가"));
-    tile.append(windowList);
+    if (windows.length || !compact) tile.append(windowList);   // 홈에서는 첫 줄이 이미 이유를 말한다
 
     const tokenUsage = provider.token_usage && typeof provider.token_usage === "object" ? provider.token_usage : {};
     if (tokenUsage.status === "unverified") return tile;

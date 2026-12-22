@@ -73,5 +73,10 @@ require("./views/usage.js").render(box, { providers: [
 ] }, { compact: true });
 delete global.document;
 for (const part of [/조회 제한 중 · 아래 한도는 이전 값\(.*조회\) · .*이후 다시 조회/, /5시간[^%]*현재 사용률 확인 불가[^%]*초기화 지남 · 지난 값 38%/,
-  /7일\s*· 이전 값 21%/, /로컬 로그\(r\) · 누적 5 토큰 · .*갱신/, /조회 제한 중 · 한도 확인 불가/, /계정 한도 창 확인 불가/]) assert.match(words(box), part);
+  /7일\s*· 이전 값 21%/, /로컬 로그\(r\) · 누적 5 토큰 · .*갱신/, /조회 제한 중 · 한도 확인 불가/, /조회 제한 중 · 한도 확인 불가 · .*이후 다시 조회/]) assert.match(words(box), part);
+// 팀 상세도 초기화가 지난 창을 현재 사용률이나 "한도 소진"으로 쓰지 않는다
+const old = require("./views/agent-team.js").limitHTML({ cli: "claude", agents: ["a"], windows: [{ label: "5시간", pct: 100, resets: 10 }, { label: "7일", pct: 20, resets: 9999 }] }, 100);
+assert.match(old, /5시간 확인 불가 <small>초기화 지남 · 지난 값 100%/);
+assert.doesNotMatch(old, /한도 소진|width:100%/);
+assert.match(old, /7일 <span class="bar"[\s\S]*20%/);
 console.log("ok");

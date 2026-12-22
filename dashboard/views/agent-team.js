@@ -103,10 +103,12 @@ function headHTML(d) {
 function limitHTML(l, now) {
   const name = `<b>${esc(l.cli)}${l.plan ? ` <small>${esc(l.plan)}</small>` : ""}${l.stale ? ` <small>${esc(l.stale)}</small>` : ""}</b>`;
   if (!l.windows.length) return `<div class="limit">${name}<span class="muted">확인 불가 <small>${esc(l.why)}</small></span></div>`;
-  const top = Math.max(...l.windows.map(w => Math.round(w.pct)));
+  const passed = w => w.resets && w.resets <= now;   // 초기화가 지난 값은 지금 사용률이 아니다
+  const top = Math.max(0, ...l.windows.filter(w => !passed(w)).map(w => Math.round(w.pct)));
   return `<div class="limit">${name}${l.windows.map(w => {
     const pct = Math.round(w.pct), cls = pct >= 100 ? "full" : pct >= 80 ? "warn" : "";
-    const reset = w.resets ? (w.resets > now ? `${dur(w.resets - now)} 뒤 초기화` : "곧 초기화") : "";
+    if (passed(w)) return `<span class="window">${esc(w.label)} 확인 불가 <small>초기화 지남 · 지난 값 ${pct}%</small></span>`;
+    const reset = w.resets ? `${dur(w.resets - now)} 뒤 초기화` : "";
     return `<span class="window">${esc(w.label)} <span class="bar" aria-hidden="true"><i class="${cls}" style="width:${Math.max(0, Math.min(100, pct))}%"></i></span>${pct}% <small>${reset}</small></span>`;
   }).join("")}${top >= 80 ? `<span class="window ${top >= 100 ? "full" : "warn"}">${top >= 100 ? "한도 소진" : "한도 임박"}: <span>${l.agents.map(n => `<button class="link" data-act="agent" data-id="${esc(n)}">${esc(n)}</button>`).join(", ")}</span></span>` : ""}</div>`;
 }
@@ -400,7 +402,7 @@ function render(last, conn, team) {
   renderPanel(d);
 }
 
-const AgentTeamView = {
+const AgentTeamView = { limitHTML,
   ui, blocked, reasonText, shortTime, flags, limitItems, projectHTML, statsHTML, alertsHTML,
   VIEWS, PANEL_TABS, panelParts, target, focusOn, render, $,
 };
