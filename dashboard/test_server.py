@@ -482,6 +482,38 @@ with tempfile.TemporaryDirectory() as tmp:
     finally:
         agent_team.tmux_sessions = old_sessions
 
+# --repo로 띄운 팀도 자기 폴더의 옛 usage.py가 아니라 이 저장소 것을 쓴다 (#18). 읽을 팀이 없을 때만 pending이다
+with tempfile.TemporaryDirectory() as tmp:
+    repo = Path(tmp).resolve() / "old"
+    (repo / ".agent-mail").mkdir(parents=True)
+    (repo / "scripts/agent-team").mkdir(parents=True)
+    (repo / "scripts/agent-team/usage.py").write_text("raise SystemExit('옛 사본을 실행했다')")
+    started = []
+
+    class FakeServer:
+        def __init__(self, address, handler):
+            pass
+
+        def serve_forever(self):
+            raise KeyboardInterrupt
+
+    def fake_handler(teams, **kwargs):
+        started.append(teams)
+
+    real = server.ThreadingHTTPServer, server.make_handler, server.sys.argv
+    server.ThreadingHTTPServer, server.make_handler, server.sys.argv = FakeServer, fake_handler, ["server.py", "--repo", str(repo), "--team", "old"]
+    try:
+        server.main()
+    finally:
+        server.ThreadingHTTPServer, server.make_handler, server.sys.argv = real
+    used = started[0]["old"][3]
+    assert used.err is None and Path(used.mod.__file__) == server.HERE.parent / "scripts/agent-team/usage.py", used.err
+real, limit_module.LIMITS = limit_module.LIMITS, limit_module.Limits()
+try:
+    assert [x["status"] for x in limit_module.control_center_usage([])["providers"]] == ["pending", "pending", "unverified", "unverified"]
+finally:
+    limit_module.LIMITS = real
+
 # 프로젝트 등록 (#17). 임시 폴더와 주입한 경로만 쓴다
 assert server.static_file("/views/projects.js") == server.HERE / "views/projects.js"
 assert server.static_file("/modules/projects.py") is None

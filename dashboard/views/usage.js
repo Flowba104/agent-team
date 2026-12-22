@@ -38,7 +38,7 @@ const UsageView = (() => {
       case "backoff": return `재시도 대기${retry ? ` · ${retry}` : ""}`;
       case "not_connected": return "미연결";
       case "unavailable": return "조회 불가";
-      case "pending": return "갱신 대기";
+      case "pending": return "한도를 조회할 팀 없음";   // 조회는 요청 안에서 끝나므로 읽을 팀이 없을 때만 온다
       default: return "조회 상태 확인 불가";
     }
   }

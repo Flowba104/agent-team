@@ -341,7 +341,8 @@ def main():
     if folders and args.team and not args.repo:
         sys.exit("--team 은 --repo 가 하나일 때만 쓸 수 있습니다.")
     found = load_teams(args.repo, args.team) if args.repo or not folders else {}
-    teams = {name: (*t, Usage(*t)) for name, t in found.items()}
+    # --scan과 같이 이 저장소의 usage.py를 쓴다. 팀 폴더의 옛 사본은 모르는 사용률을 0%로 채운다
+    teams = {name: (*t, Usage(*t, HERE.parent / "scripts" / "agent-team")) for name, t in found.items()}
     srv = ThreadingHTTPServer((args.host, args.port), make_handler(teams, registry=projects_module.Registry(scan_folders=folders)))
     for _, team, maildir, _ in teams.values():
         print(f"팀 {team} ({maildir})")
