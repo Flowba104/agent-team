@@ -242,7 +242,10 @@ function openAdd(from) {
     dialog.className = "add-dialog";
     dialog.setAttribute("aria-labelledby", "add-title");
     dialog.addEventListener("keydown", e => { if (e.key === "Escape") e.stopPropagation(); });   // 뒤에 열린 팀 상세 패널까지 닫지 않는다
-    dialog.addEventListener("close", () => { add = { values: {} }; trigger?.focus(); });
+    dialog.addEventListener("close", () => {
+      add = { values: {} };
+      if (document.activeElement === document.body) trigger?.focus();   // 보통은 브라우저가 돌려준다. 그새 옮긴 초점은 빼앗지 않는다
+    });
     document.body.append(dialog);
   }
   if (!dialog.open) dialog.showModal();

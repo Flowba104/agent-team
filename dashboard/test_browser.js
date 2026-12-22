@@ -1,0 +1,171 @@
+// node dashboard/test_browser.js  (실제 Chromium으로 화면을 끝까지 눌러 본다. 임시 폴더만 쓴다)
+// Playwright가 필요하다. 저장소에는 넣지 않으므로 PLAYWRIGHT=<playwright 폴더>로 알려 줄 수 있다.
+const assert = require("assert"), fs = require("fs"), os = require("os"), path = require("path");
+const { spawn } = require("child_process");
+
+function playwright() {
+  for (const where of [process.env.PLAYWRIGHT, "playwright", path.join(os.homedir(), ".claude/skills/playwright-skill/node_modules/playwright")]) {
+    try { if (where) return require(where); } catch { /* 다음 후보 */ }
+  }
+  console.error("Playwright를 찾지 못해 브라우저 테스트를 하지 못했습니다. PLAYWRIGHT=<폴더>를 지정하세요.");
+  process.exit(2);
+}
+const { chromium } = playwright();
+
+/** 시나리오마다 서버와 임시 폴더를 따로 써서 동시에 돌린다. */
+async function scenario(browser, name, width, run) {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "control-center-"));
+  const child = spawn("python3", ["-B", path.join(__dirname, "test_browser_server.py"), base], { stdio: ["ignore", "pipe", "pipe"] });
+  let log = "";
+  child.stderr.on("data", d => { log += d; });
+  const page = await browser.newPage({ viewport: { width, height: width < 500 ? 844 : 900 } });
+  try {
+    const port = await new Promise((ok, no) => { child.stdout.once("data", d => ok(String(d).trim())); child.once("exit", () => no(new Error(log))); });
+    page.setDefaultTimeout(6000);
+    const errors = [];
+    page.on("pageerror", e => errors.push(e.message));
+    const url = `http://127.0.0.1:${port}/`;
+    await run({ page, base, url, dialog: page.locator("dialog"), view: page.locator("#projects-view"),
+      go: hash => page.goto(url + hash),
+      saved: () => JSON.parse(fs.readFileSync(path.join(base, "conf/projects.json"), "utf8")),
+      fail: (what, on) => on ? fs.writeFileSync(path.join(base, `fail-${what}`), "") : fs.unlinkSync(path.join(base, `fail-${what}`)),
+      focused: () => page.evaluate(() => document.activeElement.id),
+      overflow: () => page.evaluate(() => document.documentElement.scrollWidth - innerWidth) });
+    assert.deepStrictEqual(errors, []);
+    console.log(`ok ${name} (${width}px)`);
+  } catch (e) {
+    if (process.env.SHOT) await page.screenshot({ path: path.join(process.env.SHOT, `${name}-${width}.png`) });
+    e.message = `${name} (${width}px): ${e.message}\n${log.slice(-600)}`;
+    throw e;
+  } finally {
+    await page.close();
+    child.kill();
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+}
+
+/** 탐색 경로 하나를 확인하고 그 아래 폴더를 등록한다. */
+async function register({ page, base, dialog }, folder) {
+  await page.click("#add-project");
+  await dialog.getByRole("button", { name: "자동 탐색 경로 설정" }).click();
+  await dialog.locator("[data-field=root]").fill(path.join(base, "work"));
+  await page.keyboard.press("Enter");
+  await dialog.getByRole("button", { name: /work 제거$/ }).waitFor();
+  await dialog.getByRole("button", { name: "기존 프로젝트 폴더 선택" }).click();
+  await dialog.getByRole("button", { name: folder, exact: true }).click();
+  await dialog.getByRole("button", { name: "폴더 등록" }).click();
+  await dialog.getByText("등록했습니다.").waitFor();
+  await page.keyboard.press("Escape");
+}
+
+// 1, 4. 등록 → 상세 → 이름·아이콘 → 별표 → 보관 → 복원이 화면과 파일에 모두 남는다
+async function manage(t) {
+  const { page, view, go, saved, base, focused } = t;
+  await go("#/projects");
+  await view.getByText("등록한 프로젝트가 없습니다").waitFor();
+  await register(t, "가짜-서점");
+  assert.strictEqual(await focused(), "add-project");
+  assert.strictEqual(saved().projects[0].last_opened_at, null);   // 등록과 목록은 최근 사용이 아니다
+
+  await view.getByRole("link", { name: "가짜-서점" }).click();
+  await view.getByRole("heading", { name: "가짜-서점" }).waitFor();
+  await view.getByText(path.join(base, "work/가짜-서점")).waitFor();
+  await view.getByText("로컬 프로젝트").waitFor();
+  await view.locator("[data-field=display_name]").fill("바꾼 이름");
+  await view.locator("[data-field=icon]").selectOption("flask");
+  await view.getByRole("button", { name: "저장" }).click();
+  await view.getByRole("heading", { name: "바꾼 이름" }).waitFor();
+  await view.getByRole("button", { name: "바꾼 이름 즐겨찾기" }).click();
+  await view.locator("[data-do=favorite][aria-pressed=true]").waitFor();
+  const kept = saved().projects[0];
+  assert.deepStrictEqual([kept.display_name, kept.icon, kept.favorite, kept.last_opened_at > 0], ["바꾼 이름", "flask", true, true]);
+
+  await go("#/home");
+  await page.locator("#home-favorites").getByText("바꾼 이름").waitFor();
+  await page.locator("#home-recent").getByText("바꾼 이름").waitFor();
+  await go("#/projects");
+  await view.getByRole("button", { name: "바꾼 이름 보관" }).click();
+  await view.getByText("등록한 프로젝트가 없습니다").waitFor();
+  await go("#/home");
+  await page.getByText("즐겨찾기한 프로젝트가 없습니다").waitFor();
+  await go("#/archive");
+  await page.reload();
+  await view.getByRole("button", { name: "바꾼 이름 복원" }).click();
+  await view.getByText("보관한 프로젝트가 없습니다").waitFor();
+  const back = saved().projects[0];
+  assert.deepStrictEqual([back.favorite, back.last_opened_at, back.archived_at], [true, kept.last_opened_at, null]);
+
+  // 연결된 팀은 추천으로 등록하고, 상세에서 기존 팀 화면을 연다
+  await page.click("#add-project");
+  await t.dialog.getByRole("button", { name: /자동 발견된/ }).click();
+  await t.dialog.getByRole("button", { name: "가짜-팀 등록" }).click();
+  await t.dialog.getByRole("link", { name: "가짜-팀 열기" }).click();
+  await view.getByText("에이전트 연결됨").waitFor();
+  await view.getByRole("link", { name: "가짜-팀 팀 열기" }).click();
+  await page.locator("#detail .detail-head h1", { hasText: "가짜-팀" }).waitFor();
+  await go("#/projects/없는-id");
+  await view.getByText("등록된 프로젝트를 찾을 수 없습니다").waitFor();
+}
+
+// 3. 검색은 등록하고 보관하지 않은 프로젝트만 찾는다
+async function search(t) {
+  const { page, view, go, focused } = t, box = page.locator("#search-input"), results = page.locator("#search-results");
+  await go("#/projects");
+  await register(t, "가짜-날씨");
+  await box.fill("가짜");
+  await results.getByRole("link").waitFor();
+  assert.deepStrictEqual(await results.getByRole("link").allInnerTexts(), ["가짜-날씨"]);   // 등록하지 않은 팀과 폴더는 나오지 않는다
+  await box.fill("없는 이름");
+  await results.getByText("일치하는 등록 프로젝트가 없습니다").waitFor();
+  await page.keyboard.press("Escape");
+  assert.deepStrictEqual([await box.inputValue(), await results.isVisible(), await focused()], ["", false, "search-input"]);
+  await box.fill("날씨");
+  await page.keyboard.press("Enter");
+  await view.getByRole("heading", { name: "가짜-날씨" }).waitFor();
+  await view.getByRole("button", { name: "보관" }).click();
+  await view.getByRole("button", { name: "복원" }).waitFor();
+  await box.fill("날씨");
+  await results.getByText("일치하는 등록 프로젝트가 없습니다").waitFor();
+}
+
+// 7, 8. 폭마다 넘침이 없고 기존 주소가 그대로 열린다
+async function pages({ page, go, overflow, focused }) {
+  const routes = { "": "home", "#/home": "home", "#/overview": "home", "#/projects": "projects-page", "#/usage": "usage-page",
+    "#/archive": "projects-page", "#/settings": "settings", "#/p/가짜-팀": "detail", "#team=가짜-팀": "detail", "#/p/가짜-팀?view=graph&agent=code1": "detail" };
+  for (const [hash, id] of Object.entries(routes)) {
+    await go(hash);
+    await page.locator(`#${id}`).waitFor();
+    await page.waitForTimeout(200);
+    assert(await overflow() <= 0, `가로 넘침 ${hash}`);
+  }
+  await go("#/home");
+  await page.locator("#home-attention .request-row").first().waitFor();
+  // 끝난 요청의 낡은 알림은 빼고, 전달되지 않은 답장과 열린 요청만 남는다
+  assert.strictEqual(await page.locator("#home-attention .request-row").count(), 2);
+  assert.deepStrictEqual(await page.locator("#home-usage .tile").evaluateAll(tiles => tiles.map(x => [...x.querySelectorAll(".bar i")].map(i => i.style.width))), [["38%", "84%"], []]);
+  const row = await page.locator("#home-attention li").first().boundingBox();
+  assert(row.y + row.height <= page.viewportSize().height, "확인 필요 첫 행이 첫 화면 밖에 있다");
+  await page.locator("#home-attention a").first().focus();
+  await page.keyboard.press("Enter");
+  await page.locator("#panel").getByText("가짜 본문 2").waitFor();
+  assert.strictEqual(await focused(), "detail");
+  if (page.viewportSize().width <= 1000) return;   // 좁은 화면에서는 패널이 전체를 덮어 추가 버튼을 누를 수 없다
+  await page.click("#add-project");
+  await page.keyboard.press("Escape");
+  assert(await page.locator("#panel").isVisible(), "추가 창의 Escape가 뒤 패널까지 닫았다");
+  assert.strictEqual(await focused(), "add-project");
+}
+
+(async () => {
+  const browser = await chromium.launch();
+  const results = await Promise.allSettled([
+    scenario(browser, "프로젝트 관리", 1440, manage), scenario(browser, "프로젝트 관리", 390, manage),
+    scenario(browser, "검색", 1024, search),
+    ...[1440, 1024, 390].map(width => scenario(browser, "주소와 폭", width, pages)),
+  ]);
+  await browser.close();
+  const failed = results.filter(r => r.status === "rejected");
+  for (const r of failed) console.error(r.reason.message);
+  if (failed.length) process.exit(1);
+  console.log("ok");
+})();
