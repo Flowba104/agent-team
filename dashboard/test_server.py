@@ -315,6 +315,17 @@ with tempfile.TemporaryDirectory() as tmp:
     assert [t["subject"] for t in a["threads"]] == ["A의 일"] and [t["subject"] for t in b["threads"]] == ["B의 일"]
     assert a["threads"][0]["attn"] == ["이유"] and b["threads"][0]["attn"] == [] and b["needs_attn"] == []
     assert get("/api/state")[0] == 400 and get("/api/state?team=ghost")[0] == 404
+    # 예전부터 있던 응답 필드. 늘리는 것은 괜찮고 빼거나 이름을 바꾸면 기존 화면과 링크가 깨진다
+    contract = [
+        (cards[0], "team repo agents busy limited open needs_attn"),
+        (a, "now team repo maildir tmux_ok agents threads thread_counts context relay needs_attn handoff usage"),
+        (a["agents"][0], "name cli model session state label last_output tail pending delegated tokens"),
+        (a["threads"][0], "id from to subject time body ts attn delivery replies missing status"),
+        (get("/api/settings")[1]["projects"][0], "team repo maildir"),
+        (get("/api/overview")[1], "now teams attention threads agents"),
+    ]
+    for got_fields, wanted in contract:
+        assert set(wanted.split()) <= set(got_fields), set(wanted.split()) - set(got_fields)
     (Path(repos[1]) / ".agent-mail/NEEDS_ATTN").write_text("NEW malformed check line\n")
     overview = get("/api/overview")[1]
     assert [x["team"] for x in overview["teams"]] == ["alpha", "베타 1"]
