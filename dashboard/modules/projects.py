@@ -21,6 +21,7 @@ else:
 
 ICONS = ("folder", "terminal", "globe", "flask", "blocks", "bot")
 CONFIRM_SEC = 5 * 60    # 새 폴더 확인 화면이 유효한 시간
+MAX_SEEN = 500          # 읽음 표시를 남길 요청 수. 넘으면 오래된 것부터 지운다
 MAX_FOLDERS = 500       # 폴더 목록 한 번에 보낼 개수
 NAME_RE = re.compile(r"\w(?:[\w .-]*[\w-])?")   # 구분자, 숨김 이름, 끝의 점·공백을 막는다
 DRIVE_RE = re.compile(r"/|/mnt(?:/[A-Za-z])?")   # 디스크 전체와 WSL의 Windows 드라이브 전체
@@ -88,7 +89,8 @@ class Registry:
               and isinstance(data.get("scan_roots"), list) and all(isinstance(r, str) for r in data["scan_roots"])
               and isinstance(data.get("projects"), list)
               and all(isinstance(p, dict) and all(isinstance(p.get(k), str) for k in ("id", "display_name", "canonical_path"))
-                      for p in data["projects"]))
+                      for p in data["projects"])
+              and isinstance(data.get("seen_requests", {}), dict))
         if not ok:
             raise RegistryError(500, f"등록 정보의 형식이 맞지 않습니다. 파일은 그대로 두었습니다: {self.path}")
         return data
@@ -136,6 +138,7 @@ class Registry:
         return {"projects": [self.public(p, linked) for p in data["projects"]],
                 "scan_roots": [{"path": r, "confirmed": r in data["scan_roots"], "exists": os.path.isdir(r)}
                                for r in dict.fromkeys([*data["scan_roots"], *self.scan_folders])],
+                "seen_requests": data.get("seen_requests", {}),
                 "create_root": str(self.create_root), "token": self.token}
 
     @staticmethod
@@ -270,6 +273,17 @@ class Registry:
             data["scan_roots"] = [r for r in data["scan_roots"] if r != body.get("path")]
         return {"path": body.get("path")}
 
+    def seen(self, body):
+        """확인 필요 요청을 어느 버전까지 읽었는지만 남긴다. 해결됐는지는 저장하지 않고 원본에서 읽는다."""
+        key, version = text_field(body.get("key"), "요청", 500), text_field(body.get("version"), "버전", 100)
+        with self.edit() as data:
+            marks = data.setdefault("seen_requests", {})
+            marks.pop(key, None)   # 다시 넣어 가장 최근 것으로 만든다
+            marks[key] = version
+            for old in list(marks)[:-MAX_SEEN]:
+                del marks[old]
+        return {"key": key, "version": version}
+
     # ── 새 폴더 ─────────────────────────────────────────────────────────────
 
     def open_create_root(self):
@@ -363,5 +377,5 @@ class Registry:
 
 ACTIONS = {"register": Registry.register, "update": Registry.update, "archive": Registry.archive,
            "restore": Registry.restore, "opened": Registry.opened, "add-root": Registry.add_root,
-           "remove-root": Registry.remove_root, "create-preview": Registry.preview_create,
+           "remove-root": Registry.remove_root, "seen": Registry.seen, "create-preview": Registry.preview_create,
            "create": Registry.create_empty_project}

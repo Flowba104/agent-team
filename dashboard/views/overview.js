@@ -67,6 +67,16 @@ function waited(time, now) {
   return min < 60 ? `${min}분 대기` : min < 1440 ? `${Math.floor(min / 60)}시간 대기` : `${Math.floor(min / 1440)}일 대기`;
 }
 
+/** 읽은 뒤 내용이 바뀌었는지 비교할 짧은 값. 메일 내용을 등록 파일에 옮겨 적지 않으려고 줄인다. */
+function digest(text) {
+  let a = 0xdeadbeef, b = 0x41c6ce57;
+  for (const c of text) {
+    a = Math.imul(a ^ c.codePointAt(0), 2654435761);
+    b = Math.imul(b ^ c.codePointAt(0), 1597334677);
+  }
+  return (a >>> 0).toString(16).padStart(8, "0") + (b >>> 0).toString(16).padStart(8, "0");
+}
+
 // 사람의 확인이 필요한 것만 요청당 한 행. 답장 대기 스레드(data.threads)는 제목·시각을 빌려 오는 데만 쓴다.
 function attentionRows(data, issueData) {
   const rows = new Map();
@@ -74,13 +84,14 @@ function attentionRows(data, issueData) {
     const thread = (data.threads || []).find(t => t.team === x.team && t.id === (x.thread || x.id));
     // threads는 답장 대기만 온다. 거기 없는 원 요청의 알림은 답장이 끝난 것. 답장 자체의 전달 실패·보류는 남긴다
     if (x.thread && x.id === x.thread && !thread && !(data.teams || []).some(t => t.team === x.team && t.error)) continue;
-    const key = `${x.team}:${x.thread || x.id || x.text}`;
+    const key = `${x.team}:${x.thread || x.id || digest(x.text)}`;
     const reason = teamAPI().reasonText(String(x.text).replace(/^MSG-\d+:\s*/, ""));
     const row = rows.get(key);
-    if (row) { if (!row.reasons.includes(reason)) row.reasons.push(reason); continue; }
-    rows.set(key, { key, project: x.team, who: "", type: "메일 확인", title: thread?.subject || "", reasons: [reason],
+    if (row) { row.version = digest(row.version + x.text); if (!row.reasons.includes(reason)) row.reasons.push(reason); continue; }
+    rows.set(key, { key, version: digest(x.text), project: x.team, who: "", type: "메일 확인", title: thread?.subject || "", reasons: [reason],
       time: thread?.time, href: linkFor({ ...x, kind: "attention" }), action: "검토하기" });
   }
+  // 입력 대기는 매번 같은 문구라 새 대기를 구분할 수 없다. 읽음으로 숨지 않게 version을 두지 않는다
   for (const a of data?.agents || []) {
     const key = `${a.team}:agent:${a.name}`;
     rows.set(key, { key, project: a.team, who: `${a.name} · ${a.cli}`, type: "입력 대기", title: a.label, reasons: [],
@@ -89,7 +100,7 @@ function attentionRows(data, issueData) {
   for (const x of issueRows(issueData)) {
     if (x.kind !== "issue") continue;
     const key = `${x.repo}#${x.number}`;
-    rows.set(key, { key, project: x.teams.join(", "), who: `#${x.number}`, type: "결정 이슈", title: x.title, reasons: [],
+    rows.set(key, { key, version: digest(x.title), project: x.teams.join(", "), who: `#${x.number}`, type: "결정 이슈", title: x.title, reasons: [],
       href: x.url, external: true, action: "검토하기" });
   }
   return [...rows.values()];
@@ -117,11 +128,19 @@ function render(data, issueData, registry, conn) {
   reconcile(document.getElementById("overview-warnings"), warnings, x => `${x.name}:${x.error}`,
     x => `<span><b>${esc(x.name)}</b> · ${esc(x.error)}</span>`, "");
 
-  const rows = attentionRows(data, issueData);
-  document.getElementById("count-attention").textContent = rows.length;
-  reconcile(document.getElementById("home-attention"), rows, x => x.key,
-    x => `<div class="request-row"><div><div class="muted"><b>${esc(x.project)}</b> ${esc(x.who)} <span class="request-type">${x.type}</span> ${waited(x.time, now)}</div>
-      <p>${esc(x.title || x.reasons[0])}</p>${x.title ? `<small>${esc(x.reasons.join(" · "))}</small>` : ""}</div>
+  // 읽음은 표시만 바꾼다. 목록에서 빠지는 것은 원본이 해결됐을 때뿐이다
+  const all = attentionRows(data, issueData), isSeen = x => !!x.version && registry?.seen_requests?.[x.key] === x.version;
+  const rows = [...all.filter(x => !isSeen(x)), ...all.filter(isSeen)];
+  const unseen = all.filter(x => !isSeen(x)).length;
+  document.getElementById("count-attention").textContent = unseen < all.length ? `${all.length} · 안 읽음 ${unseen}` : all.length;
+  const list = document.getElementById("home-attention");
+  list.onclick = e => {
+    const key = e.target.closest("a") && e.target.closest("li")?.dataset.key, row = rows.find(x => x.key === key);
+    if (row?.version && !isSeen(row)) globalThis.ProjectsView?.markSeen(row.key, row.version);
+  };
+  reconcile(list, rows, x => x.key,
+    x => `<div class="request-row"><div><div class="muted"><b>${esc(x.project)}</b> ${esc(x.who)} <span class="request-type">${x.type}</span> ${waited(x.time, now)}${isSeen(x) ? " · 읽음" : ""}</div>
+      <p${isSeen(x) ? ' style="font-weight:400"' : ""}>${esc(x.title || x.reasons[0])}</p>${x.title ? `<small>${esc(x.reasons.join(" · "))}</small>` : ""}</div>
       <a class="ui-action" href="${esc(x.href)}"${x.external ? ' target="_blank" rel="noopener noreferrer"' : ""} aria-label="${esc(`${x.project} ${x.title || x.reasons[0]} ${x.action}`)}">${x.action}</a></div>`,
     !data ? (conn.state === "loading" ? "불러오는 중" : "확인 목록을 읽지 못했습니다.") : !issueData ? "GitHub 확인 중" : warnings.length ? "일부 원본을 읽지 못해 남은 항목이 있는지 알 수 없습니다." : "확인할 항목이 없습니다.");
 

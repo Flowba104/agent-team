@@ -605,6 +605,19 @@ with tempfile.TemporaryDirectory() as tmp:
     assert (kept["display_name"], kept["favorite"], kept["last_opened_at"], kept["archived_at"]) == ("새 이름", True, 1000.0, None)
     assert reg.view([(work / "app", "alpha", None)])["projects"][0]["teams"] == ["alpha"]
 
+    # 읽음은 요청과 버전만 남기고, 오래된 것부터 지운다
+    assert reg.view()["seen_requests"] == {}
+    for i in range(3):
+        reg.seen({"key": f"t:{i}", "version": "v1"})
+    reg.seen({"key": "t:0", "version": "v2"})
+    assert list(new_registry().view()["seen_requests"].items())[-1] == ("t:0", "v2")
+    old_limit, projects_module.MAX_SEEN = projects_module.MAX_SEEN, 2
+    reg.seen({"key": "t:1", "version": "v1"})
+    projects_module.MAX_SEEN = old_limit
+    assert reg.view()["seen_requests"] == {"t:0": "v2", "t:1": "v1"}
+    for bad in ({}, {"key": "a"}, {"key": "a", "version": 1}, {"key": "a" * 501, "version": "v"}):
+        refused(400, reg.seen, bad)
+
     # 두 탭(서버 객체 두 개)이 동시에 서로 다른 것을 바꿔도 잃지 않는다
     regs = [new_registry() for _ in range(8)]
     workers = [threading.Thread(target=r.register, args=({"path": str(work / "other")},)) for r in regs]
@@ -730,7 +743,8 @@ with tempfile.TemporaryDirectory() as tmp:
 
     # 깨진 파일은 오류로 알리고 덮어쓰지 않는다. 폴더도 만들지 않는다
     before_break = reg.preview_create({"name": "never"})
-    for broken in ("{", "[]", '{"schema_version": 2, "scan_roots": [], "projects": []}'):
+    for broken in ("{", "[]", '{"schema_version": 2, "scan_roots": [], "projects": []}',
+                   '{"schema_version": 1, "scan_roots": [], "projects": [], "seen_requests": []}'):
         conf.write_text(broken)
         assert call("registry")[0] == 500 and set(call("registry")[1]) == {"error"}
         assert call("registry/add-root", {"path": str(work)})[0] == 500 and conf.read_text() == broken

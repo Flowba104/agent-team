@@ -128,6 +128,27 @@ async function search(t) {
   await results.getByText("일치하는 등록 프로젝트가 없습니다").waitFor();
 }
 
+// 2. 원본을 열면 읽음이 남고, 읽어도 목록에서 빠지지 않는다. 새 알림이 붙으면 다시 안 읽음이고, 원본이 해결돼야 빠진다
+async function seen({ page, base, go, saved }) {
+  const rows = page.locator("#home-attention .request-row"), count = page.locator("#count-attention");
+  const alerts = path.join(base, "scanned/가짜-팀/.agent-mail/NEEDS_ATTN"), inbox = path.join(base, "scanned/가짜-팀/.agent-mail/inbox.md");
+  await go("#/home");
+  await rows.filter({ hasText: "열린 요청" }).getByRole("link").click();
+  await page.locator("#panel").getByText("가짜 본문 3").waitFor();
+  await go("#/home");
+  await count.getByText("2 · 안 읽음 1").waitFor();
+  assert.match(await rows.last().innerText(), /읽음[\s\S]*열린 요청/);
+  assert.deepStrictEqual(Object.keys(saved().seen_requests), ["가짜-팀:MSG-0003"]);
+  assert.doesNotMatch(JSON.stringify(saved()), /열린 요청|자동 배달/);   // 메일 내용은 옮겨 적지 않는다
+  await page.reload();
+  await count.getByText("2 · 안 읽음 1").waitFor();
+  fs.appendFileSync(alerts, "MSG-0003: 새로운 알림\n");
+  await count.getByText("2", { exact: true }).waitFor();
+  fs.appendFileSync(inbox, "## MSG-0004\nFrom: code1\nTo: main\nReply-To: MSG-0003\nSubject: 답장\nTime: 2026-01-02 09:00\n\n끝\n\n---\n");
+  await count.getByText("1", { exact: true }).waitFor();
+  assert.strictEqual(await rows.filter({ hasText: "열린 요청" }).count(), 0);
+}
+
 // 7, 8. 폭마다 넘침이 없고 기존 주소가 그대로 열린다
 async function pages({ page, go, overflow, focused }) {
   const routes = { "": "home", "#/home": "home", "#/overview": "home", "#/projects": "projects-page", "#/usage": "usage-page",
@@ -160,7 +181,7 @@ async function pages({ page, go, overflow, focused }) {
   const browser = await chromium.launch();
   const results = await Promise.allSettled([
     scenario(browser, "프로젝트 관리", 1440, manage), scenario(browser, "프로젝트 관리", 390, manage),
-    scenario(browser, "검색", 1024, search),
+    scenario(browser, "검색", 1024, search), scenario(browser, "읽음과 해결", 1440, seen),
     ...[1440, 1024, 390].map(width => scenario(browser, "주소와 폭", width, pages)),
   ]);
   await browser.close();

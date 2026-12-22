@@ -325,7 +325,10 @@ const FORMS = {
   },
 };
 
-const ProjectsView = { render, openAdd, renderRoots, markHTML, listHTML, detailHTML, dialogHTML };
+/** 확인 필요 요청을 읽음으로 남긴다. 실패하면 안 읽음으로 남을 뿐이라 원본을 여는 일을 막지 않는다. */
+const markSeen = (key, version) => post("seen", { key, version }).then(changed, () => {});
+
+const ProjectsView = { render, markSeen, openAdd, renderRoots, markHTML, listHTML, detailHTML, dialogHTML };
 if (typeof module !== "undefined") module.exports = ProjectsView;
 else {
   globalThis.ProjectsView = ProjectsView;
