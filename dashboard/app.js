@@ -54,7 +54,9 @@ function syncTeams() {
   const list = $("team-list");
   const existing = new Map([...list.children].map(row => [row.dataset.team, row]));
   const wanted = [];
-  for (const p of projectList) {
+  const archived = globalThis.ProjectsView?.archivedTeams(registryData);
+  for (const p of registryData ? projectList : []) {
+    if (archived?.has(p.team)) continue;
     let row = existing.get(p.team);
     if (!row) {
       row = document.createElement("li");
@@ -72,7 +74,7 @@ function syncTeams() {
   if (!wanted.length) {
     const row = document.createElement("li");
     row.className = "overview-empty";
-    row.textContent = conn.state === "loading" ? "불러오는 중" : conn.state === "ok" ? "찾은 팀이 없습니다." : "팀 목록을 읽지 못했습니다.";
+    row.textContent = conn.state === "loading" || (conn.state === "ok" && !registryData) ? "불러오는 중" : conn.state === "ok" ? "찾은 팀이 없습니다." : "팀 목록을 읽지 못했습니다.";
     wanted.push(row);
   }
   wanted.forEach((row, i) => {

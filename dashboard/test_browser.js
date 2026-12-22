@@ -61,7 +61,7 @@ async function register({ page, base, dialog }, folder) {
   await page.keyboard.press("Escape");
 }
 
-// 1, 4. 등록 → 상세 → 이름·아이콘 → 별표 → 보관 → 복원이 화면과 파일에 모두 남는다
+// 1, 4. 등록 → 상세 → 이름·아이콘 → 별표 → 보관 → 꺼내기가 화면과 파일에 모두 남는다
 async function manage(t) {
   const { page, view, go, saved, base, focused } = t;
   await go("#/projects");
@@ -93,7 +93,7 @@ async function manage(t) {
   await page.getByText("즐겨찾기한 프로젝트가 없습니다").waitFor();
   await go("#/archive");
   await page.reload();
-  await view.getByRole("button", { name: "바꾼 이름 복원" }).click();
+  await view.getByRole("button", { name: "바꾼 이름 꺼내기" }).click();
   await view.getByText("보관한 프로젝트가 없습니다").waitFor();
   const back = saved().projects[0];
   assert.deepStrictEqual([back.favorite, back.last_opened_at, back.archived_at], [true, kept.last_opened_at, null]);
@@ -106,6 +106,29 @@ async function manage(t) {
   await view.getByText("에이전트 연결됨").waitFor();
   await view.getByRole("link", { name: "가짜-팀 팀 열기" }).click();
   await page.locator("#detail .detail-head h1", { hasText: "가짜-팀" }).waitFor();
+
+  // 보관한 프로젝트의 팀은 설정, 실행 중인 팀, 추천에서 빠지고 보관함에만 남는다. 꺼내면 제자리로 돌아온다
+  const teams = page.locator("#settings-projects"), running = page.locator("#team-list");
+  await go("#/settings");
+  await teams.getByText("가짜-팀", { exact: true }).waitFor();
+  await go("#/projects");
+  await running.getByRole("link", { name: "가짜-팀" }).waitFor();
+  await view.getByRole("button", { name: "가짜-팀 보관" }).click();
+  await running.getByText("찾은 팀이 없습니다").waitFor();
+  await go("#/settings");
+  await page.reload();
+  await teams.getByText("찾은 팀이 없습니다").waitFor();
+  await page.click("#add-project");
+  await t.dialog.getByRole("button", { name: /자동 발견된/ }).click();
+  await t.dialog.getByText("새로 찾은 프로젝트가 없습니다").waitFor();
+  await page.keyboard.press("Escape");
+  await go("#/archive");
+  await view.getByRole("button", { name: "가짜-팀 꺼내기" }).click();
+  await view.getByText("보관한 프로젝트가 없습니다").waitFor();
+  await go("#/settings");
+  await teams.getByText("가짜-팀", { exact: true }).waitFor();
+  await go("#/home");
+  await page.locator("#home-recent").getByText("가짜-팀").waitFor();
   await go("#/projects/없는-id");
   await view.getByText("등록된 프로젝트를 찾을 수 없습니다").waitFor();
 }
@@ -126,7 +149,7 @@ async function search(t) {
   await page.keyboard.press("Enter");
   await view.getByRole("heading", { name: "가짜-날씨" }).waitFor();
   await view.getByRole("button", { name: "보관" }).click();
-  await view.getByRole("button", { name: "복원" }).waitFor();
+  await view.getByRole("button", { name: "꺼내기" }).waitFor();
   await box.fill("날씨");
   await results.getByText("일치하는 등록 프로젝트가 없습니다").waitFor();
 }

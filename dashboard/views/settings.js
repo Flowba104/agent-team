@@ -11,7 +11,9 @@ function render(data, conn, registry) {
     status.textContent = conn.state === "loading" ? "팀 목록을 불러오는 중" : `팀 목록을 읽지 못했습니다: ${conn.msg || "서버 연결 끊김"}`;
     return;
   }
-  const projects = data.projects || [];
+  if (!registry) { status.textContent = "팀 목록을 불러오는 중"; return; }   // 보관 여부를 알기 전에 그리면 보관한 팀이 잠깐 보인다
+  const archived = globalThis.ProjectsView?.archivedTeams(registry);
+  const projects = (data.projects || []).filter(p => !archived?.has(p.team));
   status.textContent = `${projects.length}개 팀`;
   const html = projects.length ? projects.map(p => `<li><div><b>${esc(p.team)}</b><small>${esc(p.repo)}</small><small>${esc(p.maildir)}</small></div></li>`).join("") : '<li class="settings-empty">찾은 팀이 없습니다.</li>';
   if (list.dataset.html !== html) {

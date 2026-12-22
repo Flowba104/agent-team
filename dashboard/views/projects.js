@@ -25,10 +25,13 @@ const starHTML = p => button("favorite", p.favorite ? "★" : "☆", { id: p.id,
 
 const failHTML = error => `<p class="form-error" role="alert">${esc(error)}</p><div class="row-actions">${button("reload", "다시 시도")}</div>`;
 
+/** 보관한 프로젝트의 팀 이름. 팀 목록에서 뺄 때 쓴다. 등록 목록을 읽지 못했으면 아무것도 빼지 않는다. */
+const archivedTeams = registry => new Set((registry?.projects || []).filter(p => p.archived_at).flatMap(p => p.teams || []));
+
 function listHTML(projects, archived) {
   if (!projects.length) return `<p class="overview-empty">${archived ? "보관한 프로젝트가 없습니다." : "등록한 프로젝트가 없습니다. 프로젝트 추가에서 폴더를 등록하세요."}</p>`;
   return `<ul class="rows">${projects.map(p => `<li class="pick-row">${markHTML(p)}<span><a href="${href(p.id)}" data-key="open:${esc(p.id)}"><b>${esc(p.display_name)}</b></a><br><small>${stateText(p)}</small></span>
-    <span class="row-actions">${archived ? button("restore", "복원", { id: p.id, attrs: `aria-label="${esc(p.display_name)} 복원"` })
+    <span class="row-actions">${archived ? button("restore", "꺼내기", { id: p.id, attrs: `aria-label="${esc(p.display_name)} 꺼내기"` })
       : starHTML(p) + button("archive", "보관", { id: p.id, attrs: `aria-label="${esc(p.display_name)} 보관"` })}</span></li>`).join("")}</ul>`;
 }
 
@@ -43,7 +46,7 @@ function detailHTML(p) {
       <form data-form="save" data-id="${esc(p.id)}">${input("display_name", "이름", 'maxlength="80" required')}
         <label class="field"><span>아이콘</span><select data-field="icon" data-key="field:icon">${Object.entries(ICONS).map(([k, [name]]) => `<option value="${k}">${name}</option>`).join("")}</select></label>
         <div class="row-actions"><button class="ui-action primary" data-key="save">저장</button>${starHTML(p)}
-        ${p.archived_at ? button("restore", "복원", { id: p.id, key: "shelf" }) : button("archive", "보관", { id: p.id, key: "shelf" })}</div></form></section>`;
+        ${p.archived_at ? button("restore", "꺼내기", { id: p.id, key: "shelf" }) : button("archive", "보관", { id: p.id, key: "shelf" })}</div></form></section>`;
 }
 
 function rootsHTML(registry, error) {
@@ -234,7 +237,7 @@ async function browse(mine, root, relative) {
 async function register(mine, path, candidate) {
   const { status, project } = await post("register", { path, candidate });
   mine.done = { id: project.id, name: project.display_name,
-    text: { registered: "등록했습니다.", existing: "이미 등록된 폴더입니다.", archived: "보관함에 있는 폴더입니다. 열어서 복원할 수 있습니다." }[status] };
+    text: { registered: "등록했습니다.", existing: "이미 등록된 폴더입니다.", archived: "보관함에 있는 폴더입니다. 열어서 꺼낼 수 있습니다." }[status] };
   changed();
 }
 
@@ -333,7 +336,7 @@ const FORMS = {
 /** 확인 필요 요청을 읽음으로 남긴다. 실패하면 안 읽음으로 남을 뿐이라 원본을 여는 일을 막지 않는다. */
 const markSeen = (key, version) => post("seen", { key, version }).then(changed, () => {});
 
-const ProjectsView = { render, markSeen, openAdd, renderRoots, markHTML, listHTML, detailHTML, dialogHTML };
+const ProjectsView = { render, markSeen, openAdd, renderRoots, markHTML, listHTML, archivedTeams, detailHTML, dialogHTML };
 if (typeof module !== "undefined") module.exports = ProjectsView;
 else {
   globalThis.ProjectsView = ProjectsView;
