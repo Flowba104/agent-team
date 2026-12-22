@@ -75,7 +75,18 @@ python3 dashboard/server.py --scan ~/projects --port 7782
 | 처리할 메일 있음 | 쉬고 있는데 아직 답장하지 않은 메일이 있음 |
 | 쉬는 중 | 그 밖 |
 
-"작업 중" 판정 문구는 `modules/agent_team.py`의 `BUSY_RE`에 있다. CLI 버전에 따라 문구가 다르면 여기에 추가한다.
+"작업 중" 판정 문구는 `core/activity.py`의 `BUSY_RE`에 있다. CLI 버전에 따라 문구가 다르면 여기에 추가한다.
+
+## 알림 다시 보내기 (watchdog)
+
+쉬고 있고 입력창이 빈 에이전트에게 답하지 않은 업무가 있으면 5분, 15분, 45분 간격으로 세 번까지 알리고, 그 뒤에는 `NEEDS_ATTN`에 적는다.
+
+```bash
+python3 dashboard/watchdog.py --repo <프로젝트> --dry-run --once   # 할 일만 보기 (보내지도 쓰지도 않음)
+python3 dashboard/watchdog.py --repo <프로젝트>                    # 켜기 (30초마다, 팀마다 하나)
+```
+
+멈추기는 그 터미널에서 `Ctrl-C`. 보낸 기록은 `.agent-mail/watchdog.json`에 있다. 주기적으로 문구를 넣는 다른 스크립트가 돌고 있으면 알림이 겹치므로 먼저 끈다.
 
 ## 테스트
 
