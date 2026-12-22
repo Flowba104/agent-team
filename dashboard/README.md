@@ -88,6 +88,19 @@ python3 dashboard/watchdog.py --repo <프로젝트>                    # 켜기 
 
 멈추기는 그 터미널에서 `Ctrl-C`. 보낸 기록은 `.agent-mail/watchdog.json`에 있다. 주기적으로 문구를 넣는 다른 스크립트가 돌고 있으면 알림이 겹치므로 먼저 끈다.
 
+## 팀장과 내 업무
+
+현재 팀장은 `.agent-mail/lead.json` 한 곳에만 둔다.
+
+```bash
+python3 dashboard/lead.py show                 # 지금 팀장 (모르면 "미확인")
+python3 dashboard/lead.py set <이름>            # 팀장 정하기
+python3 dashboard/lead.py mine <이름>           # 끝나지 않은 업무
+python3 dashboard/lead.py assign <보내는 이> <받는 이> <이슈 번호> <제목> <본문>   # 팀장만, 같은 이슈 중복은 거절
+```
+
+`watchdog.py --auto-lead`를 주면 팀장 세션이 꺼졌거나, 한도 초기화까지 10분 넘게 남았거나, 알림 세 번 뒤에도 답이 없을 때 다른 `main`에게 넘긴다. 기본은 꺼짐이다. 직접 만든 `handoff`가 있으면 넘기지 않는다. 후보의 한도는 `.agent-mail/usage-limits.json`이 10분 안에 갱신된 경우에만 안다.
+
 ## 테스트
 
 실행할 명령은 저장소 루트의 [AGENTS.md](../AGENTS.md)에 있다. `test_browser.js`는 임시 폴더와 가짜 서버로 화면을 눌러 보며, Playwright를 찾지 못하면 `PLAYWRIGHT=<playwright 폴더>`로 알려 준다.

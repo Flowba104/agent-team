@@ -15,6 +15,7 @@ from pathlib import Path
 
 import server
 import test_agy_state
+import test_lead
 import test_watchdog
 import core.limits as limit_module
 import modules.agent_team as agent_team
@@ -959,4 +960,5 @@ with tempfile.TemporaryDirectory() as tmp:
         else: del limit_module.control_center_usage
 test_agy_state.check()
 test_watchdog.check()
+test_lead.check()
 print("ok")

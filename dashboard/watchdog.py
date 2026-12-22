@@ -1,8 +1,9 @@
 """묻힌 메일 알림을 다시 보낸다. AI를 부르지 않는다.
 
-    python3 dashboard/watchdog.py --repo <프로젝트> [--once] [--dry-run]
+    python3 dashboard/watchdog.py --repo <프로젝트> [--once] [--dry-run] [--auto-lead]
 
-쉬고 있고 입력창이 빈 에이전트에게만 보낸다. inbox.md는 읽기만 한다.
+쉬고 있고 입력창이 빈 에이전트에게만 보낸다.
+--auto-lead를 줬을 때만 팀장 승계를 하고, 그때만 lead.json, handoff를 고치고 안내 메일을 보낸다.
 """
 
 import argparse
@@ -12,14 +13,16 @@ import subprocess
 import sys
 import time
 
+import lead
 from core.activity import BUSY_RE, WORK_RE, agent_state, agy_screen, composer
-from modules.agent_team import (build_threads, capture, epoch, parse_agents, parse_inbox, read, resolve,
-                                tmux, tmux_sessions, unfinished, waiting)
+from lead import open_work
+from modules.agent_team import capture, parse_agents, read, resolve, tmux, tmux_sessions
 
 POLL_SEC = 30
 INTERVALS = (5 * 60, 15 * 60, 45 * 60)   # 메일 -> 1회 -> 2회 -> 3회. 3회 뒤 45분이 더 지나면 사람에게 넘긴다
 APPROVAL_SEC = 10 * 60
 LIMITS_STALE_SEC = 10 * 60
+SPARE_PCT = 70   # 5시간 한도가 30% 넘게 남아야 팀장 후보
 CONFIRM_TRIES = 5
 
 
@@ -48,21 +51,10 @@ def account_limits(maildir, now):
         cache = json.loads(read(maildir / "usage-limits.json"))
         if now - cache["_at"] > LIMITS_STALE_SEC:
             return {}
-        return {cli: {"windows": [{"pct": v[0], "resets": v[1]} for k, v in info.items() if not k.startswith("_")]}
+        return {cli: {"windows": [{"label": k, "pct": v[0], "resets": v[1]} for k, v in info.items() if not k.startswith("_")]}
                 for cli, info in cache["data"].items()}
     except (ValueError, KeyError, TypeError, AttributeError, IndexError):
         return {}
-
-
-def open_work(threads, name):
-    """[(메일 id, 마지막으로 답을 기다리기 시작한 시각)]. 막힘은 다시 알리지 않는다."""
-    out = []
-    for t in threads:
-        if t["work"]["state"] == "막힘" or not (waiting(t) and name in t["missing"] or unfinished(t, name)):
-            continue
-        said = [epoch(m["time"]) for m in t["replies"] if m["from"] == name]
-        out.append((t["id"], max(filter(None, said), default=None) or epoch(t["time"])))
-    return sorted(out)
 
 
 def delivered(io, session, cli, sleep):
@@ -78,7 +70,8 @@ def delivered(io, session, cli, sleep):
 
 
 class Watchdog:
-    def __init__(self, team, maildir, io=None, clock=time.time, sleep=time.sleep, dry_run=False, say=print):
+    def __init__(self, team, maildir, io=None, clock=time.time, sleep=time.sleep, dry_run=False, say=print, auto_lead=False):
+        self.auto_lead = auto_lead
         self.team, self.maildir, self.io = team, maildir, io or Tmux()
         self.clock, self.sleep, self.dry_run, self.say = clock, sleep, dry_run, say
         self.path = maildir / "watchdog.json"
@@ -103,8 +96,7 @@ class Watchdog:
     def cycle(self):
         now = self.clock()
         agents = parse_agents(read(self.maildir / "agents.conf"))
-        msgs = parse_inbox(read(self.maildir / "inbox.md"))
-        threads = build_threads(msgs, [a["name"] for a in agents])
+        threads = lead.threads_in(self.maildir)
         sessions = self.io.sessions()
         # 팀 세션이 하나도 없으면 팀을 내렸거나 tmux를 못 읽은 것이다
         if not any(f"{self.team}/{a['name']}" in sessions for a in agents):
@@ -112,7 +104,96 @@ class Watchdog:
         limits = account_limits(self.maildir, now)
         for agent in agents:
             self.watch(agent, threads, sessions, limits, now)
+        if self.auto_lead:
+            self.succeed(agents, threads, sessions, limits, now)
         self.save()
+
+    def note_once(self, key, text):
+        """같은 사정은 한 번만 적는다. 메일 번호가 없는 줄이다."""
+        me = self.state.setdefault("_lead", {})
+        if me.get("noted") == key:
+            return
+        me["noted"] = key
+        self.say(f"NEEDS_ATTN {text}")
+        if not self.dry_run:
+            with open(self.maildir / "NEEDS_ATTN", "a", encoding="utf-8") as f:
+                f.write(f"{text}\n")
+
+    def trouble(self, agent, sessions, limits, now):
+        """(이어받아야 할 이유, 한도가 풀리는 시각). 승인 창은 사람 몫이라 이유가 아니다."""
+        name = agent["name"]
+        if f"{self.team}/{name}" not in sessions:
+            return "세션이 꺼짐", None
+        windows = limits.get("agy" if agent["cli"] == "antigravity" else agent["cli"], {}).get("windows", [])
+        resets = max((w["resets"] for w in windows if w["pct"] >= 100 and w["resets"] and w["resets"] - now > 600), default=None)
+        if resets:
+            return "한도 소진", resets
+        if any(m["gave_up"] for m in self.state.get(name, {}).get("mails", {}).values()):
+            return f"알림 {len(INTERVALS)}회 뒤에도 답이 없음", None
+        return None, None
+
+    def healthy(self, agent, sessions, limits, now):
+        """돌아왔는가. 한도 때문에 넘겼으면 풀릴 시각이 지났거나 새 한도 값이 여유를 보여야 한다."""
+        name, session = agent["name"], f"{self.team}/{agent['name']}"
+        if self.trouble(agent, sessions, limits, now)[0]:
+            return False
+        cli = "agy" if agent["cli"] == "antigravity" else agent["cli"]
+        windows = limits.get(cli, {}).get("windows", [])
+        if any(w["pct"] >= 100 and not (w["resets"] and w["resets"] <= now) for w in windows):
+            return False
+        until = self.state.get("_lead", {}).get("until")
+        if until and now < until and not windows:
+            return False
+        state, label = agent_state(agent, sessions[session], self.io.capture(session), [], limits, now)
+        return state != "limit" and label != "직접 확인 필요"
+
+    def spare(self, agent, sessions, limits, now):
+        """후보의 5시간 사용률. 후보가 아니거나 모르면 None."""
+        if self.trouble(agent, sessions, limits, now)[0]:
+            return None
+        for w in limits.get(agent["cli"], {}).get("windows", []):
+            if w["label"] == "5시간" and not (w["resets"] and w["resets"] <= now):
+                return w["pct"] if w["pct"] < SPARE_PCT else None
+        return None
+
+    def succeed(self, agents, threads, sessions, limits, now):
+        by_name = {a["name"]: a for a in agents}
+        current = lead.load(self.maildir)
+        moved = lead.handoff(self.maildir)
+        # 복귀: 알림만 돌려놓고 팀장은 그대로 둔다
+        if moved and moved[2] and moved[0] in by_name and self.healthy(by_name[moved[0]], sessions, limits, now):
+            self.say(f"{moved[0]}이(가) 돌아와 handoff를 지웁니다")
+            if not self.dry_run:
+                (self.maildir / "handoff").unlink(missing_ok=True)
+                if current and current["lead"] != moved[0]:
+                    lead.send(self.maildir, lead.NOTICE, moved[0], "팀장 안내",
+                              f"제목: 지금 팀장은 {current['lead']}입니다\n요약: 팀장은 자동으로 돌아오지 않습니다\n\n답장하지 않아도 됩니다.")
+            self.state.pop("_lead", None)
+            moved = None
+        if not current or current["lead"] not in by_name:
+            return
+        old = current["lead"]
+        why, until = self.trouble(by_name[old], sessions, limits, now)
+        if not why:
+            self.state.get("_lead", {}).pop("noted", None)
+            return
+        if moved and not moved[2]:
+            return self.note_once(f"handoff:{old}", f"팀장 {old} {why}. 직접 만든 handoff가 있어 팀장을 넘기지 않음")
+        spares = [(pct, a["name"]) for a in agents if a["name"].startswith("main") and a["name"] != old
+                  and (pct := self.spare(a, sessions, limits, now)) is not None]
+        if not spares:
+            return self.note_once(f"none:{old}", f"팀장 {old} {why}. 이어받을 main이 없음 (켜져 있고 5시간 한도가 30% 넘게 남은 쪽)")
+        new = min(spares)[1]
+        self.say(f"팀장 승계: {old} -> {new} ({why})")
+        if self.dry_run or not lead.swap(self.maildir, current["term"], new, f"{old} {why}", now):
+            return
+        (self.maildir / "handoff").write_text(f"{old} {new} {lead.MARK}\n", encoding="utf-8")
+        self.state["_lead"] = {"until": until}
+        listed = [f"- {mid} ({a['name']})" for a in agents for mid, _ in open_work(threads, a["name"], blocked=True)]
+        lead.send(self.maildir, lead.NOTICE, new, "팀장 승계",
+                  "\n".join([f"제목: {new}이(가) 팀장을 넘겨받았습니다", f"요약: {old} {why}", "",
+                             "열린 업무는 그대로 두고 다시 보내지 마세요.", *(listed or ["- 열린 업무 없음"]), "",
+                             f"{self.maildir.name}/context.md의 {old} 부분을 읽어 주세요. 답장하지 않아도 됩니다."]))
 
     def watch(self, agent, threads, sessions, limits, now):
         name, cli = agent["name"], agent["cli"]
@@ -141,6 +222,9 @@ class Watchdog:
             if work:
                 self.say(f"{name}: {why}, 보내지 않음 ({', '.join(mid for mid, _ in work)})")
 
+        moved = lead.handoff(self.maildir) if self.auto_lead else None
+        if moved and moved[0] == name:
+            return skip(f"알림을 {moved[1]}에게 돌리는 중")
         if state == "off":
             if aged and not me.get("off_noted"):
                 self.attention(aged[0], f"{name} 세션이 꺼져 있어 알리지 못함")
@@ -209,6 +293,7 @@ def main(argv=None):
     args = argparse.ArgumentParser(description="답하지 않은 업무를 다시 알립니다.")
     args.add_argument("--repo", help="프로젝트 경로 (기본: 지금 폴더에서 찾음)")
     args.add_argument("--once", action="store_true", help="한 번만 살피고 끝냄")
+    args.add_argument("--auto-lead", action="store_true", help="팀장이 멈추면 다른 main에게 넘김 (기본: 꺼짐)")
     args.add_argument("--dry-run", action="store_true", help="보내지도 기록하지도 않고 할 일만 출력")
     args = args.parse_args(argv)
     _, team, maildir = resolve(args.repo, None)
@@ -216,7 +301,7 @@ def main(argv=None):
     if not args.dry_run and held is None:
         sys.exit("이 팀의 watchdog이 이미 돌고 있습니다.")
     say = lambda line: print(f"[{time.strftime('%H:%M:%S')}] {line}", flush=True)
-    dog = Watchdog(team, maildir, dry_run=args.dry_run, say=say)
+    dog = Watchdog(team, maildir, dry_run=args.dry_run, say=say, auto_lead=args.auto_lead)
     while True:
         try:
             dog.cycle()

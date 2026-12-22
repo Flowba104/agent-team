@@ -47,9 +47,10 @@ MSG_RE = re.compile(r"^## (MSG-\d+)\s*$")
 FIELD_RE = re.compile(r"^([A-Za-z-]+):\s*(.*)$")
 RELAY_RE = re.compile(r"^\[([^\]]+)\] (MSG-\d+):? (.*)$")
 ATTN_RE = re.compile(r"^(MSG-\d+):\s*(.*)$")
-HEAD_RE = re.compile(r"^(제목|요약|대체|취소|담당 변경|업무):(.*)$")
+HEAD_RE = re.compile(r"^(제목|요약|대체|취소|담당 변경|업무|이슈):(.*)$")
 CHANGED = {"대체": "대체됨", "취소": "취소됨", "담당 변경": "담당 변경됨"}
-DROPPED = set(CHANGED.values())   # 답장이 없어도 더는 기다리지 않는 지시
+NOTICE = "watchdog"   # 이 이름으로 온 메일은 안내라 답할 업무가 아니다
+DROPPED = {*CHANGED.values(), "안내"}   # 답장이 없어도 기다리지 않는 메일
 
 
 def read(path):
@@ -163,11 +164,13 @@ def work_states(msgs, agents=()):
             m = by_id[m["reply_to"]]
         return m
 
-    work = {m["id"]: {"state": "미확인", "by": None, "to": None} for m in msgs}
+    work = {m["id"]: {"state": "안내" if m["from"] == NOTICE else "미확인", "by": None, "to": None} for m in msgs}
     changes, ignored = {}, {}
     for m in msgs:
         for key, value in m.get("directives", []):
             reason = None
+            if key == "이슈":   # 업무를 묶는 열쇠일 뿐 상태를 바꾸지 않는다
+                continue
             if key == "업무":
                 root = root_of(m)
                 if root is m:
@@ -326,7 +329,7 @@ def snapshot(repo, team, maildir, usage, thread_id=None):
         m.update(ts=epoch(m["time"]), attn=attn.get(m["id"], []), delivery=delivery.get(m["id"], []))
     threads = build_threads(msgs, [a["name"] for a in agents])
     # 취소되거나 바뀐 지시는 전달되지 않았어도 사람이 볼 일이 아니다. 답장에 붙은 것은 남긴다
-    void = {t["id"] for t in threads if t["work"]["state"] in DROPPED}
+    void = {t["id"] for t in threads if t["work"]["state"] in CHANGED.values()}   # 안내가 전달되지 않은 것은 문제다
     needs_attn = [l for l in needs_attn if l.split(":")[0] not in void]
     # 오래된 스레드는 자르되, 직접 확인이 필요한 것은 잘리지 않게 남긴다
     shown = threads[:60] + [t for t in threads[60:] if any(m["attn"] for m in [t, *t["replies"]])]

@@ -40,7 +40,7 @@ const messages = t => [t, ...t.replies];
 
 // 한 스레드가 여러 상태일 수 있다 (예: 답장 대기이면서 전송 실패)
 // 사람이 볼 문제를 찾을 메일들. 취소되거나 바뀐 지시는 전달되지 않았어도 문제가 아니다
-const live = t => dropped(t) ? t.replies : messages(t);
+const live = t => dropped(t) && t.work.state !== "안내" ? t.replies : messages(t);
 
 function flags(t) {
   const ms = live(t);
@@ -52,8 +52,8 @@ function flags(t) {
   return f;
 }
 // 업무 상태는 답장이 왔는지(status)와 따로다. 취소·대체·담당 변경된 지시는 답장을 기다리지 않는다
-const WORK = { "완료": "업무 완료", "진행 중": "업무 진행 중", "막힘": "업무 막힘", "취소됨": "취소됨", "대체됨": "대체됨", "담당 변경됨": "담당 변경됨" };
-const dropped = t => ["취소됨", "대체됨", "담당 변경됨"].includes(t.work?.state);
+const WORK = { "완료": "업무 완료", "진행 중": "업무 진행 중", "막힘": "업무 막힘", "취소됨": "취소됨", "대체됨": "대체됨", "담당 변경됨": "담당 변경됨", "안내": "안내" };
+const dropped = t => ["취소됨", "대체됨", "담당 변경됨", "안내"].includes(t.work?.state);
 const workClass = t => t.work?.state === "막힘" ? "b-attn" : t.work?.state === "완료" ? "b-done" : "muted";
 const waits = (t, name) => t.missing.includes(name) && !dropped(t);
 const FLAG = { attn: "직접 확인", failed: "전송 실패", open: "답장 대기", done: "답장 옴" };
