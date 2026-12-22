@@ -4,6 +4,7 @@ import json
 import sys
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -127,6 +128,29 @@ Time: 2026-12-20 10:10
         self.assertFalse(result["datasets"]["issue_status"]["available"])
         self.assertFalse(any(x["type"].startswith("issue_") or x["type"] == "commit"
                              for x in result["datasets"]["timeline_events"]["items"]))
+
+    def activity(self, times, now, truncated=False):
+        commits = {"items": [{"hash": "abcdef0", "time": t, "subject": t} for t in times], "error": None, "truncated": truncated}
+        datasets = agent_team.report_snapshot(self.team, {"commits": commits}, now=datetime.fromisoformat(now).timestamp())["datasets"]
+        daily = datasets["daily_activity"]
+        return daily["labels"], daily["series"][0]["data"], daily["series"][1]["data"], datasets["timeline_events"]["items"]
+
+    def test_daily_activity_starts_at_first_mail_in_kst_without_gaps(self):
+        days, mail, commits, events = self.activity(
+            ["2026-10-01T10:00:00+09:00", "2026-12-19T14:59:00Z", "2026-12-21T15:30:00Z"], "2026-12-23T01:00+09:00")
+        self.assertEqual(days, ["2026-12-20", "2026-12-21", "2026-12-22", "2026-12-23"])   # 23일 01시(KST)는 UTC로 아직 22일이다
+        self.assertEqual((sum(mail) > 0, mail[1:], commits), (True, [0, 0, 0], [0, 0, 1, 0]))
+        commit, = [e for e in events if e["type"] == "commit"]   # 첫 메일 전의 커밋은 타임라인에도 없다
+        self.assertEqual(commit["ts"], "2026-12-22T00:30+09:00")
+
+    def test_daily_activity_marks_unread_commit_days(self):
+        _, _, commits, _ = self.activity(["2026-12-21T10:00:00+09:00", "2026-12-22T10:00:00+09:00"], "2026-12-22T12:00+09:00", truncated=True)
+        self.assertEqual(commits, [None, None, 1])
+
+    def test_daily_activity_defaults_to_fourteen_days(self):
+        (self.maildir / "inbox.md").write_text("## MSG-0001\nFrom: a\nTo: b\nSubject: s\nTime: yesterday\n\nb\n\n---\n")
+        days, _, commits, _ = self.activity(["2026-12-10T10:00:00+09:00", "2026-12-01T10:00:00+09:00"], "2026-12-23T12:00+09:00")
+        self.assertEqual((len(days), days[0], days[-1], sum(commits)), (14, "2026-12-10", "2026-12-23", 1))
 
     def test_disconnected_github_is_not_zero_issues(self):
         result = agent_team.report_snapshot(self.team, {"issues": {"issues": [], "error": None, "status": "not_connected"}}, now=0)

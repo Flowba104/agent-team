@@ -10,6 +10,9 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 
+COMMIT_LIMIT = 1000
+
+
 def _github_remote(repo, timeout, run):
     """Return whether gh has a configured remote to inspect."""
     argv = ["git", "remote", "-v"]
@@ -103,7 +106,7 @@ class IssueCache:
 
 def commit_activity(repo, timeout=8, run=subprocess.run):
     """Read a bounded commit history from a registered repository with fixed argv."""
-    argv = ["git", "log", "-100", "--format=%H%x09%cI%x09%s"]
+    argv = ["git", "log", f"-{COMMIT_LIMIT}", "--format=%H%x09%cI%x09%s"]
     try:
         reply = run(argv, cwd=str(Path(repo).resolve()), timeout=timeout, text=True, capture_output=True)
     except (OSError, subprocess.TimeoutExpired):
@@ -111,12 +114,12 @@ def commit_activity(repo, timeout=8, run=subprocess.run):
     if reply.returncode:
         return {"items": [], "error": "git log 조회에 실패했습니다"}
     items = []
-    for line in (reply.stdout or "").splitlines()[:100]:
+    for line in (reply.stdout or "").splitlines()[:COMMIT_LIMIT]:
         parts = line.split("\t", 2)
         if len(parts) != 3 or not re.fullmatch(r"[0-9a-fA-F]{7,40}", parts[0]) or len(parts[1]) > 40:
             continue
         items.append({"hash": parts[0], "time": parts[1], "subject": parts[2][:240]})
-    return {"items": items, "error": None}
+    return {"items": items, "error": None, "truncated": len(items) >= COMMIT_LIMIT}
 
 
 def issue_status(repo, timeout=8, run=subprocess.run):

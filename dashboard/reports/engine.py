@@ -3,8 +3,10 @@
 import math
 import re
 import time
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from collections import Counter, defaultdict
+
+KST = timezone(timedelta(hours=9))
 
 
 def _messages(agent_team, maildir):
@@ -54,19 +56,19 @@ def _iso(message):
     if message.get("ts") is None:
         return None
     try:
-        return datetime.fromtimestamp(message["ts"], timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
+        return datetime.fromtimestamp(message["ts"], KST).strftime("%Y-%m-%dT%H:%M+09:00")
     except (ValueError, OverflowError, OSError):
         return None
 
 
-def _utc_iso(value):
+def _kst_iso(value):
     if not isinstance(value, str):
         return None
     try:
         parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
         if parsed.tzinfo is None:
             parsed = parsed.astimezone()
-        return parsed.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
+        return parsed.astimezone(KST).strftime("%Y-%m-%dT%H:%M+09:00")
     except (ValueError, OverflowError, OSError):
         return None
 
@@ -157,7 +159,7 @@ def build(agent_team, team_info, repo_sources=None, now=None):
                            "type": "reply" if message["reply_to"] else "delegate",
                            "label": message["subject"] or "(제목 없음)", "ref": message["id"]})
     for mid, event in failures:
-        relay_ts = _utc_iso(event["time"].replace(" ", "T")) if isinstance(event.get("time"), str) else None
+        relay_ts = _kst_iso(event["time"].replace(" ", "T")) if isinstance(event.get("time"), str) else None
         if relay_ts:
             events.append({"ts": relay_ts, "actor": None, "target": event["to"], "type": "fail",
                            "label": f"relay 자동 배달 실패 · {event['to'] or '수신자 미상'}", "ref": mid if mid in by_id else None})
@@ -174,11 +176,11 @@ def build(agent_team, team_info, repo_sources=None, now=None):
     commits = commits_src.get("items") or []
     for commit in commits:
         ts = commit.get("time", "")
-        normalized_ts = _utc_iso(ts)
+        normalized_ts = _kst_iso(ts)
         if normalized_ts:
             ts = normalized_ts
             daily_commits[ts[:10]] += 1
-            events.append({"ts": ts[:16], "actor": None, "target": None, "type": "commit",
+            events.append({"ts": ts, "actor": None, "target": None, "type": "commit",
                            "label": commit.get("subject") or commit.get("hash", "")[:12],
                            "ref": f"commit:{commit['hash']}"})
 
@@ -197,22 +199,29 @@ def build(agent_team, team_info, repo_sources=None, now=None):
         issue_rows.append({"num": f"#{number}", "title": issue.get("title") or "(제목 없음)",
                            "state": "닫힘" if str(issue.get("state", "OPEN")).upper() == "CLOSED" else "열림"})
         issue_refs.append([issue_ref, *related])
-        created = _utc_iso(issue.get("created_at"))
+        created = _kst_iso(issue.get("created_at"))
         if created:
             events.append({"ts": created, "actor": None, "target": None,
                            "type": "issue_open",
                            "label": issue.get("title") or f"#{number}", "ref": issue_ref})
-        closed = _utc_iso(issue.get("closed_at"))
+        closed = _kst_iso(issue.get("closed_at"))
         if closed:
             events.append({"ts": closed, "actor": None, "target": None, "type": "issue_close",
                            "label": issue.get("title") or f"#{number}", "ref": issue_ref})
-    events = [event for event in events if event.get("ts")]
+    # 첫 메일부터 오늘까지. 팀이 생기기 전의 커밋과 이슈는 원본 저장소의 이력이라 뺀다
+    today = datetime.fromtimestamp(now, KST).date()
+    last = max([today, *map(date.fromisoformat, daily_mail)])
+    first = min(map(date.fromisoformat, daily_mail), default=last - timedelta(days=13))
+    first = max(first, last - timedelta(days=365))   # shortcut: 1년까지만 그린다, 더 긴 팀이 생기면 주 단위로 묶는다
+    days = [str(first + timedelta(days=i)) for i in range((last - first).days + 1)]
+    events = [event for event in events if event["ts"][:10] >= days[0]]
     events.sort(key=lambda event: event["ts"])
 
-    days = sorted(set(daily_mail) | set(daily_commits))
+    # 조회 한도에 걸렸으면 가장 오래된 커밋의 날까지는 다 읽지 못했다. 0으로 적지 않는다
+    unread = min(daily_commits, default="") if commits_src.get("truncated") else ""
     activity_series = [{"name": "메일", "unit": "건", "data": [daily_mail[day] for day in days]}]
     if commits_src.get("error") is None:
-        activity_series.append({"name": "커밋", "unit": "건", "data": [daily_commits[day] for day in days]})
+        activity_series.append({"name": "커밋", "unit": "건", "data": [None if day <= unread else daily_commits[day] for day in days]})
 
     edge_refs = defaultdict(list)
     for message in msgs:
@@ -300,13 +309,13 @@ def calculated_blocks(snapshot):
                        "caption": "답장 시간 중앙값과 최장"})
     if datasets["daily_activity"]["labels"]:
         blocks.append({"type": "line_chart", "id": "daily-activity", "data_ref": "daily_activity",
-                       "caption": "날짜별 메일·커밋 (UTC)"})
+                       "caption": "날짜별 메일·커밋 (KST)"})
     if datasets["waiting_pairs"]["rows"]:
         blocks.append({"type": "table", "id": "waiting-pairs", "data_ref": "waiting_pairs", "caption": "답장을 기다리는 수신자"})
     if datasets["open_threads"]["rows"]:
         blocks.append({"type": "table", "id": "open-threads", "data_ref": "open_threads", "caption": "미완료 메일 스레드"})
     if datasets["timeline_events"]["items"]:
-        blocks.append({"type": "timeline", "id": "timeline", "data_ref": "timeline_events", "caption": "메일함·저장소 이벤트 (UTC)"})
+        blocks.append({"type": "timeline", "id": "timeline", "data_ref": "timeline_events", "caption": "메일함·저장소 이벤트 (KST)"})
     if datasets["delegation_graph"]["nodes"]:
         blocks.append({"type": "dependency_graph", "id": "delegation-graph", "data_ref": "delegation_graph",
                        "caption": "실제 메일 수신 관계"})
