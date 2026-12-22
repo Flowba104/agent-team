@@ -6,7 +6,7 @@
     ],
     "subject": "분석 데이터셋 (#31)",
     "time": "2026-12-21 09:00",
-    "body": "REPORT_DESIGN 2장의 데이터셋 9종. 파일: dashboard/analysis.py만."
+    "body": "설계 문서 2장의 데이터셋 9종. 파일: fake-board/analysis.py만."
   },
   "MSG-0302": {
     "from": "main-claude",
@@ -15,7 +15,7 @@
     ],
     "subject": "블록 렌더러 다듬기 (#32)",
     "time": "2026-12-21 09:00",
-    "body": "1단계 검수 피드백 반영. 파일: dashboard/report.js, style.css."
+    "body": "1단계 검수 피드백 반영. 파일: fake-board/report.js, style.css."
   },
   "MSG-0303": {
     "from": "main-claude",
@@ -24,7 +24,7 @@
     ],
     "subject": "검증기 (#33)",
     "time": "2026-12-21 09:05",
-    "body": "스키마, 근거 대조, 상태 대조. 파일: dashboard/verify.py만. 데이터셋 형식은 #31을 따른다."
+    "body": "스키마, 근거 대조, 상태 대조. 파일: fake-board/verify.py만. 데이터셋 형식은 #31을 따른다."
   },
   "MSG-0304": {
     "from": "main-gpt",
@@ -33,7 +33,7 @@
     ],
     "subject": "codex 연결 설계 (#34)",
     "time": "2026-12-21 09:20",
-    "body": "스냅샷과 메일 조회 도구 설계 초안을 docs/codex-bridge.md에 올렸다. server.py의 라우팅에 POST 두 개를 추가해야 한다."
+    "body": "스냅샷과 메일 조회 도구 설계 초안을 docs/fake-bridge.md에 올렸다. server.py의 라우팅에 POST 두 개를 추가해야 한다."
   },
   "MSG-0305": {
     "from": "code1",

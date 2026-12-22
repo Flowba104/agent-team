@@ -180,7 +180,7 @@
         "issue": "#34",
         "task": "codex 연결",
         "owner": "main-gpt",
-        "files": "docs/codex-bridge.md, server.py",
+        "files": "docs/fake-bridge.md, server.py",
         "state": "설계 완료, 대기"
       },
       {

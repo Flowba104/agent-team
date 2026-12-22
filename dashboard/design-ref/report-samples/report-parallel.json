@@ -1,7 +1,7 @@
 {
   "id": "sample-parallel",
   "mode": "summary",
-  "title": "agent-dashboard: 6명이 병렬로 2단계 진행 중",
+  "title": "가짜-현황판: 6명이 병렬로 2단계 진행 중",
   "blocks": [
     {
       "type": "summary",

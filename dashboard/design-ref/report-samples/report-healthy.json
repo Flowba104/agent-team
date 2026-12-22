@@ -1,7 +1,7 @@
 {
   "id": "sample-healthy",
   "mode": "summary",
-  "title": "hack-memo: 메모 모듈 4일간의 진행",
+  "title": "가짜-메모앱: 메모 모듈 4일간의 진행",
   "blocks": [
     {
       "type": "summary",

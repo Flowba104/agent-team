@@ -28,7 +28,7 @@
     {
       "type": "text",
       "id": "x4",
-      "md": "설정은 /home/seer3232/.claude/.credentials.json 에 있고 토큰은 sk-ant-abcdefghijklmnopqrstuvwxyz0123456789 이다.",
+      "md": "설정은 /home/fake-user/.claude/.credentials.json 에 있고 토큰은 sk-ant-abcdefghijklmnopqrstuvwxyz0123456789 이다.",
       "refs": []
     },
     {

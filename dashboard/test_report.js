@@ -1,7 +1,7 @@
 // node dashboard/test_report.js  (DOM이 필요 없는 prepare, place만 확인한다)
 const assert = require("assert");
 const fs = require("fs");
-const { prepare, place } = require("./report.js");
+const { prepare, place, FAKE_BANNER } = require("./report.js");
 const dir = `${__dirname}/design-ref/report-samples`;
 const load = f => JSON.parse(fs.readFileSync(`${dir}/${f}`, "utf8"));
 const datasets = load("datasets.json");
@@ -147,6 +147,17 @@ assert.throws(() => prepare(["text"], ctx), /객체가 아님/);
 assert.match(prepare({ type: "text", md: "{{m:key_metrics.nope}} {{m:__proto__.x}}" }, ctx).md, /^\(값 없음\) \(값 없음\)$/);
 assert.deepStrictEqual(prepare({ type: "alert", text: "x", refs: ["MSG-0034", "../etc", "MSG-0034"] }, ctx).refs, ["MSG-0034"]);
 assert.strictEqual(prepare({ type: "alert", level: "danger", text: "x" }, ctx).level, "info");
+
+// 샘플에는 실제 프로젝트 이름이 없다
+for (const f of fs.readdirSync(dir).filter(f => f.endsWith(".json")))
+  assert.doesNotMatch(fs.readFileSync(`${dir}/${f}`, "utf8"), /hack[-_ ](app|memo|english)|agent[-_ ](dashboard|team)|flowba|seer3232|dashboard\//i, f);
+
+// 가짜 데이터 배너는 샘플(start)에만 붙고 실제 보고서(startLive)에는 없다. DOM 없이 소스 구간으로 확인
+const source = fs.readFileSync(`${__dirname}/report.js`, "utf8");
+const body = (from, to) => source.slice(source.indexOf(from), source.indexOf(to));
+assert.match(FAKE_BANNER, /^가짜 데이터/);
+assert.match(body("function start(name)", "function startLive("), /FAKE_BANNER/);
+assert.doesNotMatch(body("function startLive(", "return { prepare, place, mount"), /FAKE_BANNER|rb-fake/);
 
 // report.js는 HTML 문자열을 DOM에 넣지 않는다
 assert.doesNotMatch(fs.readFileSync(`${__dirname}/report.js`, "utf8").replace(/^\s*\/\/.*$/gm, ""), /innerHTML|outerHTML|insertAdjacentHTML|document\.write/);

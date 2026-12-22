@@ -377,7 +377,9 @@ const Report = (() => {
     return { w: Math.ceil(W), h: Math.ceil(H), nodes: S, edges, groups, dir };
   }
 
-  if (node) return { prepare, place, wrap, LIMIT };
+  const FAKE_BANNER = "가짜 데이터 · 화면 확인용 샘플이며 실제 프로젝트 기록이 아닙니다";
+
+  if (node) return { prepare, place, wrap, LIMIT, FAKE_BANNER };
 
   // ── 브라우저: DOM 그리기 ──
 
@@ -665,7 +667,7 @@ const Report = (() => {
     const art = root.querySelector(".report"), title = h("h1"), status = h("p", "rb-status"), foot = h("div", "rb-foot");
     status.setAttribute("role", "status");
     status.textContent = "연결 중…";
-    art.replaceChildren(title, status, foot);
+    art.replaceChildren(h("p", "rb-fake", FAKE_BANNER), title, status, foot);   // startLive는 배너 없이 다시 그린다
     const slots = [], types = [], warnings = [], dropped = [];
     const warn = (id, msg) => warnings.push(`${id}: ${msg}`);
     const slot = i => {

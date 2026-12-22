@@ -1,7 +1,7 @@
 {
   "id": "sample-progress",
   "mode": "summary",
-  "title": "Hack_app 밤사이 진행 상황",
+  "title": "가짜-학습앱 밤사이 진행 상황",
   "blocks": [
     {
       "type": "summary",

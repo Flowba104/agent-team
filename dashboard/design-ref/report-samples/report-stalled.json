@@ -2,7 +2,7 @@
   "id": "sample-stalled",
   "mode": "ask",
   "question": "영어 모듈이 밤새 거의 안 움직였는데 왜 그래?",
-  "title": "hack-english: 밤사이 멈춘 이유",
+  "title": "가짜-단어장앱: 밤사이 멈춘 이유",
   "blocks": [
     {
       "type": "text",
