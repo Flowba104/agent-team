@@ -1,0 +1,458 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Control Center · Phase 1 목업</title>
+  <link rel="stylesheet" href="../static/design-tokens.css">
+  <link rel="stylesheet" href="../style.css">
+  <style>
+    @font-face {
+      font-family: "Pretendard";
+      src: url("../vendor/fonts/PretendardVariable.woff2") format("woff2");
+      font-weight: 45 920;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: "JetBrains Mono";
+      src: url("../vendor/fonts/JetBrainsMono-Regular.woff2") format("woff2");
+      font-weight: 400;
+      font-display: swap;
+    }
+
+    .cc-preview {
+      color-scheme: light;
+      --paper: white;
+      --ink: var(--background);
+      --secondary: var(--project-blue-end);
+      --canvas: color-mix(in srgb, var(--primary) 5%, var(--paper));
+      --wash: color-mix(in srgb, var(--primary) 10%, var(--paper));
+      --line: color-mix(in srgb, var(--project-gray-edge) 29%, var(--paper));
+      --rule: color-mix(in srgb, var(--line) 62%, var(--paper));
+      --blue: color-mix(in srgb, var(--primary) 43%, #102d81);
+      --green: var(--project-teal-start);
+      --warm: color-mix(in srgb, var(--wait) 25%, var(--paper));
+      --warm-ink: #754710;
+      --panel-shadow: color-mix(in srgb, var(--ink) 9%, transparent);
+      --focus: var(--blue);
+      background: var(--canvas);
+      color: var(--ink);
+      font: 14px/1.5 var(--font-family);
+      min-inline-size: 0;
+    }
+
+    .cc-preview :where(small, .secondary) { color: var(--secondary); }
+    .cc-preview :where(a, button, input):focus-visible { outline-color: var(--focus); }
+    .cc-preview :where(a) { color: var(--blue); text-decoration: none; }
+    .cc-preview :where(a:hover) { text-decoration: underline; text-underline-offset: 3px; }
+    .cc-preview :where(button, input) { font: inherit; }
+    .cc-preview :where(button:disabled) { cursor: default; }
+    .cc-preview :where(code) { font: 12px/1.5 var(--mono); overflow-wrap: anywhere; }
+    .cc-preview :where(ul) { padding: 0; margin: 0; list-style: none; }
+    .cc-preview :where(h1, h2, h3, p) { margin: 0; }
+    .cc-preview :where(h2) { font-size: 18px; font-weight: 730; letter-spacing: -.025em; }
+    .cc-preview :where(h3) { font-size: 15px; font-weight: 690; }
+
+    .skip {
+      position: absolute;
+      inset: 8px auto auto 8px;
+      translate: 0 -200%;
+      z-index: 1;
+      background: var(--paper);
+      padding: 10px 14px;
+    }
+    .skip:focus { translate: 0; }
+
+    .mock-notice {
+      margin: 0;
+      padding: 7px 20px;
+      text-align: center;
+      background: var(--wash);
+      border-bottom: 1px solid var(--line);
+      color: var(--blue);
+      font-weight: 700;
+      font-size: 12px;
+    }
+
+    .workspace-preview {
+      display: grid;
+      grid-template-columns: 178px minmax(0, 1fr);
+      min-height: calc(100vh - 33px);
+      max-width: 1720px;
+      margin-inline: auto;
+      background: var(--paper);
+    }
+    .menu-pane { border-right: 1px solid var(--rule); padding: 25px 13px; }
+    .wordmark { display: flex; gap: 9px; align-items: center; margin: 0 4px 32px; font-weight: 780; font-size: 15px; letter-spacing: -.04em; white-space: nowrap; }
+    .wordmark img { border-radius: 8px; display: block; }
+    .menu-links { display: grid; gap: 3px; }
+    .menu-mark, .action-mark {
+      display: inline-block;
+      width: 16px;
+      height: 16px;
+      background: currentColor;
+      mask: var(--glyph) center / contain no-repeat;
+      flex: none;
+    }
+    .menu-entry { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 8px 10px; border-radius: 8px; width: 100%; color: var(--secondary); white-space: nowrap; }
+    .menu-entry[aria-current="page"] { background: var(--wash); color: var(--blue); font-weight: 750; }
+    .desk { min-width: 0; }
+    .desk-header {
+      min-height: 74px;
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      padding: 12px 26px;
+      border-bottom: 1px solid var(--rule);
+      background: var(--paper);
+    }
+    .desk-header > b { font-size: 17px; letter-spacing: -.025em; }
+    .search-box {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      min-width: 0;
+      width: min(260px, 32vw);
+      min-height: 44px;
+      padding: 0 11px;
+      margin-left: auto;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      color: var(--secondary);
+      background: var(--canvas);
+    }
+    .search-box input { width: 100%; min-width: 0; padding: 0; border: 0; background: transparent; color: var(--secondary); }
+    .desk-actions { display: flex; align-items: center; gap: 8px; }
+    .ui-action {
+      display: inline-flex;
+      min-height: 44px;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      padding: 0 11px;
+      white-space: nowrap;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      font-weight: 650;
+      font-size: 13px;
+      color: var(--blue);
+      background: var(--paper);
+    }
+    .ui-action.is-primary { background: var(--blue); border-color: var(--blue); color: var(--paper); }
+    .ui-action.is-unavailable { color: var(--secondary); background: var(--canvas); }
+    .ui-action.is-unavailable small { font-size: 11px; }
+    .icon-action { width: 44px; padding: 0; }
+
+    .desk-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(310px, 355px);
+      align-items: start;
+      gap: 26px;
+      padding: 26px;
+      min-height: calc(100vh - 108px);
+      background: var(--canvas);
+    }
+    .home-content { max-width: none; margin: 0; padding: 2px 0 6px; min-width: 0; }
+    .home-content > h1 { font-size: clamp(27px, 3vw, 36px); font-weight: 780; letter-spacing: -.055em; line-height: 1.18; margin: 0 0 24px; }
+    .home-section + .home-section { margin-top: 24px; }
+    .section-title { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding-bottom: 10px; }
+    .section-title .section-note { font-size: 12px; }
+    .count { margin-left: 5px; color: var(--blue); font-size: 13px; font-weight: 720; }
+    .usage-grid, .favorites-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    .tile { padding: 14px; border: 1px solid var(--line); border-radius: var(--card-radius); background: var(--paper); min-width: 0; }
+    .tile-top { display: flex; gap: 8px; align-items: center; }
+    .provider-mark, .project-mark {
+      display: grid;
+      place-items: center;
+      flex: none;
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      color: var(--blue);
+      background: var(--wash);
+      font-weight: 750;
+      font-size: 13px;
+      letter-spacing: -.04em;
+    }
+    .provider-mark.claude { color: var(--warm-ink); background: var(--warm); }
+    .project-mark.teal { color: var(--green); background: color-mix(in srgb, var(--project-teal-shine) 32%, var(--paper)); }
+    .project-mark.indigo { color: var(--project-indigo-start); background: color-mix(in srgb, var(--project-indigo-accent) 43%, var(--paper)); }
+    .tile-heading { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+    .provider-state { color: var(--green); }
+    .usage-data { display: grid; gap: 7px; margin: 12px 0 9px; }
+    .stat-line { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 8px; align-items: baseline; }
+    .stat-line dt { color: var(--secondary); font-size: 12px; }
+    .stat-line dd { margin: 0; font-variant-numeric: tabular-nums; font-weight: 720; }
+    .quota-line { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 7px; }
+    .quota-line::after {
+      content: "";
+      grid-column: 1 / -1;
+      height: 4px;
+      border-radius: 4px;
+      background: linear-gradient(to right, var(--blue) var(--limit-used), var(--wash) var(--limit-used));
+    }
+    .usage-foot { color: var(--secondary); font-size: 12px; border-top: 1px solid var(--rule); padding-top: 7px; }
+    .unverified { margin-top: 8px; color: var(--secondary); font-size: 12px; display: flex; flex-wrap: wrap; gap: 3px 14px; }
+
+    .rows {
+      border: 1px solid var(--line);
+      border-radius: var(--card-radius);
+      background: var(--paper);
+      padding-inline: 14px;
+    }
+    .rows > li + li { border-top: 1px solid var(--rule); }
+    .request-row { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 9px; padding-block: 10px; }
+    .request-context { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; color: var(--secondary); font-size: 12px; }
+    .request-context strong { color: var(--ink); }
+    .request-type { padding: 1px 6px; border-radius: 4px; background: var(--warm); color: var(--warm-ink); font-weight: 650; }
+    .request-row p { font-weight: 680; margin-top: 3px; overflow-wrap: anywhere; }
+    .request-summary { display: block; margin-top: 2px; overflow-wrap: anywhere; }
+    .pick-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; align-items: center; min-height: 54px; padding-block: 7px; }
+    .pick-row > span:nth-child(2) { min-width: 0; overflow-wrap: anywhere; }
+    .pick-row small { font-size: 12px; text-align: right; }
+    .favorite-mark { align-self: start; color: var(--blue); font-size: 19px; font-weight: 750; line-height: 1; }
+
+    .add-preview {
+      min-width: 0;
+      overflow: hidden;
+      padding: 17px;
+      border: 1px solid var(--line);
+      border-radius: var(--card-radius);
+      background: var(--paper);
+      box-shadow: 0 5px 20px var(--panel-shadow);
+      scroll-margin-top: 16px;
+    }
+    .add-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+    .add-top h2 { font-size: 20px; }
+    .add-top .icon-action { border-color: transparent; }
+    .add-options { display: grid; gap: 4px; }
+    .add-option { display: grid; align-items: center; gap: 3px 10px; grid-template-columns: 16px minmax(0,1fr) auto; padding: 10px; border-radius: 8px; min-height: 44px; overflow-wrap: anywhere; }
+    .add-option small { grid-column: 2 / -1; }
+    .add-option.active { background: var(--wash); color: var(--blue); }
+    .add-option.active b { font-weight: 750; }
+    .add-option:not(.active) { border-bottom: 1px solid var(--rule); }
+    .add-option .action-mark { color: var(--blue); }
+    .add-option > b { font-size: 13px; }
+    .add-option > span:last-child { color: var(--secondary); font-size: 12px; }
+    .folder-preview { margin: 13px 0 10px; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
+    .folder-root { display: block; padding: 8px 10px; background: var(--canvas); color: var(--secondary); border-bottom: 1px solid var(--line); }
+    .folder-preview li { padding: 8px 10px; min-height: 41px; display: flex; align-items: center; gap: 7px; overflow-wrap: anywhere; }
+    .folder-preview li + li { border-top: 1px solid var(--rule); }
+    .folder-preview li.selected { background: var(--wash); color: var(--blue); font-weight: 740; }
+    .folder-preview li small { margin-left: auto; flex: none; }
+    .path-label { color: var(--secondary); font-size: 12px; }
+    .path-preview { display: block; margin-top: 3px; padding: 8px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--canvas); }
+    .add-footer { display: flex; justify-content: flex-end; gap: 7px; margin-top: 13px; }
+
+    @media (max-width: 1199px) {
+      .workspace-preview { grid-template-columns: 146px minmax(0, 1fr); }
+      .desk-header { padding-inline: 18px; }
+      .desk-grid { gap: 14px; padding: 18px; grid-template-columns: minmax(0,1fr) minmax(270px,315px); }
+      .tile { padding: 11px; }
+      .usage-grid, .favorites-grid { gap: 8px; }
+    }
+
+    @media (max-width: 1040px) {
+      .desk-grid { grid-template-columns: minmax(0,1fr); gap: 24px; }
+      .add-preview { max-width: 520px; }
+    }
+
+    @media (max-width: 760px) {
+      .workspace-preview { grid-template-columns: minmax(0,1fr); }
+      .menu-pane { padding: 10px 12px 0; border: 0; border-bottom: 1px solid var(--rule); }
+      .wordmark { margin: 0 0 6px; }
+      .menu-links { grid-template-columns: repeat(5, minmax(0,1fr)); gap: 2px; }
+      .menu-entry { justify-content: center; padding-inline: 4px; gap: 4px; font-size: 13px; }
+      .menu-entry .menu-mark { display: none; }
+      .desk-header { flex-wrap: wrap; padding: 9px 12px; gap: 6px; }
+      .desk-header > b { display: none; }
+      .search-box { order: 1; width: 100%; }
+      .desk-actions { width: 100%; flex-wrap: wrap; gap: 6px; }
+      .desk-actions a:first-of-type { flex: 1; }
+      .desk-grid { padding: 16px 12px; }
+      .home-content > h1 { margin-bottom: 18px; }
+    }
+
+    @media (max-width: 475px) {
+      .usage-grid, .favorites-grid { grid-template-columns: minmax(0,1fr); }
+      .home-section + .home-section { margin-top: 19px; }
+      .add-preview { padding: 13px; }
+      .request-row .ui-action { padding-inline: 7px; font-size: 12px; }
+      .pick-row { grid-template-columns: auto minmax(0, 1fr) auto; }
+    }
+  </style>
+</head>
+<body class="cc-preview">
+  <a class="skip" href="#home-preview">본문으로 건너뛰기</a>
+  <p class="mock-notice">목업(가짜 데이터)</p>
+  <div class="workspace-preview">
+    <aside class="menu-pane" aria-label="전역 탐색">
+      <p class="wordmark"><img src="../static/brand/app-icon.svg" alt="" width="27" height="27">Control Center</p>
+      <nav class="menu-links" aria-label="주 메뉴">
+        <a class="menu-entry" href="#home-preview" aria-current="page"><span class="menu-mark" style="--glyph:url('assets/icons/grid.svg')" aria-hidden="true"></span>홈</a>
+        <button class="menu-entry" type="button" disabled><span class="menu-mark" style="--glyph:url('assets/icons/list.svg')" aria-hidden="true"></span>프로젝트</button>
+        <button class="menu-entry" type="button" disabled><span class="menu-mark" style="--glyph:url('../static/icons/activity.svg')" aria-hidden="true"></span>사용량</button>
+        <button class="menu-entry" type="button" disabled><span class="menu-mark" style="--glyph:url('assets/icons/archive.svg')" aria-hidden="true"></span>보관함</button>
+        <button class="menu-entry" type="button" disabled><span class="menu-mark" style="--glyph:url('../static/icons/panel.svg')" aria-hidden="true"></span>설정</button>
+      </nav>
+    </aside>
+
+    <div class="desk">
+      <header class="desk-header">
+        <b>홈</b>
+        <label class="search-box">
+          <span class="action-mark" style="--glyph:url('assets/icons/search.svg')" aria-hidden="true"></span>
+          <input type="search" aria-label="등록 프로젝트 검색" placeholder="프로젝트 검색" readonly>
+        </label>
+        <div class="desk-actions">
+          <button class="ui-action is-unavailable" type="button" disabled>설명하기 <small>Phase 2</small></button>
+          <a class="ui-action is-primary" href="#project-add" aria-controls="project-add" aria-expanded="true">
+            <span class="action-mark" style="--glyph:url('assets/icons/plus.svg')" aria-hidden="true"></span>프로젝트 추가
+          </a>
+          <button class="ui-action icon-action" type="button" aria-label="설정" disabled><span class="action-mark" style="--glyph:url('../static/icons/panel.svg')" aria-hidden="true"></span></button>
+        </div>
+      </header>
+
+      <div class="desk-grid">
+        <main class="home-content" id="home-preview">
+          <h1>작업 공간</h1>
+          <section class="home-section" aria-labelledby="usage-title">
+            <div class="section-title">
+              <h2 id="usage-title">AI 사용량</h2>
+              <small class="section-note">마지막 갱신 13:28</small>
+            </div>
+            <div class="usage-grid">
+              <article class="tile" aria-labelledby="claude-title">
+                <div class="tile-top">
+                  <span class="provider-mark claude" aria-hidden="true">C</span>
+                  <div class="tile-heading"><h3 id="claude-title">Claude Code</h3><small class="provider-state">연결됨 · 한도 비공식 조회</small></div>
+                </div>
+                <dl class="usage-data">
+                  <div class="quota-line" style="--limit-used:38%">
+                    <dt><small>5시간 한도 · 15:00 초기화</small></dt><dd>38%</dd>
+                  </div>
+                  <div class="stat-line"><dt>주간 한도 · 월 09:00 초기화</dt><dd>21%</dd></div>
+                </dl>
+                <p class="usage-foot">로컬 로그 · 오늘 <strong>182,400 토큰</strong></p>
+              </article>
+              <article class="tile" aria-labelledby="codex-title">
+                <div class="tile-top">
+                  <span class="provider-mark" aria-hidden="true">CX</span>
+                  <div class="tile-heading"><h3 id="codex-title">Codex</h3><small class="provider-state">연결됨 · 한도 비공식 조회</small></div>
+                </div>
+                <dl class="usage-data">
+                  <div class="quota-line" style="--limit-used:24%">
+                    <dt><small>5시간 한도 · 16:10 초기화</small></dt><dd>24%</dd>
+                  </div>
+                  <div class="stat-line"><dt>주간 한도 · 화 09:00 초기화</dt><dd>34%</dd></div>
+                </dl>
+                <p class="usage-foot">로컬 로그 · 오늘 <strong>96,800 토큰</strong></p>
+              </article>
+            </div>
+            <p class="unverified"><span>Gemini CLI · 미확인</span><span>Antigravity · 미확인</span></p>
+          </section>
+
+          <section class="home-section" aria-labelledby="attention-title">
+            <div class="section-title">
+              <h2 id="attention-title">확인 필요<span class="count">2건</span></h2>
+            </div>
+            <ul class="rows">
+              <li class="request-row">
+                <div>
+                  <div class="request-context"><strong>Agent Team</strong><span>Codex</span><span class="request-type">승인 요청</span><small>12분 대기</small></div>
+                  <p>보고서 화면 변경 검토</p>
+                  <small class="request-summary">표와 원본 메일 연결이 적절한지 확인해 주세요.</small>
+                </div>
+                <button class="ui-action" type="button" disabled>검토하기</button>
+              </li>
+              <li class="request-row">
+                <div>
+                  <div class="request-context"><strong>Hack App</strong><span>Claude Code</span><span class="request-type">실기기 확인</span><small>1일 대기</small></div>
+                  <p>휴대폰에서 메모 저장 확인</p>
+                  <small class="request-summary">한글로 입력한 뒤 앱을 전환해도 저장되는지 확인합니다.</small>
+                </div>
+                <button class="ui-action" type="button" disabled>확인하기</button>
+              </li>
+            </ul>
+          </section>
+
+          <section class="home-section" aria-labelledby="favorites-title">
+            <div class="section-title">
+              <h2 id="favorites-title">즐겨찾기<span class="count">2개</span></h2>
+            </div>
+            <div class="favorites-grid">
+              <article class="tile">
+                <div class="tile-top">
+                  <span class="project-mark" aria-hidden="true">AT</span>
+                  <div class="tile-heading"><h3>Agent Team</h3><small>에이전트 연결됨</small></div>
+                  <span class="favorite-mark" aria-label="즐겨찾기">★</span>
+                </div>
+              </article>
+              <article class="tile">
+                <div class="tile-top">
+                  <span class="project-mark teal" aria-hidden="true">HA</span>
+                  <div class="tile-heading"><h3>Hack App</h3><small>로컬 프로젝트</small></div>
+                  <span class="favorite-mark" aria-label="즐겨찾기">★</span>
+                </div>
+              </article>
+            </div>
+          </section>
+
+          <section class="home-section" aria-labelledby="recent-title">
+            <div class="section-title">
+              <h2 id="recent-title">최근 사용한 프로젝트</h2>
+            </div>
+            <ul class="rows">
+              <li class="pick-row"><span class="project-mark" aria-hidden="true">AT</span><span><strong>Agent Team</strong> <small aria-label="즐겨찾기">★</small></span><small>오늘 13:24</small></li>
+              <li class="pick-row"><span class="project-mark teal" aria-hidden="true">HA</span><span><strong>Hack App</strong> <small aria-label="즐겨찾기">★</small></span><small>어제 18:10</small></li>
+              <li class="pick-row"><span class="project-mark indigo" aria-hidden="true">NL</span><span><strong>노트 실험실</strong></span><small>12월 19일</small></li>
+            </ul>
+          </section>
+        </main>
+
+        <section class="add-preview" id="project-add" role="dialog" aria-modal="false" aria-labelledby="add-title">
+          <div class="add-top">
+            <h2 id="add-title">프로젝트 추가</h2>
+            <button class="ui-action icon-action" type="button" aria-label="프로젝트 추가 창 닫기" disabled><span class="action-mark" style="--glyph:url('../static/icons/x.svg')" aria-hidden="true"></span></button>
+          </div>
+          <ul class="add-options">
+            <li class="add-option active" aria-current="true">
+              <span class="action-mark" style="--glyph:url('assets/icons/grid.svg')" aria-hidden="true"></span>
+              <b>기존 프로젝트 폴더 선택</b><span>선택 중</span>
+              <small>설정한 탐색 경로에서 폴더를 고릅니다.</small>
+            </li>
+            <li class="add-option">
+              <span class="action-mark" style="--glyph:url('assets/icons/plus.svg')" aria-hidden="true"></span>
+              <b>새 프로젝트 생성</b>
+              <small>허용 위치에서 빈 폴더를 만듭니다.</small>
+            </li>
+            <li class="add-option">
+              <span class="action-mark" style="--glyph:url('assets/icons/search.svg')" aria-hidden="true"></span>
+              <b>자동 발견된 미등록 프로젝트 추천</b><span>1개</span>
+              <small>web-toolkit · 미등록</small>
+            </li>
+            <li class="add-option">
+              <span class="action-mark" style="--glyph:url('../static/icons/panel.svg')" aria-hidden="true"></span>
+              <b>자동 탐색 경로 설정</b>
+              <small><code>~/projects</code> · 탐색 경로 1개</small>
+            </li>
+          </ul>
+          <div class="folder-preview" aria-label="선택 가능한 기존 폴더">
+            <span class="folder-root"><code>/home/me/projects</code></span>
+            <ul>
+              <li><span class="action-mark" style="--glyph:url('assets/icons/grid.svg')" aria-hidden="true"></span>notes-lab <small>등록됨</small></li>
+              <li class="selected"><span class="action-mark" style="--glyph:url('assets/icons/check.svg')" aria-hidden="true"></span>web-toolkit <small>선택됨</small></li>
+            </ul>
+          </div>
+          <p class="path-label">경로 직접 입력 또는 목록에서 선택</p>
+          <code class="path-preview">/home/me/projects/web-toolkit</code>
+          <div class="add-footer">
+            <button class="ui-action" type="button" disabled>취소</button>
+            <button class="ui-action is-primary" type="button" disabled>폴더 등록</button>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
