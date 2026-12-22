@@ -50,4 +50,14 @@ const text = html => html.replace(/<[^>]+>/g, " ");
 for (const v of ["mail", "log"]) assert.doesNotMatch(text(VIEWS[v][1](d)), /MSG-|depth|NEEDS_ATTN|send-keys/);
 ui.raw = true;
 assert.match(text(VIEWS.log[1](d)), /MSG-0001/);
+// 등록 프로젝트: 이름과 경로는 글자로만 나오고, 보관 여부로 목록이 갈린다
+const Projects = require("./views/projects.js");
+const evil = { id: 'a"b', display_name: "<img src=x>", canonical_path: "/w/<b>", icon: "<svg onload=1>", favorite: true, archived_at: null, last_opened_at: null, exists: true, teams: ["T #1"] };
+for (const html of [Projects.listHTML([evil], false), Projects.detailHTML(evil), Projects.markHTML(evil)]) assert.doesNotMatch(html, /<img|<b>x|\/w\/<b>|onload|data-id="a"b/);
+assert.match(Projects.detailHTML(evil), /href="#\/p\/T%20%231"/);
+assert.match(Projects.detailHTML({ ...evil, archived_at: 1 }), /data-do="restore"/);
+// 새 폴더는 최종 경로를 보여 준 다음에만 만들기 버튼이 나온다
+const reg = { projects: [], scan_roots: [], create_root: "/p" };
+assert.doesNotMatch(Projects.dialogHTML(reg, { mode: "create", values: {} }), /data-do="create"/);
+assert.match(Projects.dialogHTML(reg, { mode: "create", values: {}, preview: { path: "/p/new", display_name: "new" } }), /\/p\/new<\/code>[\s\S]*data-do="create"/);
 console.log("ok");

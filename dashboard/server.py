@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""agent-team 웹 대시보드 (읽기 전용).
+"""agent-team 웹 대시보드.
 
 원본 scripts/agent-team 은 건드리지 않고, 팀이 남기는 파일과 tmux 상태만 읽어서
-브라우저에 보여준다. 표준 라이브러리만 쓴다.
+브라우저에 보여준다. 쓰기는 이 PC에서 온 프로젝트 등록 요청(/api/registry/*)뿐이다. 표준 라이브러리만 쓴다.
 
   python3 dashboard/server.py                 # cwd에서 위로 올라가며 .agent-mail 을 찾음
   python3 dashboard/server.py --repo ~/proj   # 대상 프로젝트 지정
@@ -14,6 +14,8 @@
 """
 
 import argparse
+import hmac
+import ipaddress
 import json
 import os
 import re
@@ -30,7 +32,7 @@ HERE = Path(__file__).resolve().parent
 if __package__:
     from .core import limits as limits_module
     from .core.limits import BACKOFF, LIMITS, LIMITS_TTL, USAGE_TTL, Limits, Usage, rate_limited, retry_after
-    from .modules import agent_team, repo as repo_module
+    from .modules import agent_team, projects as projects_module, repo as repo_module
     from .reports.engine import calculated_blocks as report_blocks
     from .modules.agent_team import (
         ACTIVE_SEC, ATTN_RE, BUSY_RE, FIELD_RE, MSG_RE, RELAY_RE, SCAN_SEC, TAIL_LINES,
@@ -42,7 +44,7 @@ if __package__:
 else:
     from core import limits as limits_module
     from core.limits import BACKOFF, LIMITS, LIMITS_TTL, USAGE_TTL, Limits, Usage, rate_limited, retry_after
-    from modules import agent_team, repo as repo_module
+    from modules import agent_team, projects as projects_module, repo as repo_module
     from reports.engine import calculated_blocks as report_blocks
     from modules.agent_team import (
         ACTIVE_SEC, ATTN_RE, BUSY_RE, FIELD_RE, MSG_RE, RELAY_RE, SCAN_SEC, TAIL_LINES,
@@ -57,7 +59,9 @@ else:
 PAGES = {"/": "index.html", "/index.html": "index.html", "/style.css": "style.css",
          "/app.js": "app.js", "/render.js": "render.js", "/report.js": "report.js",
          "/views/agent-team.js": "views/agent-team.js", "/views/overview.js": "views/overview.js",
-         "/views/settings.js": "views/settings.js", "/views/usage.js": "views/usage.js"}
+         "/views/settings.js": "views/settings.js", "/views/projects.js": "views/projects.js",
+         "/views/usage.js": "views/usage.js"}
+MAX_BODY = 64 * 1024
 REPORT_MAIL_ID = re.compile(r"^MSG-\d{4,6}$")
 ISSUES = repo_module.IssueCache()
 SAMPLES = HERE / "design-ref" / "report-samples"
@@ -79,8 +83,9 @@ def static_file(path):
     return f if ok else None
 
 
-def make_handler(live, issue_cache=None, repo_reader=None, issue_status_reader=None):
-    """live: {팀 이름: (repo, team, maildir, usage)}. --scan이면 실행 중에 바뀐다."""
+def make_handler(live, issue_cache=None, repo_reader=None, issue_status_reader=None, registry=None):
+    """live: {팀 이름: (repo, team, maildir, usage)}. --scan이면 실행 중에 바뀐다.
+    registry가 없으면 등록 API를 끈다. 실제 설정 파일을 쓰는 것은 main()뿐이다."""
     if issue_cache is None:
         issue_cache = ISSUES
     if repo_reader is None:
@@ -103,6 +108,60 @@ def make_handler(live, issue_cache=None, repo_reader=None, issue_status_reader=N
 
         def send_json(self, code, data):
             self.send(code, json.dumps(data, ensure_ascii=False).encode(), "application/json")
+
+        def local_only(self):
+            """등록 API는 이 PC의 브라우저만 쓴다. Host도 봐야 DNS rebinding으로 토큰을 읽어 가지 못한다."""
+            try:
+                host = urlsplit(f"//{self.headers.get('Host', '')}").hostname
+            except ValueError:
+                host = None
+            if not ipaddress.ip_address(self.client_address[0]).is_loopback or host not in ("localhost", "127.0.0.1", "::1"):
+                raise projects_module.RegistryError(403, "프로젝트 등록은 이 PC의 localhost 주소에서만 쓸 수 있습니다.")
+            if registry is None:
+                raise projects_module.RegistryError(503, "프로젝트 등록을 사용할 수 없습니다.")
+
+        def registry_call(self, fn):
+            try:
+                code, data = 200, fn()
+            except projects_module.RegistryError as e:
+                code, data = e.status, {"error": str(e), **e.extra}
+            except OSError as e:
+                code, data = 500, {"error": f"파일을 읽거나 쓰지 못했습니다: {type(e).__name__}"}
+            self.send_json(code, data)
+
+        def registry_get(self, path, query, teams):
+            self.local_only()
+            if path == "/api/registry":
+                return registry.view(teams.values())
+            if path == "/api/registry/candidates":
+                return registry.candidates()
+            if path == "/api/registry/folders":
+                return registry.folders(query.get("root", [""])[0], query.get("path", [""])[0])
+            raise projects_module.RegistryError(404, "없는 주소입니다.")
+
+        def registry_post(self, raw):
+            self.local_only()
+            if self.headers.get("Origin") != f"http://{self.headers.get('Host')}":
+                raise projects_module.RegistryError(403, "같은 주소의 화면에서 보낸 요청만 받습니다.")
+            if not hmac.compare_digest(self.headers.get("X-Control-Token", "").encode(), registry.token.encode()):
+                raise projects_module.RegistryError(403, "화면을 새로 고친 뒤 다시 시도하세요.")
+            if self.headers.get_content_type() != "application/json" or raw is None:
+                raise projects_module.RegistryError(400, "JSON 요청이 아니거나 너무 큽니다.")
+            action = projects_module.ACTIONS.get(urlsplit(self.path).path.removeprefix("/api/registry/"))
+            if action is None:
+                raise projects_module.RegistryError(404, "없는 동작입니다.")
+            try:
+                body = json.loads(raw)
+            except ValueError:
+                body = None
+            if not isinstance(body, dict):
+                raise projects_module.RegistryError(400, "JSON 객체가 필요합니다.")
+            return action(registry, body)
+
+        def do_POST(self):
+            length = self.headers.get("Content-Length", "")
+            raw = self.rfile.read(int(length)) if re.fullmatch(r"[0-9]{1,6}", length) and int(length) <= MAX_BODY else None
+            self.registry_call(lambda: self.registry_post(raw))
 
         def sample_stream(self, query):
             """보고서 샘플을 SSE로 흘린다 (REPORT_DESIGN 8장의 검수 모드). 검증 없이 그대로 보내고, 렌더러가 막는다."""
@@ -149,6 +208,8 @@ def make_handler(live, issue_cache=None, repo_reader=None, issue_status_reader=N
             teams = dict(live)   # 요청을 처리하는 동안 목록이 바뀌지 않게
             if path == "/api/report/stream":
                 return self.sample_stream(query)
+            if path == "/api/registry" or path.startswith("/api/registry/"):
+                return self.registry_call(lambda: self.registry_get(path, query, teams))
             if path == "/api/usage":
                 try:
                     data = limits_module.control_center_usage(list(teams.values()))
@@ -264,7 +325,7 @@ def make_handler(live, issue_cache=None, repo_reader=None, issue_status_reader=N
 
 
 def main():
-    ap = argparse.ArgumentParser(description="agent-team 웹 대시보드 (읽기 전용)")
+    ap = argparse.ArgumentParser(description="agent-team 웹 대시보드")
     ap.add_argument("--repo", action="append", default=[], help="팀이 도는 프로젝트 경로. 여러 번 쓸 수 있다 (기본: cwd에서 위로 탐색)")
     ap.add_argument("--scan", action="append", default=[], metavar="폴더",
                     help=f"이 폴더 아래 2단계 깊이까지 프로젝트를 찾고 {SCAN_SEC}초마다 다시 찾는다. 여러 번 쓸 수 있다")
@@ -281,7 +342,7 @@ def main():
         sys.exit("--team 은 --repo 가 하나일 때만 쓸 수 있습니다.")
     found = load_teams(args.repo, args.team) if args.repo or not folders else {}
     teams = {name: (*t, Usage(*t)) for name, t in found.items()}
-    srv = ThreadingHTTPServer((args.host, args.port), make_handler(teams))
+    srv = ThreadingHTTPServer((args.host, args.port), make_handler(teams, registry=projects_module.Registry(scan_folders=folders)))
     for _, team, maildir, _ in teams.values():
         print(f"팀 {team} ({maildir})")
     if folders:

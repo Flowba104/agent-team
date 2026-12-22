@@ -1,0 +1,348 @@
+"use strict";
+// 등록 프로젝트의 목록·상세·보관함, 추가 창, 탐색 경로 편집기. 저장과 검증은 모두 서버(/api/registry)가 한다.
+(() => {
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const ICONS = {
+  folder: ["폴더", '<path d="M3 6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v10H3Z"/>'],
+  terminal: ["터미널", '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3m6 0h4"/>'],
+  globe: ["웹", '<circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/>'],
+  flask: ["실험", '<path d="M9 3h6m-5 0v7l-6 9c-.7 1.1 0 2 1.3 2h13.4c1.3 0 2-.9 1.3-2l-6-9V3M7 15h10"/>'],
+  blocks: ["블록", '<rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="8" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/><path d="M17 13v8m-4-4h8"/>'],
+  bot: ["에이전트", '<rect x="3" y="7" width="18" height="13" rx="4"/><path d="M12 7V3m-2 0h4M8 12h.01M16 12h.01M9 16h6M1 11v5m22-5v5"/>'],
+};
+
+const href = id => `#/projects/${encodeURIComponent(id)}`;
+const markHTML = p => `<span class="project-mark"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true">${(ICONS[p.icon] || ICONS.folder)[1]}</svg></span>`;
+const stateText = p => p.exists === false ? "폴더 없음" : p.teams?.length ? "에이전트 연결됨" : "로컬 프로젝트";
+const timeText = ts => ts ? new Date(ts * 1000).toLocaleString("ko-KR", { dateStyle: "medium", timeStyle: "short" }) : "아직 없음";
+// data-do는 동작, data-key는 다시 그린 뒤 초점을 돌려줄 자리
+const button = (act, label, { id = "", cls = "ui-action", key = `${act}:${id}`, attrs = "" } = {}) =>
+  `<button type="button" class="${cls}" data-do="${act}" data-id="${esc(id)}" data-key="${esc(key)}" ${attrs}>${label}</button>`;
+const input = (field, label, attrs = "") =>
+  `<label class="field"><span>${label}</span><input data-field="${field}" data-key="field:${field}" autocomplete="off" spellcheck="false" ${attrs}></label>`;
+const starHTML = p => button("favorite", p.favorite ? "★" : "☆", { id: p.id, cls: "ui-action icon-action",
+  attrs: `aria-pressed="${!!p.favorite}" aria-label="${esc(p.display_name)} 즐겨찾기"` });
+
+function listHTML(projects, archived) {
+  if (!projects.length) return `<p class="overview-empty">${archived ? "보관한 프로젝트가 없습니다." : "등록한 프로젝트가 없습니다. 프로젝트 추가에서 폴더를 등록하세요."}</p>`;
+  return `<ul class="rows">${projects.map(p => `<li class="pick-row">${markHTML(p)}<span><a href="${href(p.id)}" data-key="open:${esc(p.id)}"><b>${esc(p.display_name)}</b></a><br><small>${stateText(p)}</small></span>
+    <span class="row-actions">${archived ? button("restore", "복원", { id: p.id, attrs: `aria-label="${esc(p.display_name)} 복원"` })
+      : starHTML(p) + button("archive", "보관", { id: p.id, attrs: `aria-label="${esc(p.display_name)} 보관"` })}</span></li>`).join("")}</ul>`;
+}
+
+function detailHTML(p) {
+  const teams = (p.teams || []).map(t => `<li class="pick-row"><a href="#/p/${encodeURIComponent(t)}">${esc(t)} 팀 열기</a></li>`).join("");
+  return `<header class="page-head"><h1 tabindex="-1">${esc(p.display_name)}</h1><small>${p.archived_at ? "보관됨" : stateText(p)}</small></header>
+    <code class="path-preview">${esc(p.canonical_path)}</code>
+    ${p.exists === false ? '<p class="form-error">폴더를 찾을 수 없습니다. 옮기거나 지웠는지 확인하세요. 등록 정보는 그대로 있습니다.</p>' : ""}
+    <p class="muted">최근 사용 ${timeText(p.last_opened_at)}</p>
+    ${teams ? `<section class="home-section"><div class="section-title"><h2>연결된 에이전트 팀</h2></div><ul class="rows">${teams}</ul></section>` : ""}
+    <section class="home-section"><div class="section-title"><h2>표시 설정</h2></div>
+      <form data-form="save" data-id="${esc(p.id)}">${input("display_name", "이름", 'maxlength="80" required')}
+        <label class="field"><span>아이콘</span><select data-field="icon" data-key="field:icon">${Object.entries(ICONS).map(([k, [name]]) => `<option value="${k}">${name}</option>`).join("")}</select></label>
+        <div class="row-actions"><button class="ui-action primary" data-key="save">저장</button>${starHTML(p)}
+        ${p.archived_at ? button("restore", "복원", { id: p.id, key: "shelf" }) : button("archive", "보관", { id: p.id, key: "shelf" })}</div></form></section>`;
+}
+
+function rootsHTML(registry, error) {
+  const rows = (registry?.scan_roots || []).map(r => `<li class="pick-row"><span></span><span><code>${esc(r.path)}</code><br><small>${!r.exists ? "폴더 없음" : r.confirmed ? "사용 중" : "서버 실행 옵션에서 가져옴 · 추천에만 사용"}</small></span>
+    ${r.confirmed ? button("remove-root", "제거", { id: r.path, attrs: `aria-label="${esc(r.path)} 제거"` }) : button("add-root", "사용", { id: r.path, attrs: `aria-label="${esc(r.path)} 사용"` })}</li>`).join("");
+  return `<p class="muted">이 경로 아래의 폴더만 고르거나 입력해서 등록할 수 있습니다. 제거해도 이미 등록한 프로젝트는 그대로입니다.</p>
+    ${rows ? `<ul class="rows">${rows}</ul>` : '<p class="overview-empty">탐색 경로가 없습니다.</p>'}
+    <form data-form="root">${input("root", "추가할 폴더의 절대 경로", 'placeholder="~/projects" required')}
+    ${error ? `<p class="form-error" role="alert">${esc(error)}</p>` : ""}
+    <div class="add-footer"><button class="ui-action primary" data-key="root-submit">경로 추가</button></div></form>`;
+}
+
+const MODES = { folder: "기존 프로젝트 폴더 선택", create: "새 프로젝트 생성", recommend: "자동 발견된 미등록 프로젝트 추천", roots: "자동 탐색 경로 설정" };
+
+function folderHTML(registry, add) {
+  const roots = registry.scan_roots.filter(r => r.confirmed);
+  if (!roots.length) {
+    const found = registry.scan_roots.filter(r => r.exists);
+    return `<p>폴더를 찾아볼 탐색 경로를 먼저 정해야 합니다.</p>${found.map(r => `<code class="path-preview">${esc(r.path)}</code><div class="add-footer">${button("add-root", "이 경로 사용", { id: r.path, cls: "ui-action primary" })}</div>`).join("")}
+      <div class="add-footer">${button("mode", "다른 경로 추가", { id: "roots", key: "to-roots" })}</div>`;
+  }
+  const at = add.listing;
+  if (!at && add.busy) return "";   // 읽는 중에 보였다가 교체되면 그 사이의 선택이 사라진다
+  const rows = !at ? "" : at.folders.map(f => `<li style="display:flex">${button("pick", `${esc(f.name)}${f.project_id ? ` <small>${f.archived ? "보관됨" : "등록됨"}</small>` : ""}`, { id: f.path, cls: "", attrs: `aria-pressed="${add.values.path === f.path}"` })}
+    ${button("enter", "열기", { id: f.relative, cls: "", attrs: `style="width:auto;flex:none" aria-label="${esc(f.name)} 안의 폴더 보기"` })}</li>`).join("");
+  return `${roots.length > 1 ? `<label class="field"><span>탐색 경로</span><select data-field="at" data-key="field:at">${roots.map(r => `<option value="${esc(r.path)}">${esc(r.path)}</option>`).join("")}</select></label>` : ""}
+    ${at ? `<code class="path-preview">${esc(at.path)}</code>${at.parent === null ? "" : `<div class="row-actions">${button("enter", "상위 폴더", { id: at.parent, key: "up" })}</div>`}
+      ${rows ? `<ul class="folder-list">${rows}</ul>` : '<p class="overview-empty">이 안에 폴더가 없습니다.</p>'}${at.truncated ? '<p class="muted">폴더가 많아 일부만 보입니다. 나머지는 경로를 직접 입력하세요.</p>' : ""}` : ""}
+    <form data-form="register">${input("path", "선택한 폴더 또는 절대 경로 직접 입력", "required")}
+    <div class="add-footer">${button("close", "취소")}<button class="ui-action primary" data-key="submit">폴더 등록</button></div></form>`;
+}
+
+function createHTML(registry, add) {
+  if (add.preview) return `<p>${add.half ? "폴더는 이미 있고 등록만 남았습니다. 등록할 이름:" : "아래 위치에 빈 폴더 하나를 만들고 등록합니다. 등록할 이름:"} <b>${esc(add.preview.display_name)}</b></p><code class="path-preview">${esc(add.preview.path)}</code>
+    <div class="add-footer">${button("back", "뒤로")}${button("create", add.half ? "등록 다시 시도" : "이 위치에 만들기", { cls: "ui-action primary" })}</div>`;
+  return `<p class="muted"><code>${esc(registry.create_root)}</code> 바로 아래에 빈 폴더를 만듭니다.</p>
+    <form data-form="preview">${input("name", "폴더 이름", 'maxlength="80" required')}${input("display_name", "표시 이름 (비우면 폴더 이름)", 'maxlength="80"')}
+    <div class="add-footer">${button("close", "취소")}<button class="ui-action primary" data-key="submit">최종 경로 확인</button></div></form>`;
+}
+
+function recommendHTML(add) {
+  if (!add.candidates) return "";
+  if (!add.candidates.length) return '<p class="overview-empty">새로 찾은 프로젝트가 없습니다.</p>';
+  return `<ul class="rows">${add.candidates.map(c => `<li class="pick-row"><span></span><span><b>${esc(c.name)}</b><br><small>${esc(c.path)}</small></span>${button("register-found", "등록", { id: c.path, attrs: `aria-label="${esc(c.name)} 등록"` })}</li>`).join("")}</ul>`;
+}
+
+function dialogHTML(registry, add) {
+  const body = !registry ? "" : registry.error ? `<p class="form-error">${esc(registry.error)}</p>`
+    : add.mode === "folder" ? folderHTML(registry, add) : add.mode === "create" ? createHTML(registry, add)
+      : add.mode === "recommend" ? recommendHTML(add) : rootsHTML(registry);
+  return `<div class="add-top"><h2 id="add-title" tabindex="-1">프로젝트 추가</h2>${button("close", "✕", { cls: "ui-action icon-action", key: "x", attrs: 'aria-label="프로젝트 추가 창 닫기"' })}</div>
+    <ul class="add-options">${Object.entries(MODES).map(([k, name]) => `<li>${button("mode", name, { id: k, cls: "", attrs: `aria-pressed="${add.mode === k}"` })}</li>`).join("")}</ul>
+    <div role="status">${add.busy || !registry ? '<p class="muted">처리하는 중</p>' : ""}${add.done ? `<p>${esc(add.done.text)} <a href="${href(add.done.id)}" data-key="done">${esc(add.done.name)} 열기</a></p>` : ""}</div>
+    ${add.error ? `<p class="form-error" role="alert">${esc(add.error)}</p>` : ""}${body}`;
+}
+
+// ── DOM ──────────────────────────────────────────────────────────────────
+
+let latest = null, page = null, box = null, opened = null, drafts = {};
+let rootsBox = null, rootsError = "", rootsValues = {};
+let dialog = null, trigger = null, add = null;
+
+/** 내용이 같으면 그대로 두고, 바뀌면 다시 그린 뒤 입력값과 초점을 돌려준다. */
+function paint(container, html, values) {
+  if (container.painted !== html) {
+    const active = container.contains(document.activeElement) ? document.activeElement : null;
+    const key = active?.dataset.key, caret = active?.tagName === "INPUT" ? [active.selectionStart, active.selectionEnd] : null;
+    container.innerHTML = html;
+    container.painted = html;
+    if (active) {
+      const next = [...container.querySelectorAll("[data-key]")].find(el => el.dataset.key === key) || container.querySelector('[tabindex="-1"]');
+      next?.focus({ preventScroll: true });
+      fill(container, values);
+      if (caret && next?.tagName === "INPUT") next.setSelectionRange(...caret);
+      return;
+    }
+  }
+  fill(container, values);
+}
+
+function fill(container, values) {
+  for (const el of container.querySelectorAll("[data-field]")) {
+    const value = values[el.dataset.field];
+    if (value !== undefined && el.value !== value) el.value = value;
+  }
+}
+
+async function get(path) {
+  const response = await fetch(`/api/registry${path}`, { cache: "no-store" });
+  const data = await response.json();
+  if (data.error) throw Object.assign(new Error(data.error), { data });
+  return data;
+}
+
+async function load() {
+  try { latest = await get(""); }
+  catch (e) { latest = { error: e.data ? e.message : "서버에 연결하지 못했습니다." }; }
+  return latest;
+}
+
+async function post(action, body) {
+  if (!latest?.token) await load();
+  let response, data;
+  try {
+    response = await fetch(`/api/registry/${action}`, { method: "POST", body: JSON.stringify(body),
+      headers: { "Content-Type": "application/json", "X-Control-Token": latest.token || "" } });
+    data = await response.json();
+  } catch { throw new Error("서버에 연결하지 못했습니다. 다시 시도하세요."); }
+  if (response.status === 403) await load();   // 서버가 다시 시작돼 토큰이 바뀌었으면 다음 시도에서 맞는다
+  if (!response.ok) throw Object.assign(new Error(data.error || "요청을 처리하지 못했습니다."), { data });
+  return data;
+}
+
+const changed = () => document.dispatchEvent(new CustomEvent("registry:changed"));
+
+function render(container, state) {
+  box = container;
+  page = state;
+  if (state.registry) latest = state.registry;
+  paintPage();
+}
+
+function paintPage(error = "") {
+  if (!box || !page) return;
+  const { registry } = page;
+  const head = title => `<header class="page-head"><h1 tabindex="-1">${title}</h1></header>`;
+  const alert = error ? `<p class="form-error" role="alert">${esc(error)}</p>` : "";
+  const title = page.page === "archive" ? "보관함" : "프로젝트";
+  if (!registry) return paint(box, `${head(title)}<p class="overview-empty">불러오는 중</p>`, {});
+  if (registry.error) return paint(box, `${head(title)}<p class="form-error" role="alert">${esc(registry.error)}</p>`, {});
+  if (page.page !== "project") {
+    const archived = page.page === "archive";
+    return paint(box, head(title) + alert + listHTML(registry.projects.filter(p => !!p.archived_at === archived), archived), {});
+  }
+  const p = registry.projects.find(x => x.id === page.id);
+  if (!p) return paint(box, `${head(title)}<p class="overview-empty">등록된 프로젝트를 찾을 수 없습니다. <a href="#/projects">목록으로</a></p>`, {});
+  paint(box, alert + detailHTML(p), { display_name: p.display_name, icon: p.icon, ...drafts });
+  if (opened !== p.id) {   // 주소로 들어온 한 번만. 재조회와 다시 그리기는 최근 사용이 아니다
+    opened = p.id;
+    if (!p.archived_at && p.exists !== false) post("opened", { id: p.id }).then(changed).catch(e => { if (page.id === p.id) paintPage(e.message); });
+  }
+}
+
+function renderRoots(container, registry) {
+  rootsBox = container;
+  if (registry) latest = registry;
+  const body = !registry ? '<p class="overview-empty">불러오는 중</p>' : registry.error ? `<p class="form-error" role="alert">${esc(registry.error)}</p>` : rootsHTML(registry, rootsError);
+  paint(container, `<section class="settings-section"><h2 tabindex="-1">${MODES.roots}</h2>${body}</section>`, rootsValues);
+}
+
+function paintDialog() {
+  if (dialog?.open) paint(dialog, dialogHTML(latest, add), add.values);
+}
+
+/** 창을 닫거나 다른 항목으로 옮긴 뒤 늦게 온 응답은 버린다. 쓰는 중에는 겹쳐 보내지 않고, 읽는 중이면 새 동작이 대신한다. */
+async function run(work, reading = false) {
+  if (add.busy && !add.reading) return;
+  const mine = add = { ...add, values: { ...add.values }, busy: true, reading, error: "", done: null };
+  paintDialog();
+  try { await work(mine); }
+  catch (e) {
+    mine.error = e.message;
+    if (e.data?.created_path) mine.half = true;
+  }
+  mine.busy = false;
+  if (mine === add) paintDialog();
+}
+
+function setMode(mode) {
+  add = { mode, values: {} };
+  if (latest?.projects && (mode === "create" || mode === "roots")) return paintDialog();   // 더 읽을 것이 없으면 바로 입력을 받는다
+  return run(async mine => {
+    await load();
+    if (latest.error) return;
+    const root = latest.scan_roots.find(r => r.confirmed);
+    if (mode === "folder" && root) await browse(mine, root.path, "");
+    if (mode === "recommend") mine.candidates = (await get("/candidates")).candidates;
+  }, true);
+}
+
+async function browse(mine, root, relative) {
+  mine.values.at = root;
+  mine.listing = null;
+  mine.listing = await get(`/folders?${new URLSearchParams({ root, path: relative })}`);
+}
+
+async function register(mine, path, candidate) {
+  const { status, project } = await post("register", { path, candidate });
+  mine.done = { id: project.id, name: project.display_name,
+    text: { registered: "등록했습니다.", existing: "이미 등록된 폴더입니다.", archived: "보관함에 있는 폴더입니다. 열어서 복원할 수 있습니다." }[status] };
+  changed();
+}
+
+function openAdd(from) {
+  trigger = from;
+  if (!dialog) {
+    dialog = document.createElement("dialog");
+    dialog.className = "add-dialog";
+    dialog.setAttribute("aria-labelledby", "add-title");
+    dialog.addEventListener("keydown", e => { if (e.key === "Escape") e.stopPropagation(); });   // 뒤에 열린 팀 상세 패널까지 닫지 않는다
+    dialog.addEventListener("close", () => { add = { values: {} }; trigger?.focus(); });
+    document.body.append(dialog);
+  }
+  if (!dialog.open) dialog.showModal();
+  setMode("folder");
+  dialog.querySelector('[data-key="mode:folder"]')?.focus();
+}
+
+const inDialog = el => !!dialog?.contains(el);
+
+/** 탐색 경로는 설정 화면과 추가 창이 같은 편집기를 쓴다. */
+async function editRoot(el, action, path) {
+  if (inDialog(el)) {
+    const mode = add.mode;
+    await run(async mine => {
+      await post(action, { path });
+      mine.values.root = "";
+      changed();
+      await load();
+    });
+    if (mode === "folder" && add.mode === mode && !add.error) await setMode("folder");
+    return;
+  }
+  rootsError = "";
+  try {
+    await post(action, { path });
+    rootsValues = { root: "" };
+    changed();
+  } catch (e) {
+    rootsError = e.message;
+    renderRoots(rootsBox, latest);
+  }
+}
+
+async function edit(action, body) {
+  try { await post(action, body); changed(); return true; }
+  catch (e) { paintPage(e.message); return false; }
+}
+
+const DO = {
+  favorite: el => edit("update", { id: el.dataset.id, favorite: el.getAttribute("aria-pressed") !== "true" }),
+  archive: el => edit("archive", { id: el.dataset.id }),
+  restore: el => edit("restore", { id: el.dataset.id }),
+  "add-root": el => editRoot(el, "add-root", el.dataset.id),
+  "remove-root": el => editRoot(el, "remove-root", el.dataset.id),
+  close: () => dialog.close(),
+  mode: el => setMode(el.dataset.id),
+  pick: el => { add.values.path = el.dataset.id; paintDialog(); },
+  enter: el => run(mine => browse(mine, mine.values.at, el.dataset.id), true),
+  back: () => { add.preview = add.half = null; add.error = ""; paintDialog(); },
+  "register-found": el => run(async mine => {
+    await register(mine, el.dataset.id, true);
+    mine.candidates = (await get("/candidates")).candidates;
+  }),
+  create: () => run(async mine => {
+    const { project } = await post("create", { confirm: mine.preview.confirm });
+    mine.preview = mine.half = null;
+    mine.values = { name: "", display_name: "" };
+    mine.done = { id: project.id, name: project.display_name, text: "폴더를 만들고 등록했습니다." };
+    changed();
+  }),
+};
+
+const FORMS = {
+  register: () => run(async mine => {
+    await register(mine, mine.values.path);
+    if (mine.values.at) await browse(mine, mine.values.at, mine.listing?.relative || "");
+  }),
+  preview: () => run(async mine => {
+    mine.preview = await post("create-preview", { name: mine.values.name, display_name: mine.values.display_name?.trim() || undefined });
+  }),
+  root: form => editRoot(form, "add-root", form.querySelector("input").value),
+  save: async form => {
+    const id = form.dataset.id, sent = { ...drafts };
+    if (await edit("update", { id, ...sent }) && page.id === id) {
+      for (const k in sent) if (drafts[k] === sent[k]) delete drafts[k];   // 저장하는 사이에 더 친 글자는 남긴다
+    }
+  },
+};
+
+const ProjectsView = { render, openAdd, renderRoots, markHTML, listHTML, detailHTML, dialogHTML };
+if (typeof module !== "undefined") module.exports = ProjectsView;
+else {
+  globalThis.ProjectsView = ProjectsView;
+  document.addEventListener("click", e => {
+    if (inDialog(e.target) && e.target.closest("a[href]")) return dialog.close();
+    const el = e.target.closest("[data-do]");
+    if (el) DO[el.dataset.do](el);
+  });
+  document.addEventListener("submit", e => {
+    const fn = FORMS[e.target.dataset.form];
+    if (fn) { e.preventDefault(); fn(e.target); }
+  });
+  document.addEventListener("input", e => {
+    const field = e.target.dataset.field;
+    if (!field) return;
+    if (inDialog(e.target)) {
+      if (field === "at") run(mine => browse(mine, e.target.value, ""), true);
+      else add.values[field] = e.target.value;
+    } else (field === "root" ? rootsValues : drafts)[field] = e.target.value;
+  });
+  window.addEventListener("hashchange", () => { opened = null; drafts = {}; rootsError = ""; rootsValues = {}; });
+}
+})();

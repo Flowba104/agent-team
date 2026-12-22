@@ -16,6 +16,7 @@ from pathlib import Path
 import server
 import core.limits as limit_module
 import modules.agent_team as agent_team
+import modules.projects as projects_module
 import modules.repo as repo_module
 
 RELAY = """[2026-01-02 03:04:05] watch.py 시작
@@ -480,4 +481,227 @@ with tempfile.TemporaryDirectory() as tmp:
         assert local["attention"] == [{"key": "0", "id": "MSG-0002", "thread": "MSG-0001", "text": "MSG-0002: needs human"}]
     finally:
         agent_team.tmux_sessions = old_sessions
+
+# 프로젝트 등록 (#17). 임시 폴더와 주입한 경로만 쓴다
+assert server.static_file("/views/projects.js") == server.HERE / "views/projects.js"
+assert server.static_file("/modules/projects.py") is None
+with tempfile.TemporaryDirectory() as tmp:
+    base = Path(tmp).resolve()
+    work, scanned, made, conf = base / "work", base / "scanned", base / "made", base / "conf/projects.json"
+    for d in ("work/app/inner", "work/.hidden", "work/other", "scanned/found/.agent-mail", "scanned/plain", "made", "secret/x"):
+        (base / d).mkdir(parents=True)
+    (work / "file.txt").write_text("")
+    (work / "out").symlink_to(base / "secret")
+    (work / "alias").symlink_to(work / "app")
+    now = [1000.0]
+
+    def new_registry():
+        return projects_module.Registry(conf, [scanned], made, clock=lambda: now[0])
+
+    def refused(status, fn, *a):
+        try:
+            fn(*a)
+        except projects_module.RegistryError as e:
+            assert e.status == status, (e.status, e)
+            return e
+        raise AssertionError("거부돼야 한다")
+
+    reg = new_registry()
+    first = reg.view()
+    assert first["projects"] == [] and not conf.exists()   # 읽기만으로는 파일을 만들지 않는다
+    assert first["scan_roots"] == [{"path": str(scanned), "confirmed": False, "exists": True}]
+
+    # --scan 경로는 추천의 출처일 뿐이다. 확인하기 전에는 목록도, 추천에 없는 폴더의 등록도 안 된다
+    assert reg.candidates()["candidates"] == [{"path": str(scanned / "found"), "name": "found", "teams": ["found"]}]
+    refused(403, reg.folders, str(scanned))
+    refused(403, reg.register, {"path": str(scanned / "plain")})
+    # 범위 밖은 있는 폴더든 없는 폴더든 같은 답이다
+    outside = {str(refused(403, reg.register, {"path": str(p)})) for p in (work / "app", base / "secret/x", base / "no-such")}
+    assert len(outside) == 1
+    for bad in ("work/app", "", None, 3, "/a\0b"):
+        refused(400, reg.register, {"path": bad})
+
+    refused(400, reg.add_root, {"path": str(work / "file.txt")})
+    for disk in ("/", "//", "/etc/..", "/mnt", "/mnt/c", "/mnt/D/"):
+        assert "디스크 전체" in str(refused(400, reg.add_root, {"path": disk})), disk
+    reg.add_root({"path": str(work)})
+    reg.add_root({"path": str(work) + "/"})
+    assert reg.load()["scan_roots"] == [str(work)]
+    listing = reg.folders(str(work))
+    assert [(f["name"], f["path"]) for f in listing["folders"]] == [("alias", str(work / "app")), ("app", str(work / "app")), ("other", str(work / "other"))]
+    assert reg.folders(str(work), "app")["parent"] == "." and reg.folders(str(work), "app")["folders"][0]["name"] == "inner"
+    for escape in ("..", "../secret", "out", "/etc"):
+        refused(403, reg.folders, str(work), escape)
+    refused(404, reg.folders, str(work), "nope")
+
+    # 정규 경로가 같으면 링크로 들어와도 하나다
+    app = reg.register({"path": str(work / "alias"), "display_name": "앱", "icon": "bot"})
+    assert app["status"] == "registered" and app["project"]["canonical_path"] == str(work / "app")
+    assert reg.register({"path": str(work / "app/../app")}) == {"status": "existing", "project": app["project"]}
+    refused(403, reg.register, {"path": str(work / "out/x")})
+    refused(404, reg.register, {"path": str(work / "nope")})
+    refused(400, reg.register, {"path": str(work / "other"), "icon": "<svg>"})
+    app_id = app["project"]["id"]
+
+    # 별표·이름은 최근 시각을 건드리지 않고, 보관 중 진입도 마찬가지다. 다시 시작해도 남는다
+    reg.update({"id": app_id, "favorite": True, "display_name": " 새 이름 "})
+    refused(400, reg.update, {"id": app_id, "favorite": "yes"})
+    refused(404, reg.update, {"id": "ghost", "favorite": True})
+    assert reg.view()["projects"][0]["last_opened_at"] is None
+    reg.opened({"id": app_id})
+    now[0] = 2000.0
+    refused(403, reg.register, {"path": str(scanned / "found")})   # 직접 입력은 추천 후보여도 같은 제한을 받는다
+    refused(403, reg.register, {"path": str(scanned / "plain"), "candidate": True})
+    found = reg.register({"path": str(scanned / "found"), "candidate": True})["project"]
+    reg.archive({"id": found["id"]})
+    reg.archive({"id": app_id})
+    reg.opened({"id": app_id})
+    assert reg.candidates()["candidates"] == [] and reg.register({"path": str(scanned / "found")})["status"] == "archived"
+    reg = new_registry()
+    kept = reg.restore({"id": app_id})["project"]
+    assert (kept["display_name"], kept["favorite"], kept["last_opened_at"], kept["archived_at"]) == ("새 이름", True, 1000.0, None)
+    assert reg.view([(work / "app", "alpha", None)])["projects"][0]["teams"] == ["alpha"]
+
+    # 두 탭(서버 객체 두 개)이 동시에 서로 다른 것을 바꿔도 잃지 않는다
+    regs = [new_registry() for _ in range(8)]
+    workers = [threading.Thread(target=r.register, args=({"path": str(work / "other")},)) for r in regs]
+    workers += [threading.Thread(target=r.update, args=({"id": app_id, "display_name": "동시"},)) for r in regs]
+    for w in workers: w.start()
+    for w in workers: w.join()
+    names = [p["display_name"] for p in reg.view()["projects"]]
+    assert sorted(names) == ["found", "other", "동시"], names
+    assert conf.stat().st_mode & 0o777 == 0o600 and [p.name for p in conf.parent.glob(".*")] == []
+
+    # 새 폴더: 확인한 경로 하나만 만들고, 다시 보내도 같은 결과다
+    for bad in ("../x", "a/b", "..", ".git", "a\\b", "", "a.", "-rf", "a\nb", None):
+        refused(400, reg.preview_create, {"name": bad})
+    preview = reg.preview_create({"name": "새 작업", "display_name": "작업"})
+    assert preview["path"] == str(made / "새 작업") and list(made.iterdir()) == []
+    refused(409, reg.create_empty_project, {})
+    refused(409, reg.create_empty_project, {"confirm": "x"})
+    results = []
+    workers = [threading.Thread(target=lambda: results.append(reg.create_empty_project({"confirm": preview["confirm"]}))) for _ in range(4)]
+    for w in workers: w.start()
+    for w in workers: w.join()
+    assert len(results) == 4 and all(r == results[0] for r in results) and results[0]["project"]["display_name"] == "작업"
+    assert [p.name for p in made.iterdir()] == ["새 작업"] and list((made / "새 작업").iterdir()) == []
+    refused(409, reg.preview_create, {"name": "새 작업"})
+
+    expired = reg.preview_create({"name": "late"})
+    now[0] += projects_module.CONFIRM_SEC
+    refused(409, reg.create_empty_project, {"confirm": expired["confirm"]})
+    a, b = reg.preview_create({"name": "race"}), reg.preview_create({"name": "race"})
+    reg.create_empty_project({"confirm": a["confirm"]})
+    refused(409, reg.create_empty_project, {"confirm": b["confirm"]})
+    taken = reg.preview_create({"name": "taken"})
+    (made / "taken").symlink_to(base / "secret")
+    refused(409, reg.create_empty_project, {"confirm": taken["confirm"]})
+    assert [p.name for p in (base / "secret").iterdir()] == ["x"]
+
+    # 저장만 실패하면 폴더와 경로를 알려 주고, 같은 확인이나 직접 등록으로 이어서 할 수 있다
+    def disk_full(data):
+        raise OSError(28, "full")
+    for name in ("half", "half2"):
+        half = reg.preview_create({"name": name})
+        reg.save = disk_full
+        assert refused(500, reg.create_empty_project, {"confirm": half["confirm"]}).extra == {"created_path": str(made / name)}
+        del reg.save
+        assert (made / name).is_dir() and name not in [p["display_name"] for p in reg.view()["projects"]]
+        now[0] += projects_module.CONFIRM_SEC   # 만든 뒤에는 시간이 지나고 다른 확인이 생겨도 등록을 이어서 할 수 있다
+        reg.preview_create({"name": "unrelated"})
+        if name == "half":
+            assert reg.create_empty_project({"confirm": half["confirm"]})["project"]["canonical_path"] == str(made / name)
+        else:
+            refused(403, new_registry().register, {"path": str(made / name)})   # 생성 위치라는 이유로 범위가 넓어지지 않는다
+            reg.add_root({"path": str(made)})
+            assert new_registry().register({"path": str(made / name)})["status"] == "registered"
+            reg.remove_root({"path": str(made)})
+
+    # 만든 폴더가 사라졌으면 같은 확인으로 다시 만들지 않는다. 끝난 확인은 만료되면 정리된다
+    gone = reg.preview_create({"name": "gone"})
+    reg.save = disk_full
+    refused(500, reg.create_empty_project, {"confirm": gone["confirm"]})
+    del reg.save
+    (made / "gone").rmdir()
+    for _ in range(2):
+        refused(409, reg.create_empty_project, {"confirm": gone["confirm"]})
+    assert not (made / "gone").exists()
+    now[0] += projects_module.CONFIRM_SEC
+    last = reg.preview_create({"name": "last"})
+    assert [k for k, c in reg.confirms.items() if c["path"].name != "half2"] == [last["confirm"]]   # half2는 다른 길로 등록했다
+
+    # 확인과 생성 사이에 생성 위치가 링크로 바뀌면 만들지 않는다
+    swapped = reg.preview_create({"name": "swap"})
+    made.rename(base / "made-old")
+    made.symlink_to(base / "secret")
+    refused(409, reg.create_empty_project, {"confirm": swapped["confirm"]})
+    refused(409, reg.preview_create, {"name": "swap"})
+    assert not (base / "secret/swap").exists()
+    made.unlink()
+    (base / "made-old").rename(made)
+
+    # HTTP: 토큰, 같은 출처, localhost, JSON이 모두 맞아야 쓴다
+    srv = server.ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler({"alpha": (work / "app", "alpha", work, None)}, registry=reg))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    here = f"127.0.0.1:{srv.server_port}"
+
+    def call(path, body=None, **headers):
+        data = None if body is None else body if isinstance(body, bytes) else json.dumps(body).encode()
+        head = {"Host": here, **({} if data is None else {"Origin": f"http://{here}", "X-Control-Token": reg.token, "Content-Type": "application/json"}),
+                **{k.replace("_", "-"): v for k, v in headers.items()}}
+        req = urllib.request.Request(f"http://{here}/api/{path}", data, {k: v for k, v in head.items() if v is not None})
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status, json.load(r)
+        except urllib.error.HTTPError as e:
+            return e.code, json.load(e)
+
+    got = call("registry")[1]
+    assert got["token"] == reg.token and got["projects"][0]["teams"] == ["alpha"]
+    for host in ("evil.example", "[", "[::1", ""):
+        assert call("registry", Host=host)[0] == 403, host
+    ok = {"id": app_id, "favorite": False}
+    for bad in ({"X_Control_Token": None}, {"X_Control_Token": "틀림".encode().decode("latin-1")}, {"Origin": "http://evil.example"},
+                {"Origin": None}, {"Host": "evil.example", "Origin": "http://evil.example"}):
+        assert call("registry/update", ok, **bad)[0] == 403, bad
+    assert call("registry/update", ok, Content_Type="text/plain")[0] == 400
+    assert call("registry/update", b"[1]")[0] == call("registry/update", b"{")[0] == 400
+    assert call("registry/update", b" " * (server.MAX_BODY + 1))[0] == 400
+    assert call("registry/nope", {})[0] == call("projects", {})[0] == call("registry/nope")[0] == 404
+    assert reg.view()["projects"][0]["favorite"] is True
+    assert call("registry/update", ok)[1]["project"]["favorite"] is False
+    assert call(f"registry/folders?root={urllib.parse.quote(str(work))}&path=..")[0] == 403
+    assert call("registry/candidates") == (200, {"candidates": []})
+
+    # 조회가 실패해도 오류 JSON으로 끝나고 등록 정보는 그대로다
+    kept_file, real_scan = conf.read_text(), projects_module.scan_teams
+    def scan_fails(folders):
+        raise PermissionError(13, "denied")
+    projects_module.scan_teams = scan_fails
+    try:
+        assert call("registry/candidates") == (500, {"error": "파일을 읽거나 쓰지 못했습니다: PermissionError"})
+        assert call("registry/register", {"path": str(scanned / "plain"), "candidate": True})[0] == 500
+    finally:
+        projects_module.scan_teams = real_scan
+    assert conf.read_text() == kept_file and call("registry")[1]["projects"] == reg.view([(work / "app", "alpha")])["projects"]
+
+    # 깨진 파일은 오류로 알리고 덮어쓰지 않는다. 폴더도 만들지 않는다
+    before_break = reg.preview_create({"name": "never"})
+    for broken in ("{", "[]", '{"schema_version": 2, "scan_roots": [], "projects": []}'):
+        conf.write_text(broken)
+        assert call("registry")[0] == 500 and set(call("registry")[1]) == {"error"}
+        assert call("registry/add-root", {"path": str(work)})[0] == 500 and conf.read_text() == broken
+        refused(500, reg.create_empty_project, {"confirm": before_break["confirm"]})
+    assert not (made / "never").exists()
+
+    # 사용량은 code1의 함수에 팀 목록만 넘긴다. 실패해도 숫자를 만들지 않는다
+    real = getattr(limit_module, "control_center_usage", None)
+    try:
+        limit_module.control_center_usage = lambda teams: {"providers": [t[1] for t in teams]}
+        assert call("usage") == (200, {"providers": ["alpha"]})
+        limit_module.control_center_usage = lambda teams: 1 / 0
+        assert call("usage")[0] == 500 and call("usage")[1]["providers"] == []
+    finally:
+        if real: limit_module.control_center_usage = real
+        else: del limit_module.control_center_usage
 print("ok")

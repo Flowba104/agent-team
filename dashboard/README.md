@@ -1,6 +1,7 @@
 # agent-team 웹 대시보드
 
-팀이 남기는 파일(`.agent-mail/`)과 tmux 상태만 읽어서 브라우저에 보여주는 읽기 전용 대시보드다.
+팀이 남기는 파일(`.agent-mail/`)과 tmux 상태를 읽어서 브라우저에 보여주는 대시보드다.
+팀의 파일은 읽기만 한다. 쓰는 것은 화면에서 등록한 프로젝트 목록(`~/.config/control-center/projects.json`)과, 경로를 확인한 뒤 `~/projects`에 만드는 빈 폴더뿐이다. 둘 다 이 PC의 localhost 주소에서만 된다.
 `scripts/agent-team/`의 원본 스크립트는 수정하지 않았다. 표준 라이브러리만 쓰므로 따로 설치할 것은 없다.
 
 ## 실행
