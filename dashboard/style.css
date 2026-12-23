@@ -79,6 +79,7 @@ body.stale main { opacity: .6; }
 .ui-action:disabled { cursor: default; color: var(--muted); background: none; }
 /* 패널 배경이 버튼 기본색과 같아 버튼이 글자로만 보인다 */
 .panel .ui-action:not(.primary) { background: var(--surface); }
+.ui-action[data-do="remove"] { color: var(--bad); }
 .icon-action { width: 44px; padding: 0; }
 .skip-link { position: fixed; z-index: 30; top: 8px; left: 8px; transform: translateY(-150%); padding: 8px 12px; border-radius: 7px; background: var(--surface); color: var(--text); }
 .skip-link:focus { transform: translateY(0); }

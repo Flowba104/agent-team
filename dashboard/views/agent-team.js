@@ -164,8 +164,8 @@ function alertsHTML(d) {
     const raw = l.replace(/^MSG-\d+:\s*/, ""), say = reasonText(raw);
     out.push(`<div class="alert">${icon("info")} 직접 확인 필요: ${esc(say)}${say === raw ? "" : ` <small>${esc(raw)}</small>`}</div>`);
   }
-  for (const x of d.duplicates || []) out.push(`<div class="alert">${icon("info")} 이슈 #${esc(x.issue)} 업무 ${x.threads.length}개가 함께 열려 있습니다: ${x.threads.map(t =>
-    `<button class="link" data-act="thread" data-id="${esc(t.id)}">${esc(t.title)}</button>`).join(", ")}</div>`);
+  for (const x of d.duplicates || []) out.push(`<div class="alert">${icon("info")} 이슈 #${esc(x.issue)} 업무 ${x.threads.length}개가 함께 열려 있습니다: ${x.threads.map((t, i) =>   // 쉼표가 버튼 밖에 있으면 다음 줄 맨 앞으로 떨어진다
+    `<button class="link" data-act="thread" data-id="${esc(t.id)}">${esc(t.title)}${i < x.threads.length - 1 ? "," : ""}</button>`).join(" ")}</div>`);
   return out.join("");
 }
 
