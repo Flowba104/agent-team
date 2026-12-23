@@ -12,9 +12,12 @@ import json
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import lead
 from core.activity import BUSY_RE, WORK_RE, agent_state, agy_screen, composer, composer_text
+from core.limits import Usage
+from core.session_log import SessionLogs
 from lead import open_work
 from modules.agent_team import capture, parse_agents, read, resolve, tmux, tmux_sessions
 
@@ -78,8 +81,8 @@ def delivered(io, session, cli, sleep):
 
 
 class Watchdog:
-    def __init__(self, team, maildir, io=None, clock=time.time, sleep=time.sleep, dry_run=False, say=print, auto_lead=False):
-        self.auto_lead = auto_lead
+    def __init__(self, team, maildir, io=None, clock=time.time, sleep=time.sleep, dry_run=False, say=print, auto_lead=False, activity=None):
+        self.auto_lead, self.activity = auto_lead, activity
         self.team, self.maildir, self.io = team, maildir, io or Tmux()
         self.clock, self.sleep, self.dry_run, self.say = clock, sleep, dry_run, say
         self.path = maildir / "watchdog.json"
@@ -203,6 +206,19 @@ class Watchdog:
                              "열린 업무는 그대로 두고 다시 보내지 마세요.", *(listed or ["- 열린 업무 없음"]), "",
                              f"{self.maildir.name}/context.md의 {old} 부분을 읽어 주세요. 답장하지 않아도 됩니다."]))
 
+    def stalled(self, me, agent, mid, output_at, label, now):
+        """세션 기록으로 본 정체. 터미널에는 손대지 않고 사람에게 한 번만 적는다. 기록을 못 읽으면 그대로 둔다."""
+        try:
+            doing = self.activity(agent, "busy", label, output_at, f"{self.team}/{agent['name']}")
+        except Exception as e:   # 기록 형식이 달라져도 알림 일은 계속한다
+            return self.say(f"{agent['name']}: 세션 기록을 읽지 못함 ({type(e).__name__})")
+        if doing["text"] != "정체 의심":
+            if doing["basis"] != "unknown":
+                me.pop("hung_noted", None)
+        elif not me.get("hung_noted"):
+            self.attention(mid, f"{agent['name']}이(가) 작업 중 표시로 {int((now - doing['since']) // 60)}분째 멈춰 있음 (추정)")
+            me["hung_noted"] = True
+
     def watch(self, agent, threads, sessions, limits, now):
         name, cli = agent["name"], agent["cli"]
         session = f"{self.team}/{name}"
@@ -225,6 +241,8 @@ class Watchdog:
             me.pop("stuck_noted", None)
         if state != "off":
             me.pop("off_noted", None)
+        if state != "busy" or not work:
+            me.pop("hung_noted", None)
 
         def skip(why):
             if work:
@@ -248,6 +266,8 @@ class Watchdog:
             me["limited"] = True
             return skip("한도 소진")
         if state == "busy":
+            if work and self.activity:
+                self.stalled(me, agent, work[0][0], sessions.get(session), label, now)
             return skip("작업 중")
         if not lines:
             return skip("화면을 읽지 못함")
@@ -286,6 +306,13 @@ class Watchdog:
                 self.attention(aged[0], f"{name}에게 보낸 알림이 입력창에 남아 전달되지 않음")
 
 
+def session_activity(team, maildir):
+    """화면과 같은 세션 기록 판정. agent_team의 "지금 활동"과 같은 값을 돌려주는 함수."""
+    repo, logs = maildir.parent, SessionLogs()
+    usage = Usage(repo, team, maildir, Path(__file__).resolve().parent.parent / "scripts" / "agent-team")
+    return lambda agent, state, label, output_at, session: logs.get(repo, usage.mod, agent, state, label, output_at, session)["now"]
+
+
 def lock(maildir):
     """팀마다 하나만. 이미 돌고 있으면 None."""
     handle = open(maildir / "watchdog.lock", "w")
@@ -309,7 +336,8 @@ def main(argv=None):
     if not args.dry_run and held is None:
         sys.exit("이 팀의 watchdog이 이미 돌고 있습니다.")
     say = lambda line: print(f"[{time.strftime('%H:%M:%S')}] {line}", flush=True)
-    dog = Watchdog(team, maildir, dry_run=args.dry_run, say=say, auto_lead=args.auto_lead)
+    dog = Watchdog(team, maildir, dry_run=args.dry_run, say=say, auto_lead=args.auto_lead,
+                   activity=session_activity(team, maildir))
     while True:
         try:
             dog.cycle()

@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 
 import watchdog
+from core.session_log import current
 from core.activity import SGR_RE, composer
 
 RULE = "\x1b[38;5;244m" + "─" * 40
@@ -205,11 +206,35 @@ def check_states(tmp):
     second.close()
 
 
+def check_stall(tmp):
+    """작업 중인데 오래 멈춘 에이전트: 한 번만 적고, 다시 움직였다 멈추면 또 적는다. 터미널은 건드리지 않는다."""
+    t = Team(tmp / "stall")
+    t.io.screens["t/code2"] = BUSY
+    seen = {"last": NOW, "call": None}
+    t.dog.activity = lambda agent, state, label, output_at, session: current(
+        state, label, seen["call"], seen["last"], None, t.dog.clock(), True)
+    assert t.at(1, idle=False) == 0 and t.attn() == []   # 아직 정체가 아니다
+    assert t.at(20, idle=False) == 0 and t.at(40, idle=False) == 0 and len(t.attn()) == 1, t.attn()
+    assert t.attn()[0].startswith("MSG-0001: code2") and "20분째" in t.attn()[0] and "(추정)" in t.attn()[0]
+    seen["last"] = NOW + 41 * MIN   # 다시 움직였다
+    assert t.at(42, idle=False) == 0 and len(t.attn()) == 1
+    assert t.at(70, idle=False) == 0 and len(t.attn()) == 2
+
+    for name, activity in (("tool", lambda *a: current("busy", "작업 중", (NOW, "테스트 실행", None, "observed"), NOW, None, NOW + 60 * MIN, True)),
+                           ("none", lambda *a: current("busy", "작업 중", None, None, None, NOW + 60 * MIN, False)),
+                           ("broken", lambda *a: {}["없음"])):
+        t = Team(tmp / name)
+        t.io.screens["t/code2"] = BUSY
+        t.dog.activity = activity
+        assert t.at(60, idle=False) == 0 and t.attn() == [], name
+
+
 def check():
     check_composer()
     with tempfile.TemporaryDirectory() as tmp:
         check_schedule(Path(tmp))
         check_states(Path(tmp))
+        check_stall(Path(tmp))
 
 
 if __name__ == "__main__":

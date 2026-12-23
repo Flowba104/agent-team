@@ -139,6 +139,8 @@ python3 dashboard/server.py --scan ~/projects --port 7782
 | 하는 일 보기 | `tail -f <프로젝트>/.agent-mail/watchdog.log` |
 | 끄기 | `tmux kill-session -t =watchdog-<팀>` |
 
+작업 중 표시인데 세션 기록으로 "정체 의심"이고 답하지 않은 업무가 있으면 `NEEDS_ATTN`에 한 번 적는다(터미널에는 아무것도 넣지 않는다). 다시 움직였다 멈추면 또 적는다.
+
 PC나 WSL을 다시 켜면 꺼져 있으므로 3번을 다시 한다. 보낸 기록은 `.agent-mail/watchdog.json`에 남아 다시 켜도 같은 알림을 반복하지 않는다.
 작업 중, 승인 창, 한도 소진, 입력창에 쓰던 글이 있을 때는 보내지 않는다. 글을 넣은 뒤 다른 글이 섞였으면 Enter를 누르지 않고 `NEEDS_ATTN`에 적는다. 사용자 결정을 기다리는 업무는 `업무: 막힘`으로 답해 두면 알리지 않는다.
 
