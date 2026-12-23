@@ -121,6 +121,12 @@
 - #38 비밀값 가리기를 메일 본문, 전달 로그, 컨텍스트까지 넓혔다. 메일함의 원본은 그대로다.
 - 아직 "확인 불가"인 것: Codex와 Antigravity가 셸로 고친 파일, 뒤에서 도는 Antigravity 명령의 결과.
 
+### 4라운드: 설명하기 (#20, 2026-12-23)
+
+- 홈과 프로젝트에서 설명을 요청하면 구독 CLI를 한 번 불러 문서형 브리핑을 만든다. 사용법은 `README.md`, 설계와 달라진 점은 `design-ref/PHASE2_DESIGN.md` 10장에 있다.
+- 서버는 `reports/briefing.py`(기준점, 입력, 검증, 저장)와 `core/provider.py`(CLI 호출), 화면은 `views/briefing.js`다. 검증기와 `report.js`는 그대로 함께 쓴다.
+- Codex Provider는 가짜 CLI로만 확인했다. 실제 호출은 하지 않았다.
+
 ### Phase 1에서 고치지 않고 기록한 것
 
 | 항목 | 내용 |
