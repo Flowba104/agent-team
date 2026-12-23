@@ -78,7 +78,8 @@ start_watchdog() {
   repo="$(cd "$repo" && pwd -P)"; name="watchdog-$(basename "$repo" | tr .: __)"
   # 손으로 띄운 watchdog이 있으면 새 것은 자기 잠금을 보고 바로 끝난다.
   if tmux has-session -t "=$name" 2>/dev/null; then say "$name: 이미 떠 있어 그대로 둡니다"; return 0; fi
-  tmux new-session -d -s "$name" -c "$(dirname "$HERE")" python3 dashboard/watchdog.py --repo "$repo" 9>&- 2>>"$LOG"
+  tmux new-session -d -s "$name" -c "$(dirname "$HERE")" \
+    bash -c 'python3 dashboard/watchdog.py --repo "$1" 2>&1 | tee -a "$1/.agent-mail/watchdog.log"' _ "$repo" 9>&- 2>>"$LOG"
   sleep 1
   if tmux has-session -t "=$name" 2>/dev/null; then say "$name: 켰습니다"
   else say "주의: $name 이 바로 끝났습니다. 이미 다른 창에서 돌고 있거나 오류입니다"; fi
