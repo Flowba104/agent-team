@@ -5,6 +5,8 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": 
 function render(data, conn, registry) {
   const roots = document.getElementById("settings-registry");
   if (roots) globalThis.ProjectsView?.renderRoots(roots, registry);
+  const config = document.getElementById("settings-projects-config");
+  if (config) globalThis.ProjectsView?.renderSettings(config, registry);
   const status = document.getElementById("settings-status");
   const list = document.getElementById("settings-projects");
   if (conn.state !== "ok" || !data) {

@@ -103,9 +103,10 @@ async function manage(t) {
   await t.dialog.getByRole("button", { name: /자동 발견된/ }).click();
   await t.dialog.getByRole("button", { name: "가짜-팀 등록" }).click();
   await t.dialog.getByRole("link", { name: "가짜-팀 열기" }).click();
-  await view.getByText("에이전트 연결됨").waitFor();
-  await view.getByRole("link", { name: "가짜-팀 팀 열기" }).click();
+  await page.waitForURL(/#\/p\//);   // 팀이 있으면 상세는 팀 화면부터
   await page.locator("#detail .detail-head h1", { hasText: "가짜-팀" }).waitFor();
+  await page.locator("#project-tabs").getByRole("link", { name: "공통" }).click();
+  await view.getByText("에이전트 연결됨").waitFor();
 
   // 보관한 프로젝트의 팀은 설정, 실행 중인 팀, 추천에서 빠지고 보관함에만 남는다. 꺼내면 제자리로 돌아온다
   const teams = page.locator("#settings-projects"), running = page.locator("#team-list");
@@ -461,6 +462,67 @@ async function briefing(t) {
   assert.strictEqual(calls().length, 4);
 }
 
+// 상세 화면의 공통/전용 구분과 프로젝트별 설정
+async function detail({ page, base, go, view, overflow }) {
+  const width = page.viewportSize().width;
+  const shot = async name => { if (process.env.CAPTURE) await page.screenshot({ path: path.join(process.env.CAPTURE, `${name}-${width}.png`), fullPage: true }); };
+  const conf = path.join(base, "conf/projects.json");
+  const original = JSON.stringify({ schema_version: 1, scan_roots: [], projects: [
+    { id: "aaaaaaaaaaaa", display_name: "혼자 하는 일", canonical_path: fs.realpathSync(path.join(base, "work/가짜-서점")) },
+    { id: "bbbbbbbbbbbb", display_name: "팀이 하는 일", canonical_path: fs.realpathSync(path.join(base, "scanned/가짜-팀")) }] });
+  fs.mkdirSync(path.dirname(conf), { recursive: true });
+  fs.writeFileSync(conf, original);
+  const section = name => view.locator("section.home-section", { has: page.locator(`h2:text-is("${name}")`) });
+  const tabs = page.locator("#project-tabs");
+
+  await go("#/project/aaaaaaaaaaaa");
+  await section("Git").getByText("가짜 커밋: 책 목록을 만들었습니다").waitFor();
+  await section("Git").getByText("원격이 없습니다").waitFor();
+  await section("이슈").getByText("확인 불가 · 원격이 없습니다").waitFor();
+  await section("브리핑").getByText("아직 없음").waitFor();
+  await section("상태").getByText("커밋").waitFor();
+  assert(await tabs.isHidden() && await page.locator("#detail").isHidden());
+  assert(await overflow() <= 0, "공통 화면 가로 넘침");
+
+  await go("#/project/bbbbbbbbbbbb");
+  await page.waitForURL(/#\/p\//);
+  await page.locator("#agents").getByText("code1").first().waitFor();
+  await tabs.getByRole("link", { name: "Agent Team" }).and(page.locator("[aria-current=page]")).waitFor();
+  assert(await overflow() <= 0, "팀 화면 가로 넘침");
+  await shot("project-team");
+  await tabs.getByRole("link", { name: "공통" }).click();
+  await section("확인 필요").getByText("열린 요청").first().waitFor();
+  await section("Git").getByText("확인 불가 · git 저장소가 아닙니다").waitFor();
+  await shot("project-common");
+  await go("#/project/nope");
+  await view.getByText("등록된 프로젝트를 찾을 수 없습니다").waitFor();
+
+  await go("#/settings");
+  const form = page.locator('form[data-id="bbbbbbbbbbbb"]');
+  await page.getByText("팀이나 파일을 멈추거나 지우지 않습니다").waitFor();
+  const before = fs.readFileSync(conf, "utf8");   // 상세를 열면 최근 사용만 남고 버전은 그대로다
+  assert(JSON.parse(before).schema_version === 1 && !fs.existsSync(`${conf}.v1.bak`));
+  await form.getByRole("checkbox", { name: "Agent Team" }).uncheck();
+  await form.locator("select").selectOption("codex");
+  await shot("settings-project");
+  assert(await overflow() <= 0, "설정 가로 넘침");
+  await form.getByRole("button", { name: /설정 저장/ }).click();
+  await page.waitForFunction(() => !document.querySelector('form[data-id="bbbbbbbbbbbb"] input').checked);
+  for (let i = 0; i < 50 && fs.readFileSync(conf, "utf8") === before; i++) await page.waitForTimeout(100);
+  const saved = JSON.parse(fs.readFileSync(conf, "utf8"));
+  assert.deepStrictEqual([saved.schema_version, saved.projects[1].default_provider, saved.projects[1].enabled_modules], [2, "codex", ["repo"]]);
+  assert.strictEqual(fs.readFileSync(`${conf}.v1.bak`, "utf8"), before);
+
+  const asked = [];
+  page.on("request", r => asked.push(r.url()));
+  await go("#/p/가짜-팀");
+  await page.locator("#module-off").getByRole("link", { name: "설정에서 켜기" }).waitFor();
+  assert(await page.locator("#detail").isHidden() && await tabs.isHidden());
+  assert(!asked.some(u => u.includes("/api/state")), "끈 모듈을 조회했다");
+  await go("#/home");
+  await page.locator("#home-attention").getByText("확인할 항목이 없습니다.").waitFor();
+}
+
 // 원격 모드: 로그인하면 보던 화면으로 돌아오고, 패널에서 메시지를 보낸다
 async function remote({ page, base, url, overflow }) {
   const width = page.viewportSize().width;
@@ -538,6 +600,7 @@ async function remote({ page, base, url, overflow }) {
     scenario(browser, "상세 패널", 1440, panel), scenario(browser, "상세 패널", 390, panel),
     ...[1440, 1024, 390].map(width => scenario(browser, "설명하기", width, briefing)),
     ...[1440, 1024, 390].map(width => scenario(browser, "원격 접속", width, remote, "remote")),
+    ...[1440, 390].map(width => scenario(browser, "프로젝트 상세", width, detail)),
   ]);
   await browser.close();
   const failed = results.filter(r => r.status === "rejected");

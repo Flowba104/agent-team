@@ -968,7 +968,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
     # 깨진 파일은 오류로 알리고 덮어쓰지 않는다. 폴더도 만들지 않는다
     before_break = reg.preview_create({"name": "never"})
-    for broken in ("{", "[]", '{"schema_version": 2, "scan_roots": [], "projects": []}',
+    for broken in ("{", "[]", '{"schema_version": 3, "scan_roots": [], "projects": []}',
                    '{"schema_version": 1, "scan_roots": [], "projects": [], "seen_requests": []}'):
         conf.write_text(broken)
         assert call("registry")[0] == 500 and set(call("registry")[1]) == {"error"}
@@ -1008,4 +1008,82 @@ test_agy_state.check()
 test_watchdog.check()
 test_lead.check()
 test_session_log.check()
+# ── 프로젝트별 설정(#28)과 상세의 공통 구역 ─────────────────────────────────
+def project_settings():
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp).resolve()
+        solo, shared = work / "solo", work / "shared"
+        solo.mkdir()
+        (shared / ".agent-mail").mkdir(parents=True)
+        (shared / ".agent-mail/agents.conf").write_text("main:claude:opus\n")
+        (shared / ".agent-mail/inbox.md").write_text("## MSG-0001\nFrom: main\nTo: main\nTime: 2026-01-02 08:00\n\n본문\n\n---\n")
+        (shared / ".agent-mail/NEEDS_ATTN").write_text("MSG-0001: 자동 배달 실패\n")
+        conf = work / "projects.json"
+        rows = [{"id": "a" * 12, "display_name": "혼자", "canonical_path": str(solo), "extra": {"k": 1}},
+                {"id": "b" * 12, "display_name": "함께", "canonical_path": str(shared), "default_provider": "other",
+                 "enabled_modules": ["agent_team", "repo", "youtube"]}]
+        conf.write_text(json.dumps({"schema_version": 1, "scan_roots": [], "projects": rows, "note": "x"}))
+        original = conf.read_bytes()
+        reg = projects_module.Registry(conf, [], work)
+        bak = work / "projects.json.v1.bak"
+        shown = reg.view()["projects"]
+        assert shown[0]["modules"] == {"agent_team": True, "repo": True} and shown[0]["default_provider"] is None
+        assert shown[1]["default_provider"] == "other" and "youtube" in shown[1]["enabled_modules"]
+        reg.settings({"id": "a" * 12, "default_provider": None, "modules": {"repo": True}})   # 바뀐 것이 없다
+        reg.settings({"id": "b" * 12, "default_provider": "other"})
+        assert conf.read_bytes() == original and not bak.exists()
+        for bad in ({"default_provider": "gpt"}, {"modules": {"youtube": False}}, {"modules": {"repo": 1}}, {"modules": []}):
+            try:
+                reg.settings({"id": "a" * 12, **bad})
+            except projects_module.RegistryError as e:
+                assert e.status == 400, bad
+            else:
+                raise AssertionError(bad)
+        reg.settings({"id": "a" * 12, "default_provider": "codex"})
+        assert bak.read_bytes() == original and bak.stat().st_mode & 0o777 == 0o600
+        reg.settings({"id": "b" * 12, "modules": {"agent_team": False}})
+        saved = json.loads(conf.read_text())
+        assert bak.read_bytes() == original and saved["schema_version"] == 2 and saved["note"] == "x"
+        assert saved["projects"][0] == {**rows[0], "default_provider": "codex"}
+        assert saved["projects"][1] == {**rows[1], "enabled_modules": ["repo", "youtube"]}
+
+        live = {"shared": (shared, "shared", shared / ".agent-mail", NoUsage())}
+        asked = []
+
+        class Cache:
+            def get(self, repo):
+                asked.append(str(repo))
+                return {"issues": [], "error": None, "status": "no_repo"}
+
+        def status(repo):
+            asked.append(str(repo))
+            return {"issues": [], "error": None, "status": "no_repo"}
+
+        srv = server.ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler(live, Cache(), issue_status_reader=status, registry=reg))
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+        def get(path):
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{srv.server_port}{path}") as r:
+                    return r.status, json.load(r)
+            except urllib.error.HTTPError as e:
+                return e.code, json.load(e)
+
+        code, info = get(f"/api/project?id={'a' * 12}")
+        assert code == 200 and info["teams"] == [] and info["git"] == {"status": "no_repo"} and info["last_activity"] is None
+        assert get("/api/project?id=nope")[0] == 404 and get(f"/api/project?path={solo}")[0] == 404
+        info = get(f"/api/project?id={'b' * 12}")[1]   # agent_team 끔
+        assert info["teams"] == [] and info["attention"]["data"]["attention"] == []
+        assert get("/api/overview")[1]["attention"] == []
+        asked.clear()
+        reg.settings({"id": "b" * 12, "modules": {"agent_team": True, "repo": False}})
+        info = get(f"/api/project?id={'b' * 12}")[1]
+        assert info["git"] is None and info["issues"] is None and info["teams"] == ["shared"] and info["last_activity"]["source"] == "메일"
+        assert get("/api/overview")[1]["attention"] and get("/api/issues")[1] == {"repositories": []}
+        assert get("/api/state?team=shared")[1]["git"] == {"status": "off"} and asked == []
+        srv.shutdown()
+
+
+project_settings()
+
 print("ok")

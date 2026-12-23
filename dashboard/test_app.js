@@ -18,6 +18,9 @@ const past = parseRoute("#/briefing/ab%2012?type=next&report=1700000000000-next"
 assert.deepStrictEqual([past.id, past.type, past.report], ["ab 12", "next", "1700000000000-next"]);
 assert.strictEqual(parseRoute("#/briefing/a?type=nope").type, "progress");
 assert.strictEqual(parseRoute("#/briefing/%E0").page, "invalid");
+assert.strictEqual(parseRoute("#/project/abc").page, "registered");
+assert.strictEqual(parseRoute("#/projects/abc").id, "abc");
+assert.strictEqual(parseRoute("#/project/abc?tab=common").tab, "common");
 assert.strictEqual(projectHref("Team #1"), "#/p/Team%20%231");
 assert.strictEqual(projectHref("Team #1", { view: "mail", thread: "MSG-0061" }), "#/p/Team%20%231?view=mail&thread=MSG-0061");
 assert.strictEqual(VIEWS.report[0], "대화 흐름 보고서");

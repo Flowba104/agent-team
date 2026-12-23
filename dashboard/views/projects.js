@@ -35,12 +35,90 @@ function listHTML(projects, archived) {
       : starHTML(p) + button("archive", "보관", { id: p.id, attrs: `aria-label="${esc(p.display_name)} 보관"` })}</span></li>`).join("")}</ul>`;
 }
 
-function detailHTML(p) {
+const PROVIDERS = { "": "지정 안 함 (Claude Code로 동작)", claude: "Claude Code", codex: "Codex" };
+const MODULES = { agent_team: "Agent Team", repo: "Git·이슈" };
+const external = (url, text, key) => url ? `<a href="${esc(url)}" data-key="${esc(key)}" target="_blank" rel="noopener noreferrer">${text}</a>` : text;
+const facts = rows => `<span class="facts-list">${rows.map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join("")}</span>`;
+const unknown = why => `<span class="muted">확인 불가 · ${why}</span>`;
+const rowsHTML = (rows, none) => rows.length ? `<ul class="rows">${rows.map(r => `<li class="pick-row"><span></span><span>${r}</span></li>`).join("")}</ul>` : `<p class="overview-empty">${none}</p>`;
+
+function stateHTML(p, info) {
+  const last = info.last_activity;
+  const on = Object.entries(MODULES).filter(([k]) => p.modules?.[k] !== false).map(([, v]) => v);
+  const extra = (p.enabled_modules || []).filter(m => !MODULES[m]);
+  return facts([["폴더", info.exists ? "있음" : "없음"],
+    ["마지막 활동", last ? `${timeText(last.time)} · ${esc(last.source)}` : unknown("읽을 수 있는 커밋이나 메일이 없습니다")],
+    ["활성 모듈", esc([...on, ...extra.map(m => `${m} (확인 불가)`)].join(", ") || "없음")]]);
+}
+
+function attentionHTML(p, info) {
+  const issues = info.attention.issues;
+  const rows = globalThis.OverviewView.attentionRows(info.attention.data, issues).map((x, i) =>
+    `<small>${esc(x.project)} ${esc(x.who)} · ${x.type}</small><br>${x.external ? external(x.href, esc(x.title), `attention:${x.key}`)
+      : `<a href="${esc(x.href)}" data-key="attention:${esc(x.key)}">${esc(x.title || x.reasons[0])}</a>`}`);
+  const failed = [...issues.repositories.filter(r => r.error).map(r => r.error), ...info.attention.data.teams.filter(t => t.error).map(t => t.error)];
+  if (!p.exists) failed.push("폴더를 찾을 수 없습니다");
+  return rowsHTML(rows, failed.length ? "일부를 확인하지 못했습니다." : "확인할 항목이 없습니다.") + failed.map(e => `<p>${unknown(esc(e))}</p>`).join("");
+}
+
+function briefingHTML(p, info) {
+  const b = info.briefing;
+  return `${facts([["마지막 갱신", b ? timeText(b.created_at) : "아직 없음"]])}<div class="row-actions">
+    ${b ? `<a class="ui-action" data-key="briefing" href="#/briefing/${encodeURIComponent(p.id)}?type=${encodeURIComponent(b.type)}">열기</a>` : ""}
+    ${p.archived_at ? "" : '<button type="button" class="ui-action" data-explain data-key="explain" aria-haspopup="dialog">설명하기</button>'}</div>`;
+}
+
+const GIT_WHY = { missing: "폴더가 없습니다", no_repo: "git 저장소가 아닙니다", error: "git 조회에 실패했습니다" };
+function gitHTML(p, info) {
+  const g = info.git;
+  if (g.status !== "ok") return `<p>${unknown(GIT_WHY[g.status] || "알 수 없는 상태")}</p>`;
+  return facts([["브랜치", g.branch ? esc(g.branch) : "브랜치 없음"], ["커밋 안 한 변경", `${g.changed}개`], ["원격", g.remote ? "있음" : "원격이 없습니다"]])
+    + rowsHTML(g.commits.map(c => `<code>${esc(c.hash)}</code> ${esc(c.subject)}<br><small>${timeText(Date.parse(c.time) / 1000)}</small>`), "커밋이 없습니다.");
+}
+
+const ISSUE_WHY = { missing: "폴더가 없습니다", no_repo: "git 저장소가 아닙니다", no_remote: "원격이 없습니다", not_connected: "GitHub 원격이 없습니다" };
+function issuesHTML(p, info) {
+  const x = info.issues;
+  const at = x.checked_at ? `<p class="muted">확인 ${timeText(x.checked_at)}</p>` : "";
+  if (x.status !== "connected") return `<p>${unknown(esc(x.error || ISSUE_WHY[x.status] || "조회에 실패했습니다"))}</p>${at}`;
+  return `<p>열린 이슈 ${x.open.length}개</p>${rowsHTML(x.open.map(i => external(i.url, `#${i.number} ${esc(i.title)}`, `issue:${i.number}`)), "열린 이슈가 없습니다.")}${at}`;
+}
+
+// 공통 구역 목록. 모듈이 있는 줄은 그 모듈을 끄면 빠진다
+const SECTIONS = [["상태", null, stateHTML], ["확인 필요", null, attentionHTML], ["브리핑", null, briefingHTML],
+  ["Git", "repo", gitHTML], ["이슈", "repo", issuesHTML]];
+
+function commonHTML(p, info) {
+  if (!info) return '<p class="overview-empty">불러오는 중</p>';
+  if (info.error) return `<p>${unknown(esc(info.error))}</p>`;
+  return SECTIONS.filter(([, module]) => !module || p.modules?.[module] !== false).map(([name, , html]) =>
+    `<section class="home-section"><div class="section-title"><h2>${name}</h2></div>${html(p, info)}</section>`).join("");
+}
+
+function settingsHTML(registry, drafts, error) {
+  const rows = registry.projects.filter(p => !p.archived_at).map(p => {
+    const d = drafts[p.id] || {}, provider = d.default_provider ?? p.default_provider ?? "";
+    const names = PROVIDERS[provider] === undefined ? { ...PROVIDERS, [provider]: `${provider} (확인 불가)` } : PROVIDERS;
+    const extra = (p.enabled_modules || []).filter(m => !MODULES[m]);
+    return `<li><form data-form="settings" data-id="${esc(p.id)}"><h3>${esc(p.display_name)}</h3>
+      <label class="field"><span>기본 Provider</span><select data-setting="default_provider" data-key="provider:${esc(p.id)}">${Object.entries(names).map(([k, v]) =>
+        `<option value="${esc(k)}"${k === provider ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></label>
+      <fieldset><legend>모듈</legend>${Object.entries(MODULES).map(([k, v]) =>
+        `<label><input type="checkbox" data-setting="${k}" data-key="${k}:${esc(p.id)}"${(d[k] ?? p.modules?.[k] !== false) ? " checked" : ""}> ${v}</label>`).join("")}</fieldset>
+      ${extra.length ? `<p class="muted">${esc(extra.join(", "))} · 확인 불가 (그대로 둡니다)</p>` : ""}
+      <div class="row-actions"><button class="ui-action primary" data-key="save:${esc(p.id)}" aria-label="${esc(p.display_name)} 설정 저장">저장</button></div></form></li>`;
+  }).join("");
+  return `<section class="settings-section"><h2>프로젝트 설정</h2><p class="muted">모듈을 끄면 상세 화면과 홈의 확인 필요에서 빠지고 조회하지 않습니다. 팀이나 파일을 멈추거나 지우지 않습니다.</p>
+    ${error ? `<p class="form-error" role="alert">${esc(error)}</p>` : ""}${rows ? `<ul class="settings-config">${rows}</ul>` : '<p class="overview-empty">등록한 프로젝트가 없습니다.</p>'}</section>`;
+}
+
+function detailHTML(p, info) {
   const teams = (p.teams || []).map(t => `<li class="pick-row"><a href="#/p/${encodeURIComponent(t)}">${esc(t)} 팀 열기</a></li>`).join("");
-  return `<header class="page-head"><h1 tabindex="-1">${esc(p.display_name)}</h1><small>${p.archived_at ? "보관됨" : stateText(p)}</small>${p.archived_at ? "" : '<button type="button" class="ui-action" data-explain aria-haspopup="dialog">설명하기</button>'}</header>
+  return `<header class="page-head"><h1 tabindex="-1">${esc(p.display_name)}</h1><small>${p.archived_at ? "보관됨" : stateText(p)}</small></header>
     <code class="path-preview">${esc(p.canonical_path)}</code>
     ${p.exists === false ? '<p class="form-error">폴더를 찾을 수 없습니다. 옮기거나 지웠는지 확인하세요. 등록 정보는 그대로 있습니다.</p>' : ""}
     <p class="muted">최근 사용 ${timeText(p.last_opened_at)}</p>
+    ${commonHTML(p, info)}
     ${teams ? `<section class="home-section"><div class="section-title"><h2>연결된 에이전트 팀</h2></div><ul class="rows">${teams}</ul></section>` : ""}
     <section class="home-section"><div class="section-title"><h2>표시 설정</h2></div>
       <form data-form="save" data-id="${esc(p.id)}">${input("display_name", "이름", 'maxlength="80" required')}
@@ -186,7 +264,7 @@ function paintPage() {
   }
   const p = registry.projects.find(x => x.id === page.id);
   if (!p) return paint(box, `${head(title)}<p class="overview-empty">등록된 프로젝트를 찾을 수 없습니다. <a href="#/projects">목록으로</a></p>`, {});
-  paint(box, alert + detailHTML(p), { display_name: p.display_name, icon: p.icon, ...drafts });
+  paint(box, alert + detailHTML(p, page.info), { display_name: p.display_name, icon: p.icon, ...drafts });
   if (opened !== p.id) {   // 주소로 들어온 한 번만. 재조회와 다시 그리기는 최근 사용이 아니다
     opened = p.id;
     if (!p.archived_at && p.exists !== false) post("opened", { id: p.id }).then(changed).catch(e => { if (page.id === p.id) { pageError = e.message; paintPage(); } });
@@ -199,6 +277,15 @@ function renderRoots(container, registry) {
   const body = !registry ? '<p class="overview-empty">불러오는 중</p>' : registry.error ? failHTML(registry.error) : rootsHTML(registry, rootsError);
   paint(container, `<section class="settings-section"><h2 tabindex="-1">${MODES.roots}</h2>${body}</section>`, rootsValues);
 }
+
+let settingsBox = null, settingsDrafts = {}, settingsError = "";
+function renderSettings(container, registry) {
+  settingsBox = container;
+  if (registry) latest = registry;
+  paint(container, registry?.projects ? settingsHTML(registry, settingsDrafts, settingsError) : "", {});
+}
+
+const markOpened = id => post("opened", { id }).then(changed, () => {});
 
 function paintDialog() {
   if (dialog?.open) paint(dialog, dialogHTML(latest, add), add.values);
@@ -327,6 +414,19 @@ const FORMS = {
     mine.preview = await post("create-preview", { name: mine.values.name, display_name: mine.values.display_name?.trim() || undefined });
   }),
   root: form => editRoot(form, "add-root", form.querySelector("input").value),
+  settings: async form => {
+    const id = form.dataset.id, value = name => form.querySelector(`[data-setting="${name}"]`);
+    settingsError = "";
+    try {
+      await post("settings", { id, default_provider: value("default_provider").value || null,
+        modules: Object.fromEntries(Object.keys(MODULES).map(k => [k, value(k).checked])) });
+      delete settingsDrafts[id];
+      changed();
+    } catch (e) {
+      settingsError = e.message;
+      renderSettings(settingsBox, latest);
+    }
+  },
   save: async form => {
     const id = form.dataset.id, sent = { ...drafts };
     if (await edit("update", { id, ...sent }) && page.id === id) {
@@ -338,7 +438,7 @@ const FORMS = {
 /** 확인 필요 요청을 읽음으로 남긴다. 실패하면 안 읽음으로 남을 뿐이라 원본을 여는 일을 막지 않는다. */
 const markSeen = (key, version) => post("seen", { key, version }).then(changed, () => {});
 
-const ProjectsView = { render, markSeen, openAdd, renderRoots, markHTML, listHTML, archivedTeams, detailHTML, dialogHTML };
+const ProjectsView = { render, renderSettings, markOpened, settingsHTML, markSeen, openAdd, renderRoots, markHTML, listHTML, archivedTeams, detailHTML, dialogHTML };
 if (typeof module !== "undefined") module.exports = ProjectsView;
 else {
   globalThis.ProjectsView = ProjectsView;
@@ -352,6 +452,12 @@ else {
     if (fn) { e.preventDefault(); fn(e.target); }
   });
   document.addEventListener("input", e => {
+    const setting = e.target.dataset.setting;
+    if (setting) {
+      const id = e.target.closest("form").dataset.id;
+      (settingsDrafts[id] ||= {})[setting] = e.target.type === "checkbox" ? e.target.checked : e.target.value;
+      return;
+    }
     const field = e.target.dataset.field;
     if (!field) return;
     if (inDialog(e.target)) {

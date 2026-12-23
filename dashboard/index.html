@@ -37,6 +37,8 @@
     </header>
 
     <div id="workspace">
+      <nav class="project-tabs tabs" id="project-tabs" aria-label="프로젝트 화면" hidden></nav>
+      <div class="control-page" id="module-off" hidden><p class="overview-empty">이 프로젝트는 Agent Team 모듈이 꺼져 있습니다. 팀과 파일은 그대로입니다. <a href="#/settings">설정에서 켜기</a></p></div>
       <main id="home" class="control-page" tabindex="-1" hidden>
         <header class="page-head"><h1>작업 공간</h1><small id="overview-status" role="status">불러오는 중</small></header>
         <ul class="overview-warnings" id="overview-warnings" aria-live="polite"></ul>
@@ -73,6 +75,7 @@
 
       <main id="settings" class="control-page" tabindex="-1" hidden>
         <header class="page-head"><h1>설정</h1><small id="settings-status" role="status">불러오는 중</small></header>
+        <div id="settings-projects-config"></div>
         <div id="settings-registry"></div>
         <section class="settings-section"><h2>탐색된 팀</h2><ul class="settings-projects" id="settings-projects"></ul></section>
       </main>

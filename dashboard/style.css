@@ -544,3 +544,13 @@ dialog.proof mark { background: var(--wait); color: var(--background); }
 .compose-note.sent .link { color: var(--ok); font-weight: 600; }
 .login code { display: block; margin-top: 6px; font-size: 12px; overflow-x: auto; white-space: nowrap; }
 .panel.folded .panel-foot { display: none; }
+
+/* 프로젝트 상세 탭과 프로젝트별 설정 */
+.project-tabs { display: flex; gap: 4px; padding: 12px 28px 0; overflow-x: auto; }
+.project-tabs[hidden], #module-off[hidden] { display: none; }
+.project-tabs a { flex: none; min-height: 40px; display: inline-flex; align-items: center; padding: 0 12px; border-bottom: 2px solid transparent; color: var(--muted); text-decoration: none; }
+.project-tabs a.on { color: var(--text); border-bottom-color: currentColor; }
+.settings-config { list-style: none; margin: 0; padding: 0; display: grid; gap: 16px; }
+.settings-config form { display: grid; gap: 10px; }
+.settings-config fieldset { border: 0; margin: 0; padding: 0; display: flex; gap: 18px; flex-wrap: wrap; }
+.settings-config fieldset label { min-height: 32px; display: inline-flex; align-items: center; gap: 6px; }

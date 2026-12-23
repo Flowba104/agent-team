@@ -27,6 +27,7 @@ import threading
 import time
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -42,7 +43,7 @@ if __package__:
         ACTIVE_SEC, ATTN_RE, BUSY_RE, FIELD_RE, MSG_RE, RELAY_RE, SCAN_SEC, TAIL_LINES,
         agent_state, build_threads, capture, epoch, find_repo, keep_scanning, load_teams, overview,
         parse_agents, parse_attn, parse_context, parse_inbox, parse_relay, project, read,
-        refresh, resolve, scan_teams, snapshot, tmux, tmux_sessions,
+        refresh, repo_url, resolve, scan_teams, snapshot, tmux, tmux_sessions,
     )
     from .reports.validation import validate_report
     from .reports.briefing import Briefing
@@ -57,7 +58,7 @@ else:
         ACTIVE_SEC, ATTN_RE, BUSY_RE, FIELD_RE, MSG_RE, RELAY_RE, SCAN_SEC, TAIL_LINES,
         agent_state, build_threads, capture, epoch, find_repo, keep_scanning, load_teams, overview,
         parse_agents, parse_attn, parse_context, parse_inbox, parse_relay, project, read,
-        refresh, resolve, scan_teams, snapshot, tmux, tmux_sessions,
+        refresh, repo_url, resolve, scan_teams, snapshot, tmux, tmux_sessions,
     )
     from reports.validation import validate_report
     from reports.briefing import Briefing
@@ -163,6 +164,34 @@ def send_message(teams, body):
     return {"id": sent.group()}
 
 
+def project_info(found, teams, briefing, issue_cache, issues_read):
+    """등록 프로젝트 하나의 공통 구역. 경로는 등록 파일에서만 온다. 끈 모듈은 조회하지 않는다."""
+    repo, modules = found["canonical_path"], projects_module.Registry.modules(found)
+    mine = [t for t in teams.values() if str(Path(t[0]).resolve()) == repo] if modules["agent_team"] else []
+    exists = os.path.isdir(repo)
+    cards, activity, decisions, git, issues = [], [], [], None, None
+    for team in mine:
+        card = overview(team)
+        cards.append(card)
+        times = [epoch(m["time"]) for m in parse_inbox(read(team[2] / "inbox.md"))]
+        activity += [(t, "메일") for t in times if t]
+    if modules["repo"]:
+        git = repo_module.repo_summary(repo) if exists else {"status": "missing"}
+        issues = issues_read(repo) if exists else {"status": "missing", "open": [], "error": None, "checked_at": None}
+        for commit in git.get("commits", [])[:1]:
+            activity.append((datetime.fromisoformat(commit["time"]).timestamp(), "커밋"))
+        if exists:
+            decisions = [{"repo": repo, "teams": [found["display_name"]], **issue_cache.get(repo)}]
+    reports = briefing.reports(found["id"]) if briefing else []
+    last = max(activity, default=None)
+    data = {key: [{**item, "team": c["team"], "repo": c["repo"]} for c in cards for item in c[key]]
+            for key in ("attention", "threads", "agents")}
+    return {"id": found["id"], "exists": exists, "modules": modules, "teams": [t[1] for t in mine],
+            "last_activity": last and {"time": last[0], "source": last[1]},
+            "briefing": reports[0] if reports else None, "git": git, "issues": issues,
+            "attention": {"data": {**data, "teams": cards}, "issues": {"repositories": decisions}}}
+
+
 def make_handler(live, issue_cache=None, repo_reader=None, issue_status_reader=None, registry=None, briefing=None,
                  access=None):
     """live: {팀 이름: (repo, team, maildir, usage)}. --scan이면 실행 중에 바뀐다.
@@ -174,6 +203,21 @@ def make_handler(live, issue_cache=None, repo_reader=None, issue_status_reader=N
         repo_reader = repo_module.commit_activity
     if issue_status_reader is None:
         issue_status_reader = repo_module.issue_status
+    issue_lists = {}
+
+    def open_issues(repo):
+        hit = issue_lists.get(repo)
+        if not hit or hit["checked_at"] < time.time() - 60:
+            result = issue_status_reader(repo)
+            hit = issue_lists[repo] = {"status": result.get("status"), "error": result.get("error"), "checked_at": time.time(),
+                                       "open": [{k: i[k] for k in ("number", "title")} |
+                                                {"url": f"{repo_url(Path(repo))}/issues/{i['number']}" if repo_url(Path(repo)) else None}
+                                                for i in result["issues"] if i["state"] == "OPEN"]}
+        return hit
+
+    def off(module, repo):
+        return registry is not None and str(Path(repo).resolve()) in registry.disabled(module)
+
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):
             pass
@@ -269,6 +313,13 @@ def make_handler(live, issue_cache=None, repo_reader=None, issue_status_reader=N
             if path == "/api/registry/folders":
                 return registry.folders(query.get("root", [""])[0], query.get("path", [""])[0])
             raise projects_module.RegistryError(404, "없는 주소입니다.")
+
+        def project_get(self, query):
+            self.local_only()
+            found = next((p for p in registry.load()["projects"] if p["id"] == query.get("id", [None])[0]), None)
+            if found is None:
+                raise projects_module.RegistryError(404, "등록된 프로젝트를 찾을 수 없습니다.")
+            return project_info(found, dict(live), briefing, issue_cache, open_issues)
 
         def post_body(self, raw):
             """쓰기 요청의 공통 검사. 통과하면 JSON 객체."""
@@ -372,6 +423,8 @@ def make_handler(live, issue_cache=None, repo_reader=None, issue_status_reader=N
                 return self.sample_stream(query)
             if path == "/api/registry" or path.startswith("/api/registry/"):
                 return self.registry_call(lambda: self.registry_get(path, query, teams))
+            if path == "/api/project":
+                return self.registry_call(lambda: self.project_get(query))
             if path == "/api/briefing/markdown":
                 try:
                     body = self.briefing_get(path, query).encode("utf-8", "replace")
@@ -399,7 +452,11 @@ def make_handler(live, issue_cache=None, repo_reader=None, issue_status_reader=N
                 self.send_json(200, {"projects": projects})
                 return
             if path == "/api/overview":
+                muted = registry.disabled("agent_team") if registry else set()
+
                 def local(team):
+                    if str(Path(team[0]).resolve()) in muted:   # 끈 모듈은 읽지 않고, 팀 이름만 남긴다
+                        return {"team": team[1], "repo": str(team[0]), "attention": [], "threads": [], "agents": []}
                     try:
                         return overview(team)
                     except Exception as e:
@@ -418,6 +475,8 @@ def make_handler(live, issue_cache=None, repo_reader=None, issue_status_reader=N
                 groups = {}
                 for name, team in teams.items():
                     repo = Path(team[0]).resolve()
+                    if off("repo", repo):
+                        continue
                     group = groups.setdefault(str(repo), {"repo": str(repo), "teams": [], "path": repo})
                     group["teams"].append(name)
                 def issues(group):
@@ -444,10 +503,14 @@ def make_handler(live, issue_cache=None, repo_reader=None, issue_status_reader=N
                     except Exception:
                         return fallback
 
+                if off("repo", team[0]):
+                    repo_read = issues_read = lambda repo: {"items": [], "issues": [], "error": "이 프로젝트는 Git·이슈 모듈이 꺼져 있습니다"}
+                else:
+                    repo_read, issues_read = repo_reader, issue_status_reader
                 with ThreadPoolExecutor(max_workers=2) as pool:
-                    commits_future = pool.submit(safe_read, lambda: repo_reader(team[0]),
+                    commits_future = pool.submit(safe_read, lambda: repo_read(team[0]),
                                                  {"items": [], "error": "git 저장소 조회를 사용할 수 없습니다"})
-                    issues_future = pool.submit(safe_read, lambda: issue_status_reader(team[0]),
+                    issues_future = pool.submit(safe_read, lambda: issues_read(team[0]),
                                                 {"issues": [], "error": "GitHub 이슈 조회를 사용할 수 없습니다", "status": "error"})
                     sources = {"commits": commits_future.result(), "issues": issues_future.result()}
                 try:
@@ -484,7 +547,8 @@ def make_handler(live, issue_cache=None, repo_reader=None, issue_status_reader=N
                 if team is None:
                     return self.send_json(404, {"error": f"없는 팀입니다: {name}"})
                 try:
-                    data = {**snapshot(*team, thread_id=query.get("thread", [None])[0], with_activity=True), "git": repo_module.cached_git_info(team[0]),
+                    data = {**snapshot(*team, thread_id=query.get("thread", [None])[0], with_activity=True),
+                            "git": {"status": "off"} if off("repo", team[0]) else repo_module.cached_git_info(team[0]),
                             "can_message": access is not None and registry is not None}
                 except Exception as e:
                     return self.send_json(500, {"error": repr(e)})

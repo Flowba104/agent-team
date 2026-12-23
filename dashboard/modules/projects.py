@@ -20,6 +20,8 @@ else:
     from modules.agent_team import scan_teams
 
 ICONS = ("folder", "terminal", "globe", "flask", "blocks", "bot")
+PROVIDERS = ("claude", "codex")
+MODULES = ("agent_team", "repo")
 CONFIRM_SEC = 5 * 60    # 새 폴더 확인 화면이 유효한 시간
 MAX_SEEN = 500          # 읽음 표시를 남길 요청 수. 넘으면 오래된 것부터 지운다
 MAX_FOLDERS = 500       # 폴더 목록 한 번에 보낼 개수
@@ -97,7 +99,7 @@ class Registry:
             return {"schema_version": 1, "scan_roots": [], "projects": []}
         except (OSError, ValueError) as e:
             raise RegistryError(500, f"등록 정보를 읽지 못했습니다. 파일은 그대로 두었습니다: {self.path} ({type(e).__name__})")
-        ok = (isinstance(data, dict) and data.get("schema_version") == 1
+        ok = (isinstance(data, dict) and data.get("schema_version") in (1, 2)
               and isinstance(data.get("scan_roots"), list) and all(isinstance(r, str) for r in data["scan_roots"])
               and isinstance(data.get("projects"), list)
               and all(isinstance(p, dict) and all(isinstance(p.get(k), str) for k in ("id", "display_name", "canonical_path"))
@@ -142,6 +144,19 @@ class Registry:
 
     # ── 읽기 ────────────────────────────────────────────────────────────────
 
+    @staticmethod
+    def modules(p):
+        """모듈 켜짐. 목록이 없거나 읽을 수 없으면 지금처럼 모두 켠다. 빈 목록은 모두 끔."""
+        chosen = p.get("enabled_modules")
+        return {m: not isinstance(chosen, list) or m in chosen for m in MODULES}
+
+    def disabled(self, module):
+        """이 모듈을 끈 프로젝트의 경로. 등록 정보를 못 읽으면 아무것도 끄지 않는다."""
+        try:
+            return {p["canonical_path"] for p in self.load()["projects"] if not self.modules(p)[module]}
+        except RegistryError:
+            return set()
+
     def view(self, teams=()):
         data = self.load()
         linked = {}
@@ -158,7 +173,10 @@ class Registry:
         return {"id": p["id"], "display_name": p["display_name"], "canonical_path": p["canonical_path"],
                 "icon": p.get("icon") if p.get("icon") in ICONS else ICONS[0], "favorite": p.get("favorite") is True,
                 "archived_at": p.get("archived_at"), "last_opened_at": p.get("last_opened_at"),
-                "exists": os.path.isdir(p["canonical_path"]), "teams": (linked or {}).get(p["canonical_path"], [])}
+                "exists": os.path.isdir(p["canonical_path"]), "teams": (linked or {}).get(p["canonical_path"], []),
+                "default_provider": p["default_provider"] if isinstance(p.get("default_provider"), str) else None,
+                "enabled_modules": [str(m) for m in p["enabled_modules"]] if isinstance(p.get("enabled_modules"), list) else None,
+                "modules": Registry.modules(p)}
 
     def folders(self, root, relative=""):
         """확인된 탐색 경로 아래 한 단계의 폴더 목록."""
@@ -261,6 +279,47 @@ class Registry:
             if not p.get("archived_at") and os.path.isdir(p["canonical_path"]):
                 p["last_opened_at"] = self.clock()
         return self.change(body, touch)
+
+    def settings(self, body):
+        """기본 Provider와 모듈. 처음 바꿀 때만 파일을 2로 올리고, 그 전에 원본을 남긴다. 모르는 값은 지우지 않는다."""
+        wanted = body.get("modules")
+        if wanted is not None and not (isinstance(wanted, dict) and all(k in MODULES and isinstance(v, bool) for k, v in wanted.items())):
+            raise RegistryError(400, "모듈 설정이 올바르지 않습니다.")
+        with self.edit() as data:
+            project = next((p for p in data["projects"] if p["id"] == body.get("id")), None)
+            if project is None:
+                raise RegistryError(404, "등록된 프로젝트를 찾을 수 없습니다.")
+            before = json.dumps(project)
+            if "default_provider" in body:
+                provider = body["default_provider"]
+                if provider != project.get("default_provider"):
+                    if provider is not None and provider not in PROVIDERS:
+                        raise RegistryError(400, f"기본 Provider는 {', '.join(PROVIDERS)} 또는 지정 안 함이어야 합니다.")
+                    project.pop("default_provider", None)
+                    if provider:
+                        project["default_provider"] = provider
+            if wanted:
+                now = {**self.modules(project), **wanted}
+                if now != self.modules(project):
+                    old = project.get("enabled_modules")
+                    unknown = [m for m in old if m not in MODULES] if isinstance(old, list) else []
+                    project["enabled_modules"] = [m for m in MODULES if now[m]] + unknown
+            if json.dumps(project) != before and data["schema_version"] == 1:
+                self.backup()
+                data["schema_version"] = 2
+        return {"project": self.public(project)}
+
+    def backup(self):
+        """버전 1 원본을 한 번만 남긴다. 이미 있으면 처음 것을 지킨다."""
+        target = self.path.with_name(self.path.name + ".v1.bak")
+        try:
+            raw = self.path.read_bytes()
+            with os.fdopen(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as f:
+                f.write(raw)
+        except FileExistsError:
+            pass
+        except OSError as e:
+            raise RegistryError(500, f"이전 등록 정보를 남기지 못해 저장하지 않았습니다: {target} ({type(e).__name__})")
 
     def change(self, body, fn):
         with self.edit() as data:
@@ -388,7 +447,7 @@ class Registry:
             return {"status": "created", "project": self.public(project)}
 
 
-ACTIONS = {"register": Registry.register, "update": Registry.update, "archive": Registry.archive,
+ACTIONS = {"register": Registry.register, "settings": Registry.settings, "update": Registry.update, "archive": Registry.archive,
            "restore": Registry.restore, "opened": Registry.opened, "add-root": Registry.add_root,
            "remove-root": Registry.remove_root, "seen": Registry.seen, "create-preview": Registry.preview_create,
            "create": Registry.create_empty_project}

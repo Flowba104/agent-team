@@ -35,9 +35,10 @@ function parseRoute(hash = (typeof location !== "undefined" ? location.hash : ""
         type: ["progress", "program", "architecture", "changes", "next"].includes(type) ? type : "progress" };
     } catch { return shell("invalid"); }
   }
-  const registered = /^\/projects\/([^/]+)$/.exec(path);
+  // #/project/<id>가 상세 주소다. 예전 #/projects/<id>도 같은 화면이다
+  const registered = /^\/projects?\/([^/]+)$/.exec(path);
   if (registered) {
-    try { return shell("registered", decodeURIComponent(registered[1])); }
+    try { return { ...shell("registered", decodeURIComponent(registered[1])), ...(new URLSearchParams(query).get("tab") === "common" ? { tab: "common" } : {}) }; }
     catch { return shell("invalid"); }
   }
   const match = /^\/p\/([^/]+)$/.exec(path);
@@ -57,6 +58,7 @@ let registryData = null, registryTurn = 0;
 let usageData = null, usageRequestedAt = 0, usageRequest = null;
 let mailRequest = 0;
 let routePanelResolved = false;
+let registryReady = null, info = null, infoRequest = "";
 
 function syncTeams() {
   const list = $("team-list");
@@ -130,10 +132,55 @@ function renderConnection() {
   el.replaceChildren(dot, document.createTextNode(text));
 }
 
+const ownerOf = team => registryData?.projects?.find(p => p.teams?.includes(team));
+const agentTeamOff = () => route.page === "project" && ownerOf(route.team)?.modules?.agent_team === false;
+
+// 등록 프로젝트의 팀 화면과 공통 화면을 오가는 탭. 팀이 없거나 모듈을 껐으면 없다
+function renderTabs() {
+  const p = route.page === "project" ? ownerOf(route.team) : route.page === "registered" ? registryData?.projects?.find(x => x.id === route.id) : null;
+  const teams = p && p.modules?.agent_team !== false ? p.teams || [] : [];
+  const bar = $("project-tabs");
+  bar.hidden = !teams.length;
+  const links = teams.length ? [...teams.map(t => [teams.length > 1 ? `Agent Team · ${t}` : "Agent Team", Overview.projectHref(t), route.team === t]),
+    ["공통", `#/project/${encodeURIComponent(p.id)}?tab=common`, route.page === "registered"]] : [];
+  const key = JSON.stringify(links);
+  if (bar.painted === key) return;
+  bar.painted = key;
+  bar.replaceChildren(...links.map(([text, href, here]) => {
+    const a = Object.assign(document.createElement("a"), { textContent: text, href, className: here ? "on" : "" });
+    if (here) a.setAttribute("aria-current", "page");
+    return a;
+  }));
+}
+
+/** 팀이 있는 등록 프로젝트의 상세 주소는 지금처럼 팀 화면부터 연다. */
+function openTeamFirst() {
+  if (route.page !== "registered" || route.tab) return false;
+  const p = registryData?.projects?.find(x => x.id === route.id);
+  if (!p?.teams?.length || p.archived_at || p.modules?.agent_team === false) return false;
+  globalThis.ProjectsView?.markOpened(p.id);
+  location.replace(Overview.projectHref(p.teams[0]));
+  return true;
+}
+
+function loadInfo(id) {
+  if (infoRequest === id) return;
+  infoRequest = id;
+  getJSON(`/api/project?id=${encodeURIComponent(id)}`).catch(() => ({ error: "서버에 연결하지 못했습니다." })).then(data => {
+    infoRequest = "";
+    info = { id, data };
+    if (route.page === "registered" && route.id === id) render();
+  });
+}
+
 function render() {
+  if (openTeamFirst()) return;
+  const off = agentTeamOff();
   const [main, name] = PAGES[route.page];
   document.body.classList.toggle("detail", route.page === "project");
-  for (const id of new Set(Object.values(PAGES).map(page => page[0]))) $(id).hidden = id !== main;
+  for (const id of new Set(Object.values(PAGES).map(page => page[0]))) $(id).hidden = id !== main || (off && id === "detail");
+  $("module-off").hidden = !off;
+  renderTabs();
   const nav = { home: "home", invalid: "home", registered: "projects", project: "projects",
     briefing: route.id === "workspace" ? "home" : "projects" }[route.page] || route.page;
   for (const key of ["home", "projects", "usage", "archive", "settings"]) {
@@ -141,7 +188,11 @@ function render() {
     if (key === nav) link.setAttribute("aria-current", "page"); else link.removeAttribute("aria-current");
   }
   if (route.page !== "briefing") globalThis.BriefingView?.leave();
-  if (route.page === "project") { View.render(projectData, conn, route.team); return; }
+  if (route.page === "project") {
+    if (!off) View.render(projectData, conn, route.team);
+    else document.body.classList.remove("detail");
+    return;
+  }
 
   document.title = `${name} · Control Center`;
   document.body.classList.toggle("stale", !!(route.page === "settings" ? settingsData : overviewData) && conn.state !== "ok");
@@ -158,7 +209,8 @@ function render() {
     $("teams-section").hidden = route.page !== "projects";
     syncTeams();
     if (globalThis.ProjectsView) {
-      globalThis.ProjectsView.render($("projects-view"), { page: route.page === "registered" ? "project" : route.page, id: route.id || null, registry: registryData, conn });
+      globalThis.ProjectsView.render($("projects-view"), { page: route.page === "registered" ? "project" : route.page, id: route.id || null, registry: registryData, conn,
+        info: info && info.id === route.id ? info.data : null });
     } else $("projects-view").textContent = "프로젝트 화면을 불러오지 못했습니다.";
   }
 }
@@ -185,11 +237,12 @@ function loadIssues() {
 
 function loadRegistry() {
   const mine = ++registryTurn;
-  getJSON("/api/registry").catch(() => null).then(data => {
+  return registryReady = getJSON("/api/registry").catch(() => null).then(data => {
     if (mine !== registryTurn) return;
     // 실패하면 예전 값을 버려 오류 화면이 되고, 그동안 화면에서 쓰기를 할 수 없다
     registryData = data?.projects ? data : { error: data?.error || "서버 연결 끊김" };
     if (route.page !== "project") { render(); renderSearch(); }
+    else if (agentTeamOff()) render();
   });
 }
 
@@ -209,6 +262,7 @@ async function tick() {
   if (current.page === "invalid") { render(); return; }
   if (current.page !== "home" && current.page !== "project") {
     if (current.page === "usage") loadUsage();
+    if (current.page === "registered") loadInfo(current.id);
     let data = null;
     try { data = await getJSON("/api/settings"); } catch { /* connection state below */ }
     if (mine !== turn || hash !== location.hash) return;
@@ -219,6 +273,16 @@ async function tick() {
     render();
     timer = setTimeout(() => { loadRegistry(); tick(); }, current.page === "usage" ? 60000 : 30000);
     return;
+  }
+
+  if (current.page === "project") {
+    if (!registryData) await registryReady;   // 끈 모듈은 조회하지 않는다
+    if (mine !== turn || hash !== location.hash) return;
+    if (agentTeamOff()) {
+      render();
+      timer = setTimeout(() => { loadRegistry(); tick(); }, 30000);
+      return;
+    }
   }
 
   const url = current.page === "project"
@@ -273,7 +337,7 @@ function navigate(event) {
     $(PAGES[route.page][0]).focus({ preventScroll: true });
   }
   window.scrollTo(0, 0);
-  if (route.page !== "project") loadRegistry();
+  loadRegistry();
   tick();
 }
 

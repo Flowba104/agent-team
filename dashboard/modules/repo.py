@@ -54,6 +54,22 @@ def git_info(repo, timeout=5, run=subprocess.run):
             "last_commit": dict(zip(("hash", "time", "subject"), commit)) if len(commit) == 3 else None}
 
 
+def repo_summary(repo, timeout=5, run=subprocess.run, count=5):
+    """프로젝트 상세의 Git 구역. status: ok, no_repo, error. remote는 원격이 있는지."""
+    remote = _github_remote(repo, timeout, run)
+    if remote in ("no_repo", "error"):
+        return {"status": remote}
+    state, out = _git(repo, ["status", "--porcelain=v2", "--branch"], timeout, run)
+    logged, last = _git(repo, ["log", f"-{count}", "--format=%h%x09%cI%x09%s"], timeout, run)
+    if state != "ok" or logged not in ("ok", "empty"):
+        return {"status": "error"}
+    lines = out.splitlines()
+    branch = next((x.removeprefix("# branch.head ") for x in lines if x.startswith("# branch.head ")), None)
+    commits = [dict(zip(("hash", "time", "subject"), row)) for row in (x.split("\t", 2) for x in last.splitlines()) if len(row) == 3]
+    return {"status": "ok", "remote": remote == "connected", "branch": None if branch == "(detached)" else branch,
+            "changed": sum(not x.startswith("#") for x in lines), "commits": commits}
+
+
 @functools.lru_cache(maxsize=64)
 def _git_info_at(repo, _slot):
     return git_info(repo)
