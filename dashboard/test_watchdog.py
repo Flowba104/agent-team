@@ -43,6 +43,7 @@ def check_composer():
         ("codex", "› 지난 메시지", "unknown"),
         ("antigravity", "\n".join([RULE, "\x1b[38;5;111m>\x1b[39m", RULE, "? for shortcuts"]), "empty"),
         ("antigravity", "\n".join([RULE, "> 쓰던 글", RULE, "? for shortcuts"]), "typed"),
+        ("antigravity", "\n".join([RULE, "> \x1b[38;5;109mAuto mode: edits & safe commands auto-approved (shift+tab to cycle)\x1b[39m", RULE, "? for shortcuts"]), "empty"),
         ("antigravity", "Do you trust?\n> Yes", "unknown"),
         ("unknown-cli", EMPTY, "unknown"),
     ]

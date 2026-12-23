@@ -96,6 +96,7 @@ def agy_screen(lines):
 SGR_RE = re.compile(r"\x1b\[([0-9;:]*)m")
 OTHER_ESC_RE = re.compile(r"\x1b(?:\][^\x07\x1b]*(?:\x07|\x1b\\)|\[[0-9;?]*[A-Za-ln-z]|[()][A-Z0-9])")
 RULE_RE = re.compile(r"\s*─{10,}.*")
+AGY_HINT_RE = re.compile(r"\w+mode:.*\(shift\+tabtocycle\)", re.I)   # agy는 빈 입력창에 권한 모드 안내를 흐리지 않게 적는다 (공백을 뺀 글)
 PROMPTS = {"claude": "❯", "codex": "›", "antigravity": ">"}
 
 
@@ -164,4 +165,5 @@ def composer_text(cli, screen):
     # 안내 문구 위의 커서는 첫 글자 하나만 반전된다
     if len(typed) == 1 and typed[0][1] and any(dim and c.strip() for c, dim, _ in chars):
         return ""
-    return "".join(c for c, _ in typed)
+    text = "".join(c for c, _ in typed)
+    return "" if cli == "antigravity" and AGY_HINT_RE.fullmatch(text) else text

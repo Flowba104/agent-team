@@ -81,12 +81,25 @@ python3 dashboard/server.py --scan ~/projects --port 7782
 
 쉬고 있고 입력창이 빈 에이전트에게 답하지 않은 업무가 있으면 5분, 15분, 45분 간격으로 세 번까지 알리고, 그 뒤에는 `NEEDS_ATTN`에 적는다.
 
-```bash
-python3 dashboard/watchdog.py --repo <프로젝트> --dry-run --once   # 할 일만 보기 (보내지도 쓰지도 않음)
-python3 dashboard/watchdog.py --repo <프로젝트>                    # 켜기 (30초마다, 팀마다 하나)
-```
+1. 주기적으로 문구를 넣는 다른 스크립트가 있으면 먼저 끈다. 같이 돌면 알림이 겹친다.
+2. 무엇을 보낼지 본다. 아무것도 보내지 않고 기록하지 않는다. 필요 없는 옛 업무가 나오면 답하거나 취소한 뒤에 켠다.
 
-멈추기는 그 터미널에서 `Ctrl-C`. 보낸 기록은 `.agent-mail/watchdog.json`에 있다. 주기적으로 문구를 넣는 다른 스크립트가 돌고 있으면 알림이 겹치므로 먼저 끈다.
+   ```bash
+   python3 dashboard/watchdog.py --repo <프로젝트> --dry-run --once
+   ```
+3. 켠다. 터미널을 닫아도 돌게 tmux 세션에서 띄운다. 30초마다 살피고, 팀마다 하나만 돈다.
+
+   ```bash
+   tmux new-session -d -s watchdog-<팀> "python3 dashboard/watchdog.py --repo <프로젝트> 2>&1 | tee -a <프로젝트>/.agent-mail/watchdog.log"
+   ```
+
+| 할 일 | 명령 |
+| --- | --- |
+| 하는 일 보기 | `tail -f <프로젝트>/.agent-mail/watchdog.log` |
+| 끄기 | `tmux kill-session -t =watchdog-<팀>` |
+
+PC나 WSL을 다시 켜면 꺼져 있으므로 3번을 다시 한다. 보낸 기록은 `.agent-mail/watchdog.json`에 남아 다시 켜도 같은 알림을 반복하지 않는다.
+작업 중, 승인 창, 한도 소진, 입력창에 쓰던 글이 있을 때는 보내지 않는다. 글을 넣은 뒤 다른 글이 섞였으면 Enter를 누르지 않고 `NEEDS_ATTN`에 적는다. 사용자 결정을 기다리는 업무는 `업무: 막힘`으로 답해 두면 알리지 않는다.
 
 ## 팀장과 내 업무
 
@@ -99,7 +112,9 @@ python3 dashboard/lead.py mine <이름>           # 끝나지 않은 업무
 python3 dashboard/lead.py assign <보내는 이> <받는 이> <이슈 번호> <제목> <본문>   # 팀장만, 같은 이슈 중복은 거절
 ```
 
-`watchdog.py --auto-lead`를 주면 팀장 세션이 꺼졌거나, 한도 초기화까지 10분 넘게 남았거나, 알림 세 번 뒤에도 답이 없을 때 다른 `main`에게 넘긴다. 기본은 꺼짐이다. 직접 만든 `handoff`가 있으면 넘기지 않는다. 후보의 한도는 `.agent-mail/usage-limits.json`이 10분 안에 갱신된 경우에만 안다.
+**자동 승계는 기본으로 꺼져 있다.** 켜려면 `lead.py set`으로 팀장을 먼저 정하고, 돌고 있는 watchdog을 끈 뒤 위 3번 명령의 `--repo <프로젝트>` 뒤에 `--auto-lead`를 붙여 다시 켠다. 끌 때는 `--auto-lead` 없이 다시 켠다.
+
+`--auto-lead`를 주면 팀장 세션이 꺼졌거나, 한도 초기화까지 10분 넘게 남았거나, 알림 세 번 뒤에도 답이 없을 때 다른 `main`에게 넘긴다. 직접 만든 `handoff`가 있으면 넘기지 않는다. 후보의 한도는 `.agent-mail/usage-limits.json`이 10분 안에 갱신된 경우에만 안다.
 
 ## 테스트
 
