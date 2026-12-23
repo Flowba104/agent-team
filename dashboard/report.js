@@ -139,8 +139,9 @@ const Report = (() => {
       const kind = own(f, "type") === undefined ? null : pick(f.type, EVENTS, null);
       if (own(f, "type") !== undefined && !kind) warn(`모르는 type 필터 무시: ${str(f.type, 20)}`);
       const since = /^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(own(f, "since")) ? f.since : null;
-      b.items = arr(d.items).filter(e => (!actor || e.actor === actor || e.target === actor) && (!kind || e.type === kind) && (!since || str(e.ts, 30) >= since))
-        .slice(0, 60).map(e => ({ ts: str(e.ts, 30), actor: str(e.actor, 40), target: str(e.target, 40), type: pick(e.type, EVENTS, "reply"),
+      const events = arr(d.items).filter(e => (!actor || e.actor === actor || e.target === actor) && (!kind || e.type === kind) && (!since || str(e.ts, 30) >= since));
+      if (events.length > 60) b.caption = `${b.caption ? `${b.caption} · ` : ""}전체 ${events.length}건 중 최근 60건`;   // 오래된 것부터 온다
+      b.items = events.slice(-60).map(e => ({ ts: str(e.ts, 30), actor: str(e.actor, 40), target: str(e.target, 40), type: pick(e.type, EVENTS, "reply"),
                                   label: str(e.label, 80), refs: refsOf([e.ref]) }));
     } else if (type === "dependency_graph") {
       // 서버 데이터를 그대로 그리고, GPT는 강조할 노드만 고른다

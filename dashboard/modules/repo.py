@@ -144,7 +144,7 @@ class IssueCache:
 
 def commit_activity(repo, timeout=8, run=subprocess.run):
     """Read a bounded commit history from a registered repository with fixed argv."""
-    status, out = _git(repo, ["log", f"-{COMMIT_LIMIT}", "--format=%H%x09%cI%x09%s"], timeout, run)
+    status, out = _git(repo, ["log", f"-{COMMIT_LIMIT}", "--format=%H%x09%aI%x09%s"], timeout, run)
     if status == "error":
         return {"items": [], "error": "git 기록 조회에 실패했거나 제한 시간을 넘었습니다", "status": status}
     if status == "no_repo":

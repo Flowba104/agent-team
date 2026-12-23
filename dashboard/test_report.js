@@ -43,6 +43,11 @@ for (const f of ["report-progress.json", "report-bottleneck.json"]) {
   } else assert.match(out.t1.md, /이슈 3개가/);
 }
 
+// 이벤트가 많으면 오래된 것이 아니라 최근 60건을 보이고, 잘렸다고 적는다
+const crowded = { timeline_events: { kind: "events", items: Array.from({ length: 70 }, (_, i) => ({ ts: `2026-01-01T01:${String(i % 60).padStart(2, "0")}+09:00`, type: "commit", label: `일 ${i}` })) } };
+const line = prepare({ type: "timeline", id: "t", data_ref: "timeline_events", caption: "이벤트" }, { ...ctx, datasets: crowded });
+assert.deepStrictEqual([line.items.length, line.items[0].label, line.items[59].label, line.caption], [60, "일 10", "일 69", "이벤트 · 전체 70건 중 최근 60건"]);
+
 // grouped grid keeps every group in its own block, including at narrow widths
 const parallel = load("report-parallel.json");
 const parallelRaw = parallel.blocks.find(b => b.id === "d1");
