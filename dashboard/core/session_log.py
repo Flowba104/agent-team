@@ -28,7 +28,7 @@ VALUE = r"""("[^"]*"?|'[^']*'?|[^\s"'&;,|]+)"""
 MASKS = (
     (re.compile(r"(?i)(authorization['\"]?\s*[:=]\s*['\"]?)[^'\"\n]+"), r"\1***"),
     (re.compile(r"(?i)(\bbearer\s+)[^\s'\"]+"), r"\1***"),
-    (re.compile(r"\b(?:sk-|gh[opusr]_|github_pat_|glpat-|xox[a-z]-|AKIA|AIza|ya29\.|eyJ)[\w.\-]{8,}"), "***"),
+    (re.compile(r"\b(?:sk-|[sr]k_(?:live|test)_|gh[opusr]_|github_pat_|glpat-|xox[a-z]-|npm_|hf_|AKIA|AIza|ya29\.|eyJ)[\w.\-]{8,}"), "***"),
     (re.compile(r"(\b[a-z][\w+.-]*://)[^\s/@'\"]+@", re.I), r"\1***@"),
     (re.compile(r"(?i)([\w-]*(?:key|token|secret|passw(?:or)?d|credential)[\w-]*['\"]?\s*[=:]\s*)" + VALUE), r"\1***"),
     (re.compile(r"(?i)(--?[\w-]*(?:key|token|secret|passw(?:or)?d|credential)[\w-]*\s+)(?!-)" + VALUE), r"\1***"),
@@ -38,9 +38,20 @@ MASKS = (
 ENV_RE = re.compile(r"((?:^|[;&|(]|\benv|\bexport)\s*(?:[A-Za-z_]\w*=\*\*\*\s+)*[A-Za-z_]\w*=)(?!\*\*\*)" + VALUE)   # 명령 앞의 환경변수
 
 
-def mask(text):
-    """비밀값으로 보이는 것을 ***로. 완벽하지 않으므로 내보내는 글 자체를 줄이는 것이 먼저다."""
-    for pattern, new in MASKS:
+PROSE_MASKS = (
+    (re.compile(r"(?i)(\bauthorization['\"]?\s*[:=]\s*['\"]?(?:(?:basic|bearer|token)\s+)?)[\w.~+/=\-]{8,}"), r"\1***"),
+    (re.compile(r"(?i)(\bbearer\s+)(?=[\w.~+/=\-]*\d)[\w.~+/=\-]{12,}"), r"\1***"),
+    MASKS[2], MASKS[3],
+    (re.compile(r"(?i)([\w-]*(?:key|token|secret|passw(?:or)?d|credential)[\w-]*=)(?=[^\s\"'&;,|`]*\d)[^\s\"'&;,|`]{8,}"), r"\1***"),
+    *MASKS[6:],
+)
+
+
+def mask(text, prose=False):
+    """비밀값으로 보이는 것을 ***로. 완벽하지 않으므로 내보내는 글 자체를 줄이는 것이 먼저다.
+
+    prose는 메일 본문용이다. chart의 `"key": "합계"` 같은 글이 깨지지 않게 값의 모양이 뚜렷한 것만 가린다."""
+    for pattern, new in PROSE_MASKS if prose else MASKS:
         text = pattern.sub(new, text)
     return text
 

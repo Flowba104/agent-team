@@ -985,6 +985,10 @@ with tempfile.TemporaryDirectory() as tmp:
     finally:
         if real: limit_module.control_center_usage = real
         else: del limit_module.control_center_usage
+# 화면으로 나가는 메일에서만 비밀값을 가린다
+note = agent_team.hide({"subject": "x", "display_title": None, "body": "curl -u alice:pw12345678 https://a.example\n키 이름은 key: value"})
+assert note["body"] == "curl -u alice:*** https://a.example\n키 이름은 key: value" and note["display_title"] is None
+
 # 터미널 사용량 표: codex의 입력에는 캐시가 들어 있어 합계에 다시 더하지 않는다 (#19)
 with tempfile.TemporaryDirectory() as tmp:
     (Path(tmp) / "agents.conf").write_text("main:claude:opus\ncode1:codex:sol\n")

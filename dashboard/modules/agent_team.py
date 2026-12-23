@@ -363,7 +363,7 @@ def activity(repo, maildir, usage, agent, state, label, output_at, msgs):
     """세션 기록의 활동에 메일과 팀장 변경을 시간순으로 더한다."""
     out = SESSION_LOGS.get(repo, getattr(usage, "mod", None), agent, state, label, output_at)
     name = agent["name"]
-    extra = [event(m["ts"], "mail", f"{'답장' if m['reply_to'] else '메일'} 보냄 → {', '.join(m['to'])}", m["display_title"] or m["subject"] or None, message=m["id"])
+    extra = [event(m["ts"], "mail", f"{'답장' if m['reply_to'] else '메일'} 보냄 → {', '.join(m['to'])}", mask(m["display_title"] or m["subject"]) or None, message=m["id"])
              for m in msgs if m["from"] == name and m["ts"]]
     lead = lead_data(maildir)
     if lead and lead["lead"] == name and isinstance(lead.get("since"), (int, float)):
@@ -371,6 +371,14 @@ def activity(repo, maildir, usage, agent, state, label, output_at, msgs):
     # 메일이 많아도 세션 기록의 시작보다 앞선 것이 자리를 채우지 않게, 합친 뒤 최근 것만 남긴다
     out["events"] = sorted(out["events"] + extra, key=lambda e: e["at"], reverse=True)[:SHOW]
     return out
+
+
+def hide(message):
+    """화면에 보일 메일에서 비밀값을 가린다. 메일함의 원본은 그대로다."""
+    for key in ("subject", "display_title", "display_summary", "body"):
+        if message.get(key):
+            message[key] = mask(message[key], prose=True)
+    return message
 
 
 def snapshot(repo, team, maildir, usage, thread_id=None, with_activity=False):
@@ -422,14 +430,17 @@ def snapshot(repo, team, maildir, usage, thread_id=None, with_activity=False):
             **({"activity": activity(repo, maildir, usage, a, state, label, act, msgs)} if with_activity else {}),
         })
 
+    for t in shown:   # 다 쓴 뒤 내보내기 직전에
+        for m in (t, *t["replies"]):
+            hide(m)
     return {
         "now": now, "team": team, "repo": str(repo), "repo_url": repo_url(repo), "maildir": str(maildir),
         "tmux_ok": tmux("-V") is not None,
         "agents": out_agents,
         "threads": shown,
         "thread_counts": {"open": sum(map(waiting, threads)), "total": len(threads)},
-        "context": parse_context(read(maildir / "context.md")),
-        "relay": relay_text.splitlines()[-60:],
+        "context": parse_context(mask(read(maildir / "context.md"), prose=True)),
+        "relay": [mask(line, prose=True) for line in relay_text.splitlines()[-60:]],
         "needs_attn": needs_attn,
         "handoff": handoff[:2] if len(handoff) >= 2 else None,
         "usage": u,
@@ -494,7 +505,8 @@ def mail_message(team_info, message_id):
         from ..reports.engine import find_mail
     else:
         from reports.engine import find_mail
-    return find_mail(sys.modules[__name__], team_info[2], message_id)
+    found = find_mail(sys.modules[__name__], team_info[2], message_id)
+    return found and hide(found)
 
 
 def project(team):

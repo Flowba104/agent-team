@@ -48,11 +48,16 @@ def check_mask():
     for text in (f"Authorization: Bearer {hidden}", f"curl -H 'Authorization: Basic {hidden}' x", f"Bearer {hidden}", f"sk-{hidden}", f"ghp_{hidden}",
                  f"API_KEY={hidden}", f'"access_token": "{hidden}"', f"password='{hidden} {hidden}'", f"--token {hidden}", f"--api-key={hidden}",
                  f"git clone https://me:{hidden}@example.com/r", f"https://{hidden}@example.com/r",
-                 f"curl -u alice:{hidden} https://example.com", f"curl --user='alice:{hidden}' x", f"sshpass -p {hidden} ssh a", f"mysql -u root -p{hidden} db", f'export DB_PASSWORD="{hidden} {hidden}"'):
+                 f"curl -u alice:{hidden} https://example.com", f"curl --user='alice:{hidden}' x", f"sshpass -p {hidden} ssh a", f"mysql -u root -p{hidden} db", f"curl 'https://a.example/x?token={hidden}&b=1'", f"X-Api-Key: {hidden}", f"sk_live_{hidden}", f"npm_{hidden}", f'export DB_PASSWORD="{hidden} {hidden}"'):
         assert "zq9" not in mask(text) and "***" in mask(text), (text, mask(text))
     for text in ("node dashboard/test_app.js", "git commit -m '토큰 표시 수정'", "ls -la /tmp", "https://example.com/a?b=c", "입력 토큰 100", "python3 -u a.py", "mkdir -p a/b", "mysql -u root -p"):
         assert mask(text) == text, mask(text)
     assert command_text(f"FOO={hidden} BAR='{hidden} x' run --fast") == "FOO=*** BAR=*** run --fast"
+    # 메일 본문은 값의 모양이 뚜렷할 때만 가린다. 글과 chart를 깨뜨리지 않는다
+    for text in (f"Authorization: Bearer {hidden}", f'"Authorization": "Basic {hidden}"', f"bearer {hidden}", f"curl -u alice:{hidden} x", f"?token={hidden}&b=1", f"API_KEY={hidden}", f"sk-{hidden}"):
+        assert "zq9" not in mask(text, prose=True), text
+    for text in ('{"key": "total", "tokens": 1234567}', "토큰: 합계 token: 383386", "Authorization 헤더, token=, API 키 형태", "bearer authentication", "token=값", "Authorization: 헤더를 가린다", "key=lambda e: e[0]"):
+        assert mask(text, prose=True) == text, mask(text, prose=True)
     assert command_text(f"cat > a.txt <<'E'\n{hidden}\nE") == "cat > a.txt <<'E'…"   # heredoc의 내용은 보내지 않는다
     assert len(command_text("x" * 999)) == 301
 
