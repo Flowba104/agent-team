@@ -75,7 +75,7 @@ SYSTEM = """너는 소프트웨어 프로젝트를 처음 보는 사람에게 �
 - 근거가 없는 진행률이나 "완료"를 쓰지 않는다.
 - 모든 설명 문장에는 evidence를 붙인다: [{{"ref":"<자료의 ref>","quote":"<그 자료에 있는 글 그대로 10~120자>"}}]
 - ref는 DATA의 ref="..." 값(file:, issue:#, commit:, MSG-, project:)만 쓴다. refs에도 같은 값을 넣는다.
-- 숫자는 직접 쓰지 말고 {{{{m:key_metrics.<키>}}}} 로 쓴다. 키가 없으면 숫자를 쓰지 않는다.
+- 숫자는 직접 쓰지 말고 {{{{m:key_metrics.<키>}}}} 로 쓴다. 단위는 저절로 붙으니 뒤에 또 쓰지 않는다. 키가 없으면 숫자를 쓰지 않는다.
 - 표, 차트, 구조도는 글보다 이해가 쉬울 때만 쓴다.
 - diff 자료에서는 추가된 줄(+)과 문맥 줄만 인용한다.
 
@@ -883,6 +883,10 @@ class Briefing:
                 why = "; ".join(r for item in rejected[:5] for r in item["reasons"])
                 warnings.append(f"{SECTIONS[section]}: 통과한 블록이 없어 이전 내용을 유지합니다" + (f" ({why})" if why else ""))
                 continue
+            for block in checked["blocks"]:   # 수치에 딸려 온 근거는 보여 줄 인용이 없다. 칩만 수십 개 늘어난다
+                if block.get("evidence"):
+                    quoted = {e["ref"] for e in block["evidence"]}
+                    block["refs"] = [r for r in block["refs"] if r in quoted]
             used = {b["data_ref"]: prompt.datasets[b["data_ref"]] for b in checked["blocks"] if "data_ref" in b}
             write_json(folder / f"{section}.json", {
                 "blocks": checked["blocks"], "datasets": used, "warnings": checked["warnings"], "rejected": rejected,

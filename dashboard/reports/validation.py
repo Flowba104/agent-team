@@ -73,6 +73,8 @@ def _metrics(text, datasets, refs, warn):
             warn(f"없는 수치: {key}")
             return "(값 없음)"
         unit = value.get("unit", "")
+        if isinstance(unit, str) and unit and match.string.startswith(unit, match.end()):
+            unit = ""   # 뒤에 단위를 또 적었다. "33개개"가 되지 않게
         refs.extend(ref for ref in value.get("refs", []) if isinstance(ref, str))
         number = int(value["value"]) if int(value["value"]) == value["value"] else value["value"]
         return f"{number}{unit if isinstance(unit, str) else ''}"
