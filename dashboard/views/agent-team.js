@@ -89,7 +89,7 @@ function limitItems(d) {
     const retry = v?.retry_at ? `, ${dur(v.retry_at - d.now)} 뒤 다시 시도` : "";
     return { cli, agents: d.agents.filter(a => limitKey(a.cli) === cli).map(a => a.name), plan: v?.plan, windows: v?.windows || [],
              stale: v?.stale ? `${dur(d.now - v.at)} 전 값` : "",
-             why: (v?.error && v.error + retry) || d.usage.error || (v ? "한도 창 정보 없음" : "이 CLI는 한도를 제공하지 않음") };
+             why: (v?.error && v.error + retry) || d.usage.error || (v ? "한도 창 정보 없음" : cli === "agy" ? "사용량 메뉴에서 따로 조회합니다" : "이 CLI는 한도를 제공하지 않음") };
   });
 }
 
@@ -121,7 +121,7 @@ function headHTML(d) {
 // CLI 하나가 한 줄. 80%를 넘으면 그 한도를 같이 쓰는 에이전트로 바로 갈 수 있게 한다.
 function limitHTML(l, now) {
   const name = `<b>${esc(l.cli)}${l.plan ? ` <small>${esc(l.plan)}</small>` : ""}${l.stale ? ` <small>${esc(l.stale)}</small>` : ""}</b>`;
-  if (!l.windows.length) return `<div class="limit">${name}<span class="muted">확인 불가 <small>${esc(l.why)}</small></span></div>`;
+  if (!l.windows.length) return `<div class="limit">${name}<span class="muted">${l.cli === "agy" ? "" : "확인 불가 "}<small>${esc(l.why)}</small></span></div>`;
   const passed = w => w.resets && w.resets <= now;   // 초기화가 지난 값은 지금 사용률이 아니다
   const top = Math.max(0, ...l.windows.filter(w => !passed(w)).map(w => Math.round(w.pct)));
   return `<div class="limit">${name}${l.windows.map(w => {
@@ -168,7 +168,7 @@ function agentHTML(d, a, style) {
   const on = ui.panel?.kind === "agent" && ui.panel.id === a.name, stuck = blocked(d, a.name).length;
   const model = `<small class="agent-model"><span class="clip">${esc(a.cli)} · ${esc(a.model)}</span><span class="clip">· ${a.role ? esc(a.role) : "역할 미확인"}</span></small>`;
   const lead = a.is_lead ? '<span class="agent-lead">팀장</span>' : "";
-  const job = a.state === "busy" && a.pending.length === 1 ? "현재 업무" : "배정된 업무";   // 여럿이면 어느 것을 하는지 알 수 없다
+  const job = a.state === "busy" && a.pending.length === 1 && a.pending[0].work !== "막힘" ? "현재 업무" : "배정된 업무";   // 여럿이면 어느 것을 하는지 알 수 없다
   const need = stuck ? `<span class="need">${icon("info")}직접 확인 필요${stuck > 1 ? ` ${stuck}건` : ""}</span>` : "";
   return `<button class="agent ${on ? "selected" : ""}" data-act="agent" data-id="${esc(a.name)}" aria-pressed="${on}" style="${style || ""}">
     <span class="agent-top"><strong class="clip">${esc(a.name)}</strong>${lead}${style ? "" : model}<span class="state s-${a.state}"><i class="dot"></i>${esc(a.label)}</span></span>

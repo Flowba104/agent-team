@@ -50,7 +50,7 @@ const agent = (name, cli) => ({ name, cli, model: "m", state: "idle", label: "",
 const limits = { claude: { windows: [{ label: "주간", pct: 83, resets: null }] } };
 const stats = statsHTML({ ...d, agents: [agent("main", "claude"), agent("r1", "antigravity")], needs_attn: ["x"], usage: { limits } });
 assert.match(stats, /한도 임박: <span><button[^>]*data-id="main"/);
-assert.match(stats, /agy.*확인 불가/);
+assert.match(stats, /agy.*사용량 메뉴에서/);   // 한도는 있지만 이 화면에서는 읽지 않는다
 assert.doesNotMatch(stats, /data-id="r1"/);
 
 // 목록은 본문 없이 제목·요약만. 요약이 없으면 줄을 만들지 않고, 옛 메일 제목은 그대로다
@@ -79,6 +79,7 @@ const cards = o => { const out = {}; ui.panel = null; global.document = { getEle
   require("./views/agent-team.js").render({ ...d, projects: [], team: "t", repo: "/r", needs_attn: [], usage: {}, context: {},
     agents: [{ ...agent("main", "claude"), ...o }] }, { state: "ok" }, "t"); delete global.document; return out.agents.innerHTML; };
 const job = { id: "MSG-0001", subject: "일", work: "미확인" };
+assert.match(cards({ state: "busy", pending: [{ ...job, work: "막힘" }] }), /배정된 업무/);
 assert.match(cards({ state: "busy", pending: [job], is_lead: true, role: "<i>" }), /agent-lead">팀장[\s\S]*· &lt;i&gt;[\s\S]*현재 업무/);
 for (const o of [{ state: "busy", pending: [job, job] }, { state: "idle", pending: [job] }]) assert.match(cards(o), /배정된 업무/);
 assert.doesNotMatch(cards({ is_lead: null }), /팀장|대기 사유/);
