@@ -480,6 +480,10 @@ button.item:hover { background: var(--project-gray-end); }
 .brief-head { display: grid; gap: 8px; margin-bottom: 14px; }
 .brief-head h1 { font-size: 27px; line-height: 1.3; letter-spacing: -.04em; }
 .brief-meta { display: flex; flex-wrap: wrap; gap: 4px 18px; color: var(--muted); font-size: 13px; }
+.brief-head > .form-error { margin: 0; padding: 10px 12px; border: 1px solid currentColor; border-radius: 8px; background: color-mix(in srgb, var(--surface), currentColor 12%); font-weight: 650; }
+.brief-full { margin-right: 16px; }
+.brief-label { margin: 10px 0 6px; }
+.dropped { margin-left: 8px; padding: 2px 8px; border: 1px solid var(--wait); border-radius: 8px; color: var(--wait); }
 .brief-job:empty { display: none; }
 .brief-job { color: var(--wait); font-weight: 650; }
 .brief-warnings { margin: 0; padding-left: 18px; color: var(--wait); font-size: 13px; }

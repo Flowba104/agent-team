@@ -121,9 +121,9 @@ function values(block) {
 
 function sectionEl(section, draws) {
   const dropped = section.rejected.length;
-  const state = `${STATES[section.state] || section.state}${dropped ? ` · 버린 블록 ${dropped}개` : ""}`;
   const el = h("details", { class: `sec ${section.state}`, id: `sec-${section.id}`, "data-id": section.id, open: !closedSections.has(section.id) },
-    h("summary", {}, h("h2", { text: section.title }), h("span", { class: "state", text: state })));
+    h("summary", {}, h("h2", { text: section.title }), h("span", { class: "state" }, STATES[section.state] || section.state,
+      dropped ? h("b", { class: "dropped", text: `버린 블록 ${dropped}개` }) : null)));
   el.addEventListener("toggle", () => { el.open ? closedSections.delete(section.id) : closedSections.add(section.id); });
   if (section.reasons.length) el.append(h("p", { class: "notice", text: `${section.reasons.join(" · ")}${section.blocks.length ? " · 아래 내용은 이전 분석입니다." : ""}` }));
   const body = h("div", { class: "report" });
@@ -153,7 +153,7 @@ function paint() {
   Report.reset();   // 지난 차트를 정리한다
   const old = !!route.report, job = doc.job, mine = job.project === route.id && job.type === route.type;
   const head = doc.basis.head ? `분석 기준 ${doc.basis.head.slice(0, 7)} (${doc.basis.branch || "브랜치 없음"})` : "분석 기준 커밋 없음";
-  const action = (text, key, fn) => h("button", { type: "button", class: "ui-action", "data-key": key, text, onclick: fn, disabled: job.running });
+  const action = (text, key, fn, cls = "") => h("button", { type: "button", class: `ui-action ${cls}`, "data-key": key, text, onclick: fn, disabled: job.running });
   const query = new URLSearchParams({ project: route.id, type: route.type, ...(old ? { report: route.report } : {}) });
   const openAll = open => () => box.querySelectorAll(".sec").forEach(s => { s.open = open; });
   const header = h("header", { class: "brief-head" },
@@ -161,8 +161,8 @@ function paint() {
     h("p", { class: "brief-meta" }, h("span", { text: `설명 유형: ${label(route.type)}` }), h("span", { text: `마지막 갱신: ${timeText(doc.updated_at)}` }), h("span", { text: head })),
     old ? h("p", { class: "notice" }, "이전 브리핑을 보고 있습니다. 지금 상태와 다를 수 있습니다. ", h("a", { href: href(route.id, route.type), text: "최신 브리핑 보기" })) : null,
     h("div", { class: "row-actions" },
-      old ? null : action("바뀐 부분만 다시 분석", "partial", () => analyze(false)),
-      old ? null : action("전체 재분석", "full", () => analyze(true)),
+      old ? null : action("바뀐 부분만 다시 분석", "partial", () => analyze(false), doc.sections.some(s => ["stale", "missing"].includes(s.state)) ? "primary" : ""),
+      old ? null : action("전체 재분석", "full", () => analyze(true), "brief-full"),
       h("button", { type: "button", class: "ui-action", text: "모두 펼치기", onclick: openAll(true) }),
       h("button", { type: "button", class: "ui-action", text: "모두 접기", onclick: openAll(false) }),
       h("a", { class: "ui-action", href: `/api/briefing/markdown?${query}`, download: "", text: "Markdown 내보내기" })),
@@ -269,6 +269,7 @@ function openAsk(from, target, projects) {
       h("button", { type: "button", class: "ui-action icon-action", "aria-label": "설명하기 창 닫기", text: "✕", onclick: () => ask.close() })),
     h("form", { onsubmit: e => { e.preventDefault(); submit(mine); } },
       h("label", { class: "field" }, h("span", { text: "대상" }), mine.target),
+      h("p", { class: "brief-label", text: "설명 유형" }),
       h("ul", { class: "add-options", "aria-label": "설명 유형" }, ...types.map(b => h("li", {}, b))),
       h("label", { class: "field" }, h("span", { text: "Provider" }), mine.provider),
       h("p", { class: "muted", text: "AI를 최대 한 번 부릅니다. 바뀐 것이 없으면 부르지 않습니다." }),
