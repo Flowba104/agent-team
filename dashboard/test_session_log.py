@@ -47,9 +47,10 @@ def check_mask():
     hidden = "zq9secretzq9"
     for text in (f"Authorization: Bearer {hidden}", f"curl -H 'Authorization: Basic {hidden}' x", f"Bearer {hidden}", f"sk-{hidden}", f"ghp_{hidden}",
                  f"API_KEY={hidden}", f'"access_token": "{hidden}"', f"password='{hidden} {hidden}'", f"--token {hidden}", f"--api-key={hidden}",
-                 f"git clone https://me:{hidden}@example.com/r", f"https://{hidden}@example.com/r", f'export DB_PASSWORD="{hidden} {hidden}"'):
+                 f"git clone https://me:{hidden}@example.com/r", f"https://{hidden}@example.com/r",
+                 f"curl -u alice:{hidden} https://example.com", f"curl --user='alice:{hidden}' x", f"sshpass -p {hidden} ssh a", f"mysql -u root -p{hidden} db", f'export DB_PASSWORD="{hidden} {hidden}"'):
         assert "zq9" not in mask(text) and "***" in mask(text), (text, mask(text))
-    for text in ("node dashboard/test_app.js", "git commit -m '토큰 표시 수정'", "ls -la /tmp", "https://example.com/a?b=c", "입력 토큰 100"):
+    for text in ("node dashboard/test_app.js", "git commit -m '토큰 표시 수정'", "ls -la /tmp", "https://example.com/a?b=c", "입력 토큰 100", "python3 -u a.py", "mkdir -p a/b", "mysql -u root -p"):
         assert mask(text) == text, mask(text)
     assert command_text(f"FOO={hidden} BAR='{hidden} x' run --fast") == "FOO=*** BAR=*** run --fast"
     assert command_text(f"cat > a.txt <<'E'\n{hidden}\nE") == "cat > a.txt <<'E'…"   # heredoc의 내용은 보내지 않는다

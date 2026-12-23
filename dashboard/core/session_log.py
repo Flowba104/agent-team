@@ -32,6 +32,8 @@ MASKS = (
     (re.compile(r"(\b[a-z][\w+.-]*://)[^\s/@'\"]+@", re.I), r"\1***@"),
     (re.compile(r"(?i)([\w-]*(?:key|token|secret|passw(?:or)?d|credential)[\w-]*['\"]?\s*[=:]\s*)" + VALUE), r"\1***"),
     (re.compile(r"(?i)(--?[\w-]*(?:key|token|secret|passw(?:or)?d|credential)[\w-]*\s+)(?!-)" + VALUE), r"\1***"),
+    (re.compile(r"((?:^|\s)(?:-u|--user|--proxy-user)[\s=]*['\"]?[^\s:'\"]+:)[^\s'\"]+"), r"\1***"),   # curl -u 이름:비밀번호
+    (re.compile(r"(\bsshpass\s+-p\s*|\bmysql\w*\b[^|;&\n]*?\s-p)" + VALUE), r"\1***"),
 )
 ENV_RE = re.compile(r"((?:^|[;&|(]|\benv|\bexport)\s*(?:[A-Za-z_]\w*=\*\*\*\s+)*[A-Za-z_]\w*=)(?!\*\*\*)" + VALUE)   # 명령 앞의 환경변수
 
