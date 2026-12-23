@@ -69,6 +69,15 @@ assert.deepStrictEqual(parts().sections.map(s => [s.key, !!s.open]), [["MSG-0005
 assert.match(parts().sections.at(-1).html, /<span>#12<\/span>/);
 assert.match(parts({ repo_url: "https://github.com/a/b" }).sections.at(-1).html, /href="https:\/\/github.com\/a\/b\/issues\/12"/);
 assert.doesNotMatch(parts().head + parts().sections[0].html, /MSG-|<b>/);
+// 머리에 나온 제목·요약·보낸이는 본문 위에서 되풀이하지 않는다. 답장과 다른 줄은 그대로다
+const lone = { ...fresh, display_title: "새 제목", display_summary: "한 줄", body: "제목: 새 제목\n요약: 한 줄\n대체: MSG-0001\n\n본문\n요약: 다른 글" };
+ui.panel = { kind: "thread", id: "MSG-0004" };
+const one = parts({ threads: [lone] }), two = parts({ threads: [{ ...lone, replies: [mail("MSG-0008", "code1", ["main"], { body: "제목: 답" })] }] });
+assert.deepStrictEqual([one.sections[0].label, one.sections[0].body, one.sections[0].open], ["", "대체: MSG-0001\n\n본문\n요약: 다른 글", true]);
+assert.match(one.head, /class="route"/);
+assert.doesNotMatch(two.head, /class="route"/);
+assert.match(two.sections[0].label, /main[\s\S]*code1/);
+assert.strictEqual(two.sections[1].body, "제목: 답");
 ui.panel = { kind: "agent", id: "code1" };
 const info = parts({ agents: [{ ...agent("code1", "claude"), tail: ["x"], session: "t/code1" }], usage: {} });
 assert.deepStrictEqual(info.sections.filter(s => !s.fold).map(s => s.key), ["role", "jobs"]);
@@ -102,7 +111,7 @@ assert.doesNotMatch(cards({}), /활동/);   // 활동을 주지 않는 응답도
 ui.panel = { kind: "agent", id: "code1" };
 const shown = o => parts({ agents: [{ ...agent("code1", "antigravity"), tail: [], session: "s", ...o }], usage: {} }).sections.filter(s => ["now", "events"].includes(s.key)).map(s => s.html).join("");
 assert.match(shown(running), /원본<\/span><span>node &lt;x&gt;\.js[\s\S]*추정 \(세션 기록\)[\s\S]*b-attn">명령이 오류로 끝남 2번[\s\S]*data-act="thread" data-id="MSG-0001"/);
-assert.match(shown({ state: "busy", ...act("작업 중, 내용 확인 불가", "unknown", {}, { log: false, last_at: null }) }), /마지막 활동<\/span><span>확인 불가[\s\S]*아직 읽지 않습니다/);
+assert.match(shown({ state: "busy", ...act("작업 중, 내용 확인 불가", "unknown", {}, { log: false, last_at: null }) }), /마지막 활동 확인 불가[\s\S]*찾지 못했습니다/);
 ui.panel = null;
 
 // 취소·대체된 지시는 답장 대기가 아니고, 업무 상태가 미확인이면 목록에 적지 않는다

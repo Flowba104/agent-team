@@ -271,7 +271,7 @@ const tabsHTML = () => Object.entries(VIEWS).map(([k, [n, , i]]) =>
 // ── 오른쪽 패널 ──────────────────────────────────────────────────────────────
 
 // {head, sections, flagged}. 구역 하나는 {key, html, label?, fold?, open?, cls?, body?}.
-// fold면 <details>. open은 처음 만들 때만 쓰고, 그 뒤로는 사람이 연 상태를 그대로 둔다. body는 열렸을 때 Markdown으로 그린다
+// fold면 <details>. open은 처음 만들 때만 쓰고, 그 뒤로는 사람이 연 상태를 그대로 둔다. label이 없으면 접는 줄을 숨긴다. body는 열렸을 때 Markdown으로 그린다
 const headBtns = () => `<button class="close" data-act="fold" aria-expanded="${!ui.folded}" aria-label="상세 패널 ${ui.folded ? "펼치기" : "접기"}">${ui.folded ? "펼치기" : "접기"}</button><button class="close" data-act="close" aria-label="상세 패널 닫기">${icon("x")}</button>`;
 const headLine = (name, extra = "") => `<div class="line"><h3>${esc(name)}</h3>${extra}${headBtns()}</div>`;
 const fixed = (key, html, label) => ({ key, html, label });
@@ -280,13 +280,18 @@ const nothing = text => `<p class="muted">${esc(text)}</p>`;
 const only = (name, text) => ({ head: headLine(name), sections: [fixed("empty", `<div class="empty">${esc(text)}</div>`)] });
 const num = m => parseInt(m.id.slice(4));
 
-function msgSection(m, open) {
+// 머리에 이미 보인 제목·요약 줄은 본문에서 되풀이하지 않는다
+const bodyOf = m => [["제목", m.display_title], ["요약", m.display_summary]].reduce((s, [k, v]) => v ? s.replace(new RegExp(`^${k}:[ \\t]*(.*)(\\n|$)`, "m"), (all, x) => x.trim() === v ? "" : all) : s, m.body).trim();
+
+// 메일이 하나면 보낸이와 시각도 머리에 있으므로 접는 줄 없이 본문만 둔다. head는 머리에 제목이 나온 메일
+function msgSection(m, open, { alone = false, head = false } = {}) {
+  const body = head ? bodyOf(m) : m.body;
   const bad = problems(m).length;
-  return { key: m.id, fold: true, open, cls: `msg ${bad ? "flagged" : ""}`, depth: Math.min(m.depth || 0, 3), body: m.body,
-    label: `<b>${route(m)}</b> <span>${esc(m.time)}</span>${bad ? ' <span class="b-attn">확인 필요</span>' : ""}`,
+  return { key: m.id, fold: true, open, cls: `msg ${bad ? "flagged" : ""}`, depth: Math.min(m.depth || 0, 3), body,
+    label: alone ? "" : `<b>${route(m)}</b> <span>${esc(m.time)}</span>${bad ? ' <span class="b-attn">확인 필요</span>' : ""}`,
     html: `${m.sample ? "" : `<small>${esc(deliveryText(m))}</small>`}
       ${m.attn.map(r => `<div class="reason">직접 확인: ${esc(reasonText(r))}${reasonText(r) === r ? "" : ` <small>${esc(r)}</small>`}</div>`).join("")}
-      <div class="msg-body">${esc(m.body)}</div>` };
+      <div class="msg-body">${esc(body)}</div>` };
 }
 
 function rejected(ms) {
@@ -313,25 +318,24 @@ function links(d, t) {
 
 function threadParts(d, t) {
   const ms = messages(t), latest = ms.reduce((a, b) => num(b) > num(a) ? b : a);
-  return { head: `${headLine(title(t))}<div class="line meta"><span class="route">${route(t)}</span><small>${esc(t.time)}</small>${badges(t)}<span class="${workClass(t)}">업무 상태: ${esc(t.work?.state || "미확인")}</span>${t.missing.length ? `<small>${esc(t.missing.join(", "))}의 답장 ${dropped(t) ? "없음" : "대기"}</small>` : ""}</div>
+  return { head: `${headLine(title(t))}<div class="line meta">${ms.length > 1 ? "" : `<span class="route">${route(t)}</span><small>${esc(t.time)}</small>`}${badges(t)}<span class="${workClass(t)}">업무 상태: ${esc(t.work?.state || "미확인")}</span>${t.missing.length ? `<small>${esc(t.missing.join(", "))}의 답장 ${dropped(t) ? "없음" : "대기"}</small>` : ""}</div>
       ${links(d, t)}
       ${t.display_summary ? `<p class="gist">${esc(t.display_summary)}</p>` : ""}`,
-    sections: [...ms.map(m => msgSection(m, m === latest || problems(m).length > 0)), ...rejected(ms), details(d, ms)], flagged: true };
+    sections: [...ms.map(m => msgSection(m, m === latest || problems(m).length > 0, { alone: ms.length === 1, head: m === t })), ...rejected(ms), details(d, ms)], flagged: true };
 }
 
 const RESULT = { test: "테스트", edit: "수정", commit: "커밋", error: "오류", mail: "메일", lead: "팀장", start: "시작", end: "종료" };
 function activitySections(d, a) {
   const x = a.activity;
   if (!x) return [];
-  const now = x.now, facts = [["하는 일", activityText({ ...a, activity: { ...x, now: { ...now, basis: null } } }, d.now)], ...(now.detail ? [["원본", now.detail]] : []),
-    ["근거", `${{ observed: "관측", inferred: "추정", unknown: "확인 불가" }[now.basis]} (${now.source})`],
-    ["마지막 활동", x.last_at ? `${ago(x.last_at, d.now)} (${x.last_source})` : "확인 불가"]];
+  const now = x.now, facts = [["하는 일", now.text + (now.since ? ` · ${dur(d.now - now.since)}째` : "")], ...(now.detail ? [["원본", now.detail]] : []),
+    ["근거", `${{ observed: "관측", inferred: "추정", unknown: "확인 불가" }[now.basis]} (${now.source})${now.since && now.since === x.last_at ? "" : ` · 마지막 활동 ${x.last_at ? `${ago(x.last_at, d.now)}${now.source.includes(x.last_source) ? "" : ` (${x.last_source})`}` : "확인 불가"}`}`]];
   const rows = x.events.map(e => {
     const bad = e.type === "error" || e.title === "테스트 실패";
     const inside = `<span${bad ? ' class="b-attn"' : ""}>${esc(e.title)}${e.count > 1 ? ` ${e.count}번` : ""}</span><small>${esc(dayClock(e.at, d.now))} · ${RESULT[e.type]}${e.basis === "inferred" ? " · 추정" : ""}</small>${e.detail ? `<small class="${e.message ? "" : "mono"}">${esc(e.detail)}</small>` : ""}`;
     return e.message ? `<button class="item" data-act="thread" data-id="${esc(threadOf(d, e.message))}">${inside}</button>` : `<div class="item">${inside}</div>`;
   });
-  const note = x.log ? "" : `<p><small>${a.cli === "antigravity" ? "Antigravity의 세션 기록은 아직 읽지 않습니다." : "이 에이전트의 세션 기록을 찾지 못했습니다."} 명령과 파일 수정은 확인 불가입니다.</small></p>`;
+  const note = x.log ? "" : `<p><small>이 에이전트의 세션 기록을 찾지 못했습니다. 명령과 파일 수정은 확인 불가입니다.</small></p>`;
   return [fixed("now", `<span class="facts-list">${facts.map(([k, v]) => `<span>${k}</span><span>${esc(v)}</span>`).join("")}</span>`, "지금 활동"),
     folded("events", `최근 활동 ${rows.length}건`, (rows.join("") || nothing("기록 없음")) + note, { open: true })];
 }
@@ -391,7 +395,7 @@ function panelParts(d) {
     if (!m) return only(id, d.report_mail_error || "이 메일을 찾을 수 없습니다.");
     return { head: `${headLine(title(m))}<div class="line meta"><span class="route">${route(m)}</span><small>${esc(m.time)}</small>${m.sample ? "<small>샘플 메일</small>" : ""}</div>
         ${m.display_summary ? `<p class="gist">${esc(m.display_summary)}</p>` : ""}`,
-      sections: [msgSection({ ...m, depth: 0 }, true), details(d, [m])] };
+      sections: [msgSection({ ...m, depth: 0 }, true, { alone: true, head: true }), details(d, [m])] };
   }
   if (ui.panel.kind === "thread") {
     const t = d.threads.find(x => x.id === id);

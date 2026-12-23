@@ -6,7 +6,7 @@
   color-scheme: dark;
   /* 기본 색은 static/design-tokens.css. 거기 없는 값은 경고 3색(--wait, --fail, --bad)뿐이다 */
   --raised: color-mix(in srgb, var(--surface), var(--project-gray-start) 60%); --surface-2: var(--project-gray-start); --accent: var(--project-blue-accent);
-  --busy: var(--cyan); --ok: var(--project-teal-shine); --wait: #f0c878; --fail: #f3a26d; --bad: #ff9494; --off: var(--project-gray-edge);
+  --busy: var(--cyan); --ok: var(--project-teal-shine); --wait: #f0c878; --fail: #f3a26d; --bad: #ffb0b0; --off: var(--project-gray-edge);
   --mono: "JetBrains Mono", "D2Coding", Consolas, "Pretendard", monospace;
   font: 14px/1.6 Inter, var(--font-family);
 }
