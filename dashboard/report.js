@@ -394,6 +394,11 @@ const Report = (() => {
     if (text !== undefined) x.textContent = text;
     return x;
   };
+  // 한 줄 글에 쓴 `코드`만 코드로 보인다. 나머지는 글자 그대로
+  const inline = (el, text) => {
+    text.split(/`([^`]+)`/).forEach((part, i) => part && el.append(i % 2 ? h("code", null, part) : part));
+    return el;
+  };
   const NS = "http://www.w3.org/2000/svg";
   const s = (tag, attrs, parent) => {
     const x = document.createElementNS(NS, tag);
@@ -451,14 +456,14 @@ const Report = (() => {
     },
     summary(b) {
       const el = h("div", "rb rb-summary");
-      el.append(h("p", "lead", b.lead));
+      el.append(inline(h("p", "lead"), b.lead));
       const ul = h("ul");
-      for (const p of b.points) ul.append(withChips(h("li", null, p.text), p.refs, p.quotes));
+      for (const p of b.points) ul.append(withChips(inline(h("li"), p.text), p.refs, p.quotes));
       if (b.points.length) el.append(ul);
       return el;
     },
     alert(b) {
-      const el = withChips(h("div", `rb rb-alert l-${b.level}`, b.text), b.refs, b.quotes);
+      const el = withChips(inline(h("div", `rb rb-alert l-${b.level}`), b.text), b.refs, b.quotes);
       el.setAttribute("role", "note");
       return el;
     },
@@ -468,7 +473,7 @@ const Report = (() => {
         const li = h("li", `s-${t.status}`), box = h("span", "box");
         box.setAttribute("role", "img");
         box.setAttribute("aria-label", TASK[t.status]);
-        const body = h("span", null, t.text);
+        const body = inline(h("span"), t.text);
         if (t.owner) body.append(" ", h("small", null, t.owner));
         if (t.status === "blocked") body.append(" ", h("small", "tag", "막힘"));
         li.append(box, withChips(body, t.refs, t.quotes));

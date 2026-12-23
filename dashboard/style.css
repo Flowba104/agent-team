@@ -321,7 +321,7 @@ button.item:hover { background: var(--project-gray-end); }
 .md li > p { margin-bottom: 4px; }
 .md hr { border: 0; border-top: 1px solid var(--border); margin: 16px 0; }
 .md blockquote { padding-left: 12px; border-left: 3px solid var(--border); color: var(--muted); }
-.md code { padding: 1px 5px; border-radius: 5px; background: var(--project-gray-start); font: 12.5px var(--mono); }
+.md code, .rb-summary code, .rb-alert code, .rb-tasks code { padding: 1px 5px; border-radius: 5px; background: var(--project-gray-start); font: 12.5px var(--mono); }
 .md pre { padding: 12px; overflow-x: auto; background: var(--background); border: 1px solid var(--border); border-radius: 9px; }
 .md pre code { padding: 0; background: none; line-height: 1.6; white-space: pre; overflow-wrap: normal; }
 .md table { display: block; width: max-content; max-width: 100%; overflow-x: auto; border-collapse: collapse; font-size: 13px; }

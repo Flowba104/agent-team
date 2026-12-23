@@ -306,7 +306,9 @@ class ValidationTests(unittest.TestCase):
         sources = {"file:a.py": "0123456789"}
         self.assertEqual(validate_report([block], {}, {}, [], sources)["blocks"][0]["md"], "[경로 제거]")
         out = validate_report([{**block, "md": "a/b.py ~/x ../y /etc/passwd C:\\z"}], {}, {}, [], sources, keep_relative=True)
-        self.assertEqual(out["blocks"][0]["md"], "a/b.py [경로 제거] [경로 제거] [경로 제거] [경로 제거]")
+        self.assertEqual(out["blocks"][0]["md"], "a/b.py ~/x [경로 제거] [경로 제거] [경로 제거]")
+        out = validate_report([{**block, "md": "`bash ~/a/run.sh` `/home/me/x`"}], {}, {}, [], sources, keep_relative=True)
+        self.assertEqual(out["blocks"][0]["md"], "`bash ~/a/run.sh` `[경로 제거]`")
         metrics = {"key_metrics": {"kind": "metrics", "values": {"open": {"value": 33, "unit": "개", "refs": []}}}}
         for text in ("{{m:key_metrics.open}}개입니다", "{{m:key_metrics.open}}입니다"):
             out = validate_report([{**block, "md": text}], metrics, {}, [], sources)
