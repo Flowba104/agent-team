@@ -359,9 +359,9 @@ def capture(session):
 SESSION_LOGS = SessionLogs()
 
 
-def activity(repo, maildir, usage, agent, state, label, output_at, msgs):
+def activity(repo, maildir, usage, agent, state, label, output_at, msgs, session=None):
     """세션 기록의 활동에 메일과 팀장 변경을 시간순으로 더한다."""
-    out = SESSION_LOGS.get(repo, getattr(usage, "mod", None), agent, state, label, output_at)
+    out = SESSION_LOGS.get(repo, getattr(usage, "mod", None), agent, state, label, output_at, session)
     name = agent["name"]
     extra = [event(m["ts"], "mail", f"{'답장' if m['reply_to'] else '메일'} 보냄 → {', '.join(m['to'])}", mask(m["display_title"] or m["subject"]) or None, message=m["id"])
              for m in msgs if m["from"] == name and m["ts"]]
@@ -427,7 +427,7 @@ def snapshot(repo, team, maildir, usage, thread_id=None, with_activity=False):
             "last_output": act, "tail": [mask(line) for line in lines], "pending": pending,
             "delegated": working_on,
             "tokens": (u.get("tokens") or {}).get(a["name"]) if isinstance(u, dict) else None,
-            **({"activity": activity(repo, maildir, usage, a, state, label, act, msgs)} if with_activity else {}),
+            **({"activity": activity(repo, maildir, usage, a, state, label, act, msgs, sess)} if with_activity else {}),
         })
 
     for t in shown:   # 다 쓴 뒤 내보내기 직전에

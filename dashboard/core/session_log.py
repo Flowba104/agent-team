@@ -5,6 +5,7 @@
 """
 
 import json
+import os
 import re
 import subprocess
 import threading
@@ -21,6 +22,8 @@ SHOW = 20
 COMMAND_CHARS = 300
 
 SOURCES = {"claude": (".claude/projects", "*/*.jsonl"), "codex": (".codex/sessions", "*/*/*/rollout-*.jsonl")}
+AGY_LOG = ".gemini/antigravity-cli/brain/{}/.system_generated/logs/transcript.jsonl"
+AGY_LOCK_RE = re.compile(r"/antigravity-cli/presence/([\w-]+)\.lock$")
 
 # ── 비밀값 가리기 ─────────────────────────────────────────────────────────────
 
@@ -71,6 +74,7 @@ TEST_RE = re.compile(r"(?:^|[\s/;&|(])(?:pytest|jest|vitest|(?:npm|pnpm|yarn)\s+
                      r"|(?:python3?|node)\s+(?:-\S+\s+)*(?:unittest|\S*test[\w-]*\.(?:py|[cm]?js|ts)))\b")
 HEREDOC_RE = re.compile(r"<<-?[ \t]*(['\"]?)(\w+)\1(.*?)\n.*?(?:\n[ \t]*\2(?=\s|$)|\Z)", re.S)   # 본문에 적힌 파일 이름을 명령으로 읽지 않는다
 COMMIT_RE = re.compile(r"^\[[^\]\n]*?\b([0-9a-f]{7,40})\] ", re.M)
+COMMITTING_RE = re.compile(r"\bgit\b[^|;&\n]*\bcommit\b")
 EDIT_TOOLS = ("Edit", "Write", "NotebookEdit")
 
 
@@ -82,8 +86,8 @@ def event(at, kind, title, detail=None, basis="observed", **more):
     return {"at": at, "type": kind, "title": title, "detail": detail, "basis": basis, "count": 1, **more}
 
 
-def finished(at, command, failed, output):
-    """끝난 명령 하나가 남기는 이벤트들."""
+def finished(at, command, failed, output, since=None):
+    """끝난 명령 하나가 남기는 이벤트들. since는 명령을 시작한 시각이다."""
     out, shown = [], command_text(command)
     if is_test(command):
         # 파이프나 여러 명령을 묶으면 마지막 결과만 남아 테스트의 결과를 알 수 없다. 테스트라는 분류는 추론이다
@@ -91,9 +95,20 @@ def finished(at, command, failed, output):
         out.append(event(at, "test", ("테스트 실패" if failed else "테스트 통과") if known else "테스트 실행, 결과 확인 불가", shown, "inferred"))
     elif failed:
         out.append(event(at, "error", "명령이 오류로 끝남", shown))
-    if "git" in command and "commit" in command:
-        out += [event(at, "commit", "커밋", sha) for sha in COMMIT_RE.findall(output)]   # git에 있는지는 내보내기 전에 확인한다
+    if COMMITTING_RE.search(HEREDOC_RE.sub(r"\3", command)):
+        shas = COMMIT_RE.findall(output)   # git에 있는지는 내보내기 전에 확인한다
+        out += [event(at, "commit", "커밋", sha) for sha in shas]
+        if not shas and since:   # git commit -q는 해시를 남기지 않는다. 내보내기 전에 reflog에서 찾는다
+            out.append(event(at, "commit", "커밋", None, "inferred", since=since))
     return out
+
+
+def shell_edits(at, command, paths):
+    """셸 명령이 도는 동안 바뀐 파일들. 다른 에이전트가 같은 때 고친 파일도 섞이므로 명령에 이름이 있는 것만 관측이다."""
+    named = [Path(p).name in command for p in paths]
+    if len(paths) > 5:
+        return [event(at, "edit", f"파일 {len(paths)}개 수정", None, "observed" if all(named) else "inferred")]
+    return [event(at, "edit", "파일 수정", p, "observed" if n else "inferred") for p, n in zip(paths, named)]
 
 
 def when(text):
@@ -133,7 +148,7 @@ class Log:
         for line in lines[1:] if cut else lines:
             try:
                 row = json.loads(line)
-                at = when(row.get("timestamp"))
+                at = when(row.get("timestamp") or row.get("created_at"))
                 if at:
                     getattr(self, self.cli)(row, at)
             except (ValueError, AttributeError, TypeError, KeyError, IndexError):
@@ -142,7 +157,7 @@ class Log:
     def add(self, *events):
         for e in events:
             last = self.events[-1] if self.events else None
-            if last and e["type"] in ("edit", "error") and all(last[k] == e[k] for k in ("type", "title", "detail")):
+            if last and e["type"] in ("edit", "error") and all(last[k] == e[k] for k in ("type", "title", "detail", "basis")):
                 last.update(at=e["at"], count=last["count"] + 1)
             else:
                 self.events.append(e)
@@ -162,12 +177,16 @@ class Log:
             if x["type"] == "tool_use":
                 self.calls[x["id"]] = (at, x["name"], x["input"])
             elif x["type"] == "tool_result" and x["tool_use_id"] in self.calls:
-                _, name, given = self.calls.pop(x["tool_use_id"])
+                since, name, given = self.calls.pop(x["tool_use_id"])
                 failed = bool(x.get("is_error"))
                 if name == "Bash":
                     said = x.get("content")
                     text = said if isinstance(said, str) else "\n".join(y.get("text", "") for y in said or [])
-                    self.add(*finished(at, given["command"], failed, text))
+                    self.add(*finished(at, given["command"], failed, text, since))
+                    diff = row.get("toolUseResult")
+                    diff = diff.get("bashEditDiff") if isinstance(diff, dict) else None
+                    if diff:
+                        self.add(*shell_edits(at, given["command"], diff["changedFiles"]))
                 elif failed:
                     self.add(event(at, "error", "도구가 오류로 끝남", name))
                 elif name in EDIT_TOOLS:
@@ -191,12 +210,43 @@ class Log:
         elif kind == "item_completed" and p["item"]["type"] == "CommandExecution":
             item = p["item"]
             code = item.get("exit_code")
-            self.add(*finished(at, item["command"][-1], code is not None and code != 0, item.get("aggregated_output") or ""))
+            self.add(*finished(at, item["command"][-1], code is not None and code != 0, item.get("aggregated_output") or "",
+                               p["started_at_ms"] / 1000 if p.get("started_at_ms") else None))
         elif kind == "item_completed" and p["item"]["type"] == "FileChange":
             if p["item"].get("status") == "completed":
                 self.add(*(event(at, "edit", "파일 수정", path) for path in p["item"]["changes"]))
             else:
                 self.add(event(at, "error", "파일 수정 실패"))
+
+    def antigravity(self, row, at):
+        """tool_calls의 i번째 결과는 step_index가 i+1만큼 뒤인 줄이다. 인자는 JSON으로 한 번 더 싸여 있다."""
+        kind, step = row["type"], row["step_index"]
+        self.last_at = at
+        if kind == "USER_INPUT":
+            self.calls.clear()
+            self.add(event(at, "start", "작업 시작", basis="inferred"))
+        elif kind == "PLANNER_RESPONSE":
+            self.calls.clear()
+            for i, call in enumerate(row.get("tool_calls") or []):
+                given = {}
+                for k in ("CommandLine", "Path"):
+                    if k in call["args"]:
+                        try:
+                            given[k] = str(json.loads(call["args"][k]))
+                        except ValueError:
+                            given[k] = call["args"][k]
+                name = {"run_command": "Bash", "edit_file": "Edit", "write_file": "Write"}.get(call["name"], call["name"])
+                self.calls[step + 1 + i] = at, name, {"command": given.get("CommandLine", ""), "file_path": given.get("Path")}
+            if not self.calls and row["status"] == "DONE":
+                self.add(event(at, "end", "작업 마침", basis="inferred"))
+        elif step in self.calls:
+            since, name, given = self.calls.pop(step)
+            if name == "Bash" and row.get("exit_code") is not None:   # 뒤에서 도는 명령은 결과를 알 수 없다
+                self.add(*finished(at, given["command"], row["exit_code"] != 0, row.get("content") or "", since))
+            elif row["status"] == "ERROR":
+                self.add(event(at, "error", "도구가 오류로 끝남", name))
+            elif row["status"] == "DONE" and name in EDIT_TOOLS:
+                self.add(event(at, "edit", "파일 수정", given["file_path"]))
 
     def doing(self):
         """끝나지 않은 도구 호출 가운데 마지막 것 -> (시작, 하는 일, 원본, 근거). 없으면 None."""
@@ -215,12 +265,32 @@ class Log:
         return (at, "테스트 실행 중", shown, "inferred") if is_test(command) else (at, "명령 실행 중", shown, "observed")
 
 
+def agy_log(session, home):
+    """agy 기록에는 에이전트 이름과 폴더가 없다. 그 tmux 세션의 agy가 잡고 있는 잠금 파일의 이름이 대화 번호다. (Linux만)"""
+    try:
+        done = subprocess.run(["tmux", "list-panes", "-s", "-t", f"={session}", "-F", "#{pane_pid}"], capture_output=True, text=True, timeout=3)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    pids, found = done.stdout.split(), set()
+    for pid in pids:   # 아래에서 늘어난다
+        try:
+            for task in Path(f"/proc/{pid}/task").iterdir():
+                pids += (task / "children").read_text().split()
+            for fd in Path(f"/proc/{pid}/fd").iterdir():
+                if m := AGY_LOCK_RE.search(os.readlink(fd)):
+                    found.add(m[1])
+        except OSError:
+            continue
+    paths = [p for p in (home / AGY_LOG.format(i) for i in found) if p.exists()]
+    return paths[0] if len(paths) == 1 else None   # 둘이면 어느 것인지 알 수 없다
+
+
 class SessionLogs:
     """여러 요청이 같이 쓴다. 화면을 보는 동안에만 불린다."""
 
     def __init__(self, home=None, clock=time.time):
         self.home, self.clock, self.lock = home, clock, threading.Lock()
-        self.names, self.pairs, self.logs, self.known = {}, {}, {}, {}
+        self.names, self.pairs, self.logs, self.known, self.agy = {}, {}, {}, {}, {}
 
     def _pair(self, repo, mod):
         """{에이전트: Log}. 이름과 폴더 찾기는 usage.py의 identify()를 그대로 쓴다. 같은 이름이면 최근 파일이다."""
@@ -250,6 +320,31 @@ class SessionLogs:
         self.logs = {log.path: log for _, logs in self.pairs.values() for log in logs.values()}
         return found
 
+    def _agy(self, session):
+        now = self.clock()
+        at, log = self.agy.get(session, (None, None))
+        if at is None or now - at >= PAIR_SEC:
+            path = agy_log(session, self.home or Path.home())
+            if not log or log.path != path:
+                log = Log(path, "antigravity") if path else None
+            self.agy[session] = now, log
+        return log
+
+    def _quiet(self, repo, log):
+        """해시를 남기지 않은 커밋을 reflog에서 찾아 채운다. 명령이 돌던 때의 커밋이라 다른 에이전트의 것일 수도 있어 추론이다."""
+        if not any("since" in e for e in log.events):
+            return
+        try:
+            done = subprocess.run(["git", "-C", str(repo), "log", "-g", "-n", "500", "--date=unix", "--format=%h %gd %gs", "HEAD"], capture_output=True, text=True, timeout=3)
+        except (OSError, subprocess.TimeoutExpired):
+            return   # 다음에 다시
+        made = [(m[1], int(m[2])) for m in re.finditer(r"^(\w+) \S*@\{(\d+)\} commit\b", done.stdout, re.M)][::-1]
+        events = []
+        for e in log.events:
+            since = e.pop("since", None)
+            events += [e] if since is None else [{**e, "at": min(t, e["at"]), "detail": sha} for sha, t in made if int(since) <= t <= e["at"] + 1]
+        log.events = deque(events, maxlen=KEEP)
+
     def _committed(self, repo, sha):
         if (repo, sha) not in self.known:
             try:
@@ -259,7 +354,7 @@ class SessionLogs:
             self.known[repo, sha] = done.returncode == 0
         return self.known[repo, sha]
 
-    def get(self, repo, mod, agent, state, label, output_at):
+    def get(self, repo, mod, agent, state, label, output_at, session=None):
         """{"now", "last_at", "last_source", "events"}. state, label은 화면에서 읽은 상태(agent_state)다."""
         now, log = self.clock(), None
         with self.lock:
@@ -267,16 +362,19 @@ class SessionLogs:
                 log = self._pair(repo, mod).get(agent["name"])
                 if log and log.cli != agent["cli"]:
                     log = None
+            elif agent["cli"] == "antigravity" and session and state != "off":
+                log = self._agy(session)
             if log:
                 try:
                     log.refresh()
+                    self._quiet(repo, log)
                 except OSError:
                     log = None
             events = [e for e in log.events if e["type"] != "commit" or self._committed(repo, e["detail"])] if log else []
             last_at, call = (log.last_at, log.doing()) if log else (None, None)
             events = [dict(e) for e in events[-SHOW:]][::-1]
         for e in events:   # 저장소 안의 파일은 짧게
-            if e["type"] == "edit":
+            if e["type"] == "edit" and e["detail"]:
                 e["detail"] = e["detail"].removeprefix(f"{Path(repo).resolve()}/")
         return {"now": current(state, label, call, last_at, output_at, now, bool(log)),
                 "last_at": last_at or output_at, "last_source": "세션 기록" if last_at else "화면 출력" if output_at else None,

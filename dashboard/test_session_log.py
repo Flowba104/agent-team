@@ -1,6 +1,7 @@
 """python3 dashboard/test_session_log.py  (임시 폴더와 가짜 기록만 쓴다)"""
 
 import json
+import os
 import subprocess
 import tempfile
 import types
@@ -52,12 +53,12 @@ def check_mask():
         assert "zq9" not in mask(text) and "***" in mask(text), (text, mask(text))
     for text in ("node dashboard/test_app.js", "git commit -m '토큰 표시 수정'", "ls -la /tmp", "https://example.com/a?b=c", "입력 토큰 100", "python3 -u a.py", "mkdir -p a/b", "mysql -u root -p"):
         assert mask(text) == text, mask(text)
-    assert command_text(f"FOO={hidden} BAR='{hidden} x' run --fast") == "FOO=*** BAR=*** run --fast"
     # 메일 본문은 값의 모양이 뚜렷할 때만 가린다. 글과 chart를 깨뜨리지 않는다
     for text in (f"Authorization: Bearer {hidden}", f'"Authorization": "Basic {hidden}"', f"bearer {hidden}", f"curl -u alice:{hidden} x", f"?token={hidden}&b=1", f"API_KEY={hidden}", f"sk-{hidden}"):
         assert "zq9" not in mask(text, prose=True), text
     for text in ('{"key": "total", "tokens": 1234567}', "토큰: 합계 token: 383386", "Authorization 헤더, token=, API 키 형태", "bearer authentication", "token=값", "Authorization: 헤더를 가린다", "key=lambda e: e[0]"):
         assert mask(text, prose=True) == text, mask(text, prose=True)
+    assert command_text(f"FOO={hidden} BAR='{hidden} x' run --fast") == "FOO=*** BAR=*** run --fast"
     assert command_text(f"cat > a.txt <<'E'\n{hidden}\nE") == "cat > a.txt <<'E'…"   # heredoc의 내용은 보내지 않는다
     assert len(command_text("x" * 999)) == 301
 
@@ -157,11 +158,55 @@ def check_logs(tmp):
     assert len(looked) == len(set(looked)), "이미 아는 파일의 앞부분을 다시 읽었다"
 
 
+def check_quiet(tmp):
+    """해시를 남기지 않은 커밋, 셸로 고친 파일, agy 기록"""
+    repo, home = tmp / "repo2", tmp / "home2"
+    repo.mkdir()
+    env = lambda ago: {**os.environ, "GIT_COMMITTER_DATE": f"{NOW - ago} +0000", "GIT_CONFIG_GLOBAL": "/dev/null"}
+    git = lambda ago, *a: subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", *a], capture_output=True, text=True, check=True, env=env(ago)).stdout.strip()
+    git(900, "init", "-q")
+    shas = []
+    for ago in (800, 98, 97, 50):
+        git(ago, "commit", "-q", "--allow-empty", "-m", str(ago))
+        shas.append(git(0, "rev-parse", "--short", "HEAD"))
+    path, talk = home / ".claude/projects/p/a.jsonl", home / session_log.AGY_LOG.format("abc")
+    mod = types.SimpleNamespace(recent_files=lambda root, pattern: list(root.glob(pattern)), identify=lambda p: ("main", str(repo)))
+    logs = SessionLogs(home, lambda: NOW)
+    edit = lambda ago, i, *names: {**result(ago, i), "toolUseResult": {"stdout": "", "bashEditDiff": {"changedFiles": [str(repo / n) for n in names]}}}
+    write(path, use(100, 1, "Bash", command="git commit -qm a && git commit -qm b"), result(95, 1),
+          use(60, 2, "Bash", command="grep 'x' log.txt # commit"), result(40, 2),   # 커밋 명령이 아니다
+          use(30, 3, "Bash", command="sed -i s/a/b/ a.js"), edit(29, 3, "a.js", "other.py"), use(20, 4, "Bash", command="make"), edit(19, 4, *"abcdef"))
+    seen = lambda x: [(e["type"], e["title"], e["detail"], e["basis"]) for e in reversed(x["events"])]
+    get = lambda: logs.get(repo, mod, {"name": "main", "cli": "claude"}, "busy", "작업 중", NOW)
+    want = [("commit", "커밋", shas[1], "inferred"), ("commit", "커밋", shas[2], "inferred"), ("edit", "파일 수정", "a.js", "observed"),
+            ("edit", "파일 수정", "other.py", "inferred"), ("edit", "파일 6개 수정", None, "inferred")]
+    assert seen(get()) == want == seen(get()), seen(get())
+
+    step = lambda ago, i, kind, status="DONE", **more: {"step_index": i, "type": kind, "status": status, "created_at": stamp(ago), **more}
+    call = lambda name, **args: {"name": name, "args": {k: json.dumps(v) for k, v in args.items()}}
+    write(talk, step(90, 0, "USER_INPUT", content="비밀 지시"),
+          step(89, 1, "PLANNER_RESPONSE", tool_calls=[call("run_command", CommandLine="TOKEN=abc pytest"), call("read_file", Path="/x"), call("edit_file", Path=str(repo / "b.css"), Target="비밀")]),
+          step(88, 2, "GENERIC", exit_code=1, content="비밀 출력"), step(87, 3, "GENERIC", "ERROR", error="비밀"), step(86, 4, "GENERIC"),
+          step(80, 5, "PLANNER_RESPONSE", tool_calls=[call("run_command", CommandLine="sleep 9")]), step(79, 6, "GENERIC", "RUNNING"),
+          step(70, 7, "PLANNER_RESPONSE", tool_calls=[call("run_command", CommandLine="ls -la")]))
+    real, session_log.agy_log = session_log.agy_log, lambda session, home: talk if session == "t/ui" else None
+    try:
+        ui = lambda session="t/ui", state="busy": logs.get(repo, mod, {"name": "ui", "cli": "antigravity"}, state, "작업 중", NOW, session)
+        x = ui()
+        assert seen(x) == [("start", "작업 시작", None, "inferred"), ("test", "테스트 실패", "TOKEN=*** pytest", "inferred"), ("error", "도구가 오류로 끝남", "read_file", "observed"), ("edit", "파일 수정", "b.css", "observed")], seen(x)
+        assert (x["now"]["text"], x["now"]["detail"], x["now"]["since"], x["last_source"]) == ("명령 실행 중", "ls -la", NOW - 70, "세션 기록") and "비밀" not in json.dumps(x, ensure_ascii=False)
+        write(talk, step(60, 8, "GENERIC", exit_code=0), step(59, 9, "PLANNER_RESPONSE", content="끝"))
+        assert seen(ui())[-1][1] == "작업 마침" and not ui("t/other")["log"] and not ui(state="off")["log"]
+    finally:
+        session_log.agy_log = real
+
+
 def check():
     check_mask()
     check_kind()
     with tempfile.TemporaryDirectory() as tmp:
         check_logs(Path(tmp).resolve())
+        check_quiet(Path(tmp).resolve())
 
 
 if __name__ == "__main__":
