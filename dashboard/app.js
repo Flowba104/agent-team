@@ -27,6 +27,14 @@ function parseRoute(hash = (typeof location !== "undefined" ? location.hash : ""
   const path = split < 0 ? raw : raw.slice(0, split);
   const query = split < 0 ? "" : raw.slice(split + 1);
   if (["/projects", "/usage", "/archive", "/settings"].includes(path)) return shell(path.slice(1));
+  const briefing = /^\/briefing\/([^/]+)$/.exec(path);
+  if (briefing) {
+    const params = new URLSearchParams(query), type = params.get("type");
+    try {
+      return { ...shell("briefing", decodeURIComponent(briefing[1])), report: params.get("report"),
+        type: ["progress", "program", "architecture", "changes", "next"].includes(type) ? type : "progress" };
+    } catch { return shell("invalid"); }
+  }
   const registered = /^\/projects\/([^/]+)$/.exec(path);
   if (registered) {
     try { return shell("registered", decodeURIComponent(registered[1])); }
@@ -85,7 +93,7 @@ function syncTeams() {
 const PAGES = {
   home: ["home", "홈"], invalid: ["home", "홈"], usage: ["usage-page", "사용량"], settings: ["settings", "설정"],
   projects: ["projects-page", "프로젝트"], registered: ["projects-page", "프로젝트"], archive: ["projects-page", "보관함"],
-  project: ["detail", "프로젝트"],
+  project: ["detail", "프로젝트"], briefing: ["briefing-page", "설명하기"],
 };
 
 function renderUsage(id, compact) {
@@ -126,11 +134,13 @@ function render() {
   const [main, name] = PAGES[route.page];
   document.body.classList.toggle("detail", route.page === "project");
   for (const id of new Set(Object.values(PAGES).map(page => page[0]))) $(id).hidden = id !== main;
-  const nav = { home: "home", invalid: "home", registered: "projects", project: "projects" }[route.page] || route.page;
+  const nav = { home: "home", invalid: "home", registered: "projects", project: "projects",
+    briefing: route.id === "workspace" ? "home" : "projects" }[route.page] || route.page;
   for (const key of ["home", "projects", "usage", "archive", "settings"]) {
     const link = $(`nav-${key}`);
     if (key === nav) link.setAttribute("aria-current", "page"); else link.removeAttribute("aria-current");
   }
+  if (route.page !== "briefing") globalThis.BriefingView?.leave();
   if (route.page === "project") { View.render(projectData, conn, route.team); return; }
 
   document.title = `${name} · Control Center`;
@@ -142,6 +152,7 @@ function render() {
   } else if (route.page === "invalid") {
     Overview.render(null, issuesData, registryData, { state: "error", msg: "주소가 올바르지 않습니다." });
   } else if (route.page === "usage") renderUsage("usage-view", false);
+  else if (route.page === "briefing") globalThis.BriefingView?.show($("briefing-view"), route);
   else if (route.page === "settings") Settings.render(settingsData, conn, registryData);
   else {
     $("teams-section").hidden = route.page !== "projects";
@@ -262,6 +273,13 @@ function navigate(event) {
   tick();
 }
 
+/** 지금 보는 화면의 프로젝트. 등록되지 않은 팀이면 null */
+function explainTarget() {
+  if (route.page === "registered" || route.page === "briefing") return route.id;
+  if (route.page !== "project") return "workspace";
+  return registryData?.projects?.find(p => !p.archived_at && p.teams?.includes(route.team))?.id || null;
+}
+
 function resizePanel(px) {
   $("columns").style.setProperty("--panel-w", `${px}px`);
   $("resizer").setAttribute("aria-valuenow", Math.round(100 * $("panel").offsetWidth / $("columns").offsetWidth));
@@ -364,6 +382,13 @@ if (typeof module !== "undefined") {
   });
   window.addEventListener("hashchange", navigate);
   document.addEventListener("registry:changed", loadRegistry);
+  document.addEventListener("click", e => {
+    const el = e.target.closest("[data-explain]");
+    if (!el) return;
+    const open = () => globalThis.BriefingView?.openAsk(el, explainTarget(), Overview.pickProjects(registryData).active);
+    if (registryData?.projects) return open();
+    getJSON("/api/registry").catch(() => null).then(data => { if (data?.projects) registryData = data; open(); });
+  });
   $("add-project").addEventListener("click", e => globalThis.ProjectsView?.openAdd(e.currentTarget));
   $("search-input").addEventListener("input", renderSearch);
   $("search").addEventListener("keydown", e => {

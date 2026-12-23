@@ -37,7 +37,7 @@ function listHTML(projects, archived) {
 
 function detailHTML(p) {
   const teams = (p.teams || []).map(t => `<li class="pick-row"><a href="#/p/${encodeURIComponent(t)}">${esc(t)} 팀 열기</a></li>`).join("");
-  return `<header class="page-head"><h1 tabindex="-1">${esc(p.display_name)}</h1><small>${p.archived_at ? "보관됨" : stateText(p)}</small></header>
+  return `<header class="page-head"><h1 tabindex="-1">${esc(p.display_name)}</h1><small>${p.archived_at ? "보관됨" : stateText(p)}</small>${p.archived_at ? "" : '<button type="button" class="ui-action" data-explain aria-haspopup="dialog">설명하기</button>'}</header>
     <code class="path-preview">${esc(p.canonical_path)}</code>
     ${p.exists === false ? '<p class="form-error">폴더를 찾을 수 없습니다. 옮기거나 지웠는지 확인하세요. 등록 정보는 그대로 있습니다.</p>' : ""}
     <p class="muted">최근 사용 ${timeText(p.last_opened_at)}</p>

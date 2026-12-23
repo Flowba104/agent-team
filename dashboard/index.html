@@ -31,7 +31,7 @@
         <label class="search-box"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM16 16l5 5"/></svg><input type="search" id="search-input" aria-label="등록 프로젝트 검색" placeholder="프로젝트 검색" autocomplete="off"></label>
         <ul class="search-results rows" id="search-results" aria-live="polite" hidden></ul>
       </div>
-      <button class="ui-action" type="button" disabled>설명하기 <small>Phase 2</small></button>
+      <button class="ui-action" type="button" data-explain aria-haspopup="dialog">설명하기</button>
       <button class="ui-action primary" type="button" id="add-project" aria-haspopup="dialog"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>프로젝트 추가</button>
       <a class="ui-action icon-action" href="#/settings" aria-label="설정"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4"/></svg></a>
     </header>
@@ -77,8 +77,12 @@
         <section class="settings-section"><h2>탐색된 팀</h2><ul class="settings-projects" id="settings-projects"></ul></section>
       </main>
 
+      <main id="briefing-page" class="control-page" tabindex="-1" hidden>
+        <div id="briefing-view"></div>
+      </main>
+
       <main id="detail" tabindex="-1" hidden>
-  <div class="detail-head" id="detail-head"></div>
+  <div class="detail-title"><div class="detail-head" id="detail-head"></div><button class="ui-action" type="button" data-explain aria-haspopup="dialog">이 프로젝트 설명하기</button></div>
   <div class="stats" id="stats"></div>
   <div id="alerts"></div>
   <div class="agents" id="agents"></div>
@@ -112,6 +116,7 @@
 <script src="/views/projects.js"></script>
 <script src="/views/overview.js"></script>
 <script src="/views/settings.js"></script>
+<script src="/views/briefing.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>
