@@ -93,7 +93,7 @@ const running = { state: "busy", ...act("테스트 실행 중", "inferred", { si
 const line = cards(running);
 assert.match(line, /활동<\/small><span class="clip">테스트 실행 중 · 40초째 · 추정</);
 assert.doesNotMatch(line, /node/);
-assert.match(cards({ state: "idle", ...act("쉬는 중", "observed") }), /쉬는 중 · 12분 전 활동</);
+assert.match(cards({ state: "idle", ...act("쉬는 중", "observed") }), /활동<\/small><span class="clip">12분 전 활동</);
 assert.match(cards({ state: "busy", ...act("응답 작성 중", "inferred") }), /응답 작성 중 · 마지막 확인 12분 전 · 추정</);
 assert.match(cards({ state: "waiting", ...act("승인 대기", "observed") }), /b-attn">승인 대기/);
 assert.match(cards({ state: "idle", ...act("쉬는 중", "observed", {}, { last_source: "화면 출력" }) }), /12분 전 화면 출력/);

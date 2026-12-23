@@ -173,6 +173,7 @@ function activityText(a, now) {
   const quiet = x.last_at && now - x.last_at >= 60;
   const when = since ? `${dur(now - since)}째` : !x.last_at || a.state === "off" ? ""
     : a.state !== "busy" ? `${dur(now - x.last_at)} 전 ${x.last_source === "화면 출력" ? "화면 출력" : "활동"}` : quiet ? `마지막 확인 ${dur(now - x.last_at)} 전` : "";
+  if (text === "쉬는 중" && when) return when;   // 쉬는 중인 것은 상태에 이미 있다
   return [text, when, basis === "inferred" ? "추정" : ""].filter(Boolean).join(" · ");
 }
 const activityLine = (a, now) => a.activity ? `<span class="agent-task"><small>활동</small><span class="clip${/^(승인 대기|정체 의심)$/.test(a.activity.now.text) ? " b-attn" : ""}">${esc(activityText(a, now))}</span></span>` : "";
@@ -322,7 +323,7 @@ const RESULT = { test: "테스트", edit: "수정", commit: "커밋", error: "�
 function activitySections(d, a) {
   const x = a.activity;
   if (!x) return [];
-  const now = x.now, facts = [["하는 일", activityText(a, d.now)], ...(now.detail ? [["원본", now.detail]] : []),
+  const now = x.now, facts = [["하는 일", activityText({ ...a, activity: { ...x, now: { ...now, basis: null } } }, d.now)], ...(now.detail ? [["원본", now.detail]] : []),
     ["근거", `${{ observed: "관측", inferred: "추정", unknown: "확인 불가" }[now.basis]} (${now.source})`],
     ["마지막 활동", x.last_at ? `${ago(x.last_at, d.now)} (${x.last_source})` : "확인 불가"]];
   const rows = x.events.map(e => {

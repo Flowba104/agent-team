@@ -457,6 +457,7 @@ button.item:hover { background: var(--project-gray-end); }
   .agents .agent-top { flex-wrap: wrap; row-gap: 0; }   /* 좁은 화면에서는 모델과 역할을 다음 줄에 */
   .agents .agent-model { order: 1; flex-basis: 100%; }
   .agents .agent-lead { margin-right: auto; }
+  .thread > .line { flex-wrap: wrap; row-gap: 0; }   /* 이름이 길면 상태를 다음 줄로 */
   .graph .agent-top { flex-direction: column; align-items: flex-start; gap: 2px; }
   .hero { padding: 0 20px; background-position: right -70px center; }
   .hero h1 { font-size: 23px; }
