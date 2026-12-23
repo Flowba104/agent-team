@@ -50,9 +50,9 @@ MSG_RE = re.compile(r"^## (MSG-\d+)\s*$")
 FIELD_RE = re.compile(r"^([A-Za-z-]+):\s*(.*)$")
 RELAY_RE = re.compile(r"^\[([^\]]+)\] (MSG-\d+):? (.*)$")
 ATTN_RE = re.compile(r"^(MSG-\d+):\s*(.*)$")
-HEAD_RE = re.compile(r"^(제목|요약|대체|취소|담당 변경|업무|이슈):(.*)$")
+HEAD_RE = re.compile(r"^(제목|요약|대체|취소|담당 변경|업무|이슈|답장):(.*)$")
 CHANGED = {"대체": "대체됨", "취소": "취소됨", "담당 변경": "담당 변경됨"}
-NOTICE = "watchdog"   # 이 이름으로 온 메일은 안내라 답할 업무가 아니다
+NOTICE = "watchdog"   # 이 이름으로 온 메일은 안내라 답할 업무가 아니다. 보낸 이가 `답장: 불필요`라고 쓴 메일도 같다
 DROPPED = {*CHANGED.values(), "안내"}   # 답장이 없어도 기다리지 않는 메일
 
 
@@ -174,7 +174,14 @@ def work_states(msgs, agents=()):
             reason = None
             if key == "이슈":   # 업무를 묶는 열쇠일 뿐 상태를 바꾸지 않는다
                 continue
-            if key == "업무":
+            if key == "답장":
+                if m["reply_to"]:
+                    reason = "답장이 아닌 새 메일에만 쓸 수 있습니다"
+                elif value != "불필요":
+                    reason = "불필요만 쓸 수 있습니다"
+                else:
+                    work[m["id"]]["state"] = "안내"
+            elif key == "업무":
                 root = root_of(m)
                 if root is m:
                     reason = "답장에만 쓸 수 있습니다"

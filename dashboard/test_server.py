@@ -88,7 +88,9 @@ for line, state, to in (("대체: MSG-0001", "대체됨", None), ("취소: MSG-0
     assert t["1"]["work"] == {"state": state, "by": "MSG-0002", "to": to} and t["2"]["changes"] == ["MSG-0001"]
     assert t["1"]["status"] == "open" and t["1"]["missing"] == ["code2"]
 assert box(first, ("code1", "code2", "취소: MSG-0001", None))["1"]["work"]["state"] == "취소됨"   # 원래 발신자
-for sender, line, reason in (("code2", "취소: MSG-0001", "main"), ("main", "취소: MSG-0002", "앞선"), ("main", "취소: MSG-0009", "없습니다"),
+t = box(("main", "code1", "제목: 새\n답장: 불필요\n\n본문", None), ("code1", "main", "답장: 불필요", 1))   # 보낸 이가 적었을 때만 답장을 기다리지 않는다
+assert t["1"]["work"]["state"] == "안내" and not agent_team.waiting(t["1"]) and "답장이 아닌" in t["1"]["replies"][0]["ignored"][0]["reason"]
+for sender, line, reason in (("main", "답장: 나중에", "불필요만"), ("code2", "취소: MSG-0001", "main"), ("main", "취소: MSG-0002", "앞선"), ("main", "취소: MSG-0009", "없습니다"),
                              ("main", "담당 변경: MSG-0001 → code2", "받는 사람"), ("main", "업무: 완료", "답장에만")):
     t = box(first, (sender, "code1", line, None))
     assert t["1"]["work"]["state"] == "미확인" and reason in t["2"]["ignored"][0]["reason"], line
