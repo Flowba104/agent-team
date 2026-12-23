@@ -200,6 +200,13 @@ class BriefingTests(unittest.TestCase):
         self.start("program")
         self.assertIn('"file:sub/README.md"', self.claude.calls[-1][1])
 
+    def test_edited_mail_title_is_a_change(self):
+        self.add_mail("## MSG-0001\nFrom: main\nTo: code1\nSubject: 작업\nTime: 2026-01-02 03:04\n\n제목: 검색 요청\n\n---\n")
+        self.start()
+        inbox = self.repo / ".agent-mail/inbox.md"
+        inbox.write_text(inbox.read_text().replace("검색 요청", "정렬 요청"))
+        self.assertEqual(self.states(), {"progress": "stale", "todo": "stale"})
+
     def test_incremental_keeps_quotes_from_unchanged_sources(self):
         self.start()
         first = self.b.get(self.pid, "progress")["sections"][0]["evidence"][0]

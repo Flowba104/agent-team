@@ -307,6 +307,9 @@ class ValidationTests(unittest.TestCase):
         self.assertEqual(validate_report([block], {}, {}, [], sources)["blocks"][0]["md"], "[경로 제거]")
         out = validate_report([{**block, "md": "a/b.py ~/x ../y /etc/passwd C:\\z"}], {}, {}, [], sources, keep_relative=True)
         self.assertEqual(out["blocks"][0]["md"], "a/b.py [경로 제거] [경로 제거] [경로 제거] [경로 제거]")
+        path = "dashboard/design/reference/screens/round/one"
+        out = validate_report([{**block, "md": f"{path} {'aB3' * 7}/{'xY9' * 8}=="}], {}, {}, [], sources, keep_relative=True)
+        self.assertEqual(out["blocks"][0]["md"], f"{path} [토큰 제거]")
 
 
 if __name__ == "__main__":

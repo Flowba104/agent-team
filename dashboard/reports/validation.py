@@ -19,7 +19,9 @@ TOKEN = re.compile(r"(?i)(?:sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9_]{20,}|[A
 # 브리핑은 저장소 안의 상대 경로를 설명해야 한다. 이 PC를 드러내는 경로만 지운다
 LOCAL_PATH = re.compile(r"(?<![\w.:/-])/(?:home|Users|root|etc|var|usr|opt|tmp|mnt|srv|proc|private|run|media|Volumes|workspace)(?![\w-])(?:/[^\s,;]*)?"
                         r"|~/[^\s,;]+|[A-Za-z]:\\[^\s,;]+|(?:\.\./)+[^\s,;]*")
-LOCAL_TOKEN = re.compile(r"(?i)(?:sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9_]{20,}|[A-Za-z0-9+]{40,}={0,2})")
+# 빗금이 든 긴 글자는 16자 넘는 토막과 대문자·숫자가 있으면 경로가 아니라 Base64로 본다
+LOCAL_TOKEN = re.compile(r"(?i)(?:sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9_]{20,}|[A-Za-z0-9+]{40,}={0,2}"
+                         r"|(?<![A-Za-z0-9+/])(?=[A-Za-z0-9+/]*(?-i:[A-Z0-9]))(?=[A-Za-z0-9+/]*[A-Za-z0-9+]{16})[A-Za-z0-9+/]{40,}={0,2})")
 URL = re.compile(r"\b(?:https?|ftp|file)://[^\s<>()]+|\bmailto:[^\s<>()]+", re.I)
 HTML_BLOCK = re.compile(r"<(script|style)\b[^>]*>[\s\S]*?(?:</\1\s*>|$)", re.I)
 HTML_TAG = re.compile(r"</?[A-Za-z][^>]*>")

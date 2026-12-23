@@ -242,7 +242,7 @@ def mail_basis(team):
         return None
     msgs, threads, _ = mail
     return {team[1]: [msgs[-1]["id"] if msgs else None,
-                      digest([(t["id"], t["missing"], t["work"]["state"]) for t in threads])]}
+                      digest([[(t["id"], t["missing"], t["work"]["state"]) for t in threads], mail_lines(team)])]}
 
 
 def issue_basis(issues):
