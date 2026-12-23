@@ -85,6 +85,24 @@ for (const o of [{ state: "busy", pending: [job, job] }, { state: "idle", pendin
 assert.doesNotMatch(cards({ is_lead: null }), /팀장|대기 사유/);
 assert.match(cards({ wait_reason: "승인 대기" }), /역할 미확인[\s\S]*대기 사유<\/small> 승인 대기/);
 assert(info.sections.filter(s => s.fold).every(s => !s.open));
+
+// 활동: 카드에는 하는 일만, 원본 명령은 패널에만. 추론은 추정, 모르면 확인 불가
+const act = (text, basis, more = {}, rest = {}) => ({ activity: { now: { text, basis, source: "세션 기록", since: null, detail: null, ...more }, last_at: d.now - 720, last_source: "세션 기록", events: [], log: true, ...rest } });
+const running = { state: "busy", ...act("테스트 실행 중", "inferred", { since: d.now - 40, detail: "node <x>.js" }, { events: [
+  { at: d.now - 50, type: "error", title: "명령이 오류로 끝남", detail: "ls", basis: "observed", count: 2 }, { at: d.now - 60, type: "mail", title: "메일 보냄 → a", detail: "일", basis: "observed", count: 1, message: "MSG-0001" }] }) };
+const line = cards(running);
+assert.match(line, /활동<\/small><span class="clip">테스트 실행 중 · 40초째 · 추정</);
+assert.doesNotMatch(line, /node/);
+assert.match(cards({ state: "idle", ...act("쉬는 중", "observed") }), /쉬는 중 · 12분 전 활동</);
+assert.match(cards({ state: "busy", ...act("응답 작성 중", "inferred") }), /응답 작성 중 · 마지막 확인 12분 전 · 추정</);
+assert.match(cards({ state: "waiting", ...act("승인 대기", "observed") }), /b-attn">승인 대기/);
+assert.match(cards({ state: "idle", ...act("쉬는 중", "observed", {}, { last_source: "화면 출력" }) }), /12분 전 화면 출력/);
+assert.doesNotMatch(cards({ state: "waiting", wait_reason: "승인 대기", ...act("승인 대기", "observed") }), /대기 사유/);
+assert.doesNotMatch(cards({}), /활동/);   // 활동을 주지 않는 응답도 그대로 그린다
+ui.panel = { kind: "agent", id: "code1" };
+const shown = o => parts({ agents: [{ ...agent("code1", "antigravity"), tail: [], session: "s", ...o }], usage: {} }).sections.filter(s => ["now", "events"].includes(s.key)).map(s => s.html).join("");
+assert.match(shown(running), /원본<\/span><span>node &lt;x&gt;\.js[\s\S]*추정 \(세션 기록\)[\s\S]*b-attn">명령이 오류로 끝남 2번[\s\S]*data-act="thread" data-id="MSG-0001"/);
+assert.match(shown({ state: "busy", ...act("작업 중, 내용 확인 불가", "unknown", {}, { log: false, last_at: null }) }), /마지막 활동<\/span><span>확인 불가[\s\S]*아직 읽지 않습니다/);
 ui.panel = null;
 
 // 취소·대체된 지시는 답장 대기가 아니고, 업무 상태가 미확인이면 목록에 적지 않는다

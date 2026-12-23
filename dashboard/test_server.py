@@ -16,6 +16,7 @@ from pathlib import Path
 import server
 import test_agy_state
 import test_lead
+import test_session_log
 import test_watchdog
 import core.limits as limit_module
 import modules.agent_team as agent_team
@@ -122,7 +123,7 @@ with tempfile.TemporaryDirectory() as tmp:
     for text in ('{"lead": "code1", "term": 1}', '{"lead": "code1"}', '{"lead": 1, "term": 1}', "[]", "깨짐"):
         (maildir / "lead.json").write_text(text)
         data = lead.load(maildir)
-        assert agent_team.lead_name(maildir) == (data["lead"] if data else None), text
+        assert (agent_team.lead_data(maildir) or {}).get("lead") == (data["lead"] if data else None), text
     (maildir / "lead.json").write_text('{"lead": "code1", "term": 1}')
     assert [a["is_lead"] for a in agents()] == [False, True]
 asked = [{"to": ["a", "b"]}, {"to": ["a"]}]
@@ -984,4 +985,5 @@ with tempfile.TemporaryDirectory() as tmp:
 test_agy_state.check()
 test_watchdog.check()
 test_lead.check()
+test_session_log.check()
 print("ok")

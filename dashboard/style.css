@@ -301,8 +301,9 @@ button.stat > b { font-size: 20px; line-height: 1.3; }
 .sec.msg > summary b { color: var(--accent); }
 .sec.tail > div { display: flex; flex-direction: column-reverse; max-height: 50vh; overflow: auto; }   /* 맨 아래 줄부터 보이고, 갱신돼도 따라간다 */
 .item { display: block; width: 100%; padding: 6px 8px; border-radius: 8px; }
-.item:hover { background: var(--project-gray-end); }
-.item span, .item small { display: block; }
+button.item:hover { background: var(--project-gray-end); }
+.item span, .item small { display: block; overflow-wrap: anywhere; }
+.item .mono { font-family: var(--mono); }
 .term { margin: 0; padding: 12px; background: var(--background); border-radius: 9px; font: 13px/1.6 var(--mono); color: var(--project-gray-accent); white-space: pre-wrap; overflow-wrap: anywhere; }
 .msg-body { margin-top: 8px; padding: 14px; border-radius: 12px; background: var(--background); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 15px; color: var(--text); }
 

@@ -22,6 +22,10 @@ function dur(s) {
   return `${Math.floor(s / 86400)}일 ${Math.floor(s % 86400 / 3600)}시간`;
 }
 const ago = (ts, now) => ts ? `${dur(now - ts)} 전` : "기록 없음";
+const dayClock = (ts, now) => {   // 오늘이 아니면 날짜도
+  const t = new Date(ts * 1000);
+  return `${t.toDateString() === new Date(now * 1000).toDateString() ? "" : `${t.getMonth() + 1}월 ${t.getDate()}일 `}${clock(ts)}`;
+};
 const clock = ts => new Date(ts * 1000).toLocaleTimeString("ko-KR", { hour12: false });
 function fmtTok(n) {
   return n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "k" : String(n);
@@ -163,6 +167,16 @@ function alertsHTML(d) {
   return out.join("");
 }
 
+// 지금 활동 한 줄. 추론한 값에는 "추정"을 붙이고, 원본 명령과 파일 이름은 패널에서만 보인다
+function activityText(a, now) {
+  const x = a.activity, { text, basis, since } = x.now;
+  const quiet = x.last_at && now - x.last_at >= 60;
+  const when = since ? `${dur(now - since)}째` : !x.last_at || a.state === "off" ? ""
+    : a.state !== "busy" ? `${dur(now - x.last_at)} 전 ${x.last_source === "화면 출력" ? "화면 출력" : "활동"}` : quiet ? `마지막 확인 ${dur(now - x.last_at)} 전` : "";
+  return [text, when, basis === "inferred" ? "추정" : ""].filter(Boolean).join(" · ");
+}
+const activityLine = (a, now) => a.activity ? `<span class="agent-task"><small>활동</small><span class="clip${/^(승인 대기|정체 의심)$/.test(a.activity.now.text) ? " b-attn" : ""}">${esc(activityText(a, now))}</span></span>` : "";
+
 // style을 주면 그래프 위에 놓는 작은 카드
 function agentHTML(d, a, style) {
   const on = ui.panel?.kind === "agent" && ui.panel.id === a.name, stuck = blocked(d, a.name).length;
@@ -170,10 +184,11 @@ function agentHTML(d, a, style) {
   const lead = a.is_lead ? '<span class="agent-lead">팀장</span>' : "";
   const job = a.state === "busy" && a.pending.length === 1 && a.pending[0].work !== "막힘" ? "현재 업무" : "배정된 업무";   // 여럿이면 어느 것을 하는지 알 수 없다
   const need = stuck ? `<span class="need">${icon("info")}직접 확인 필요${stuck > 1 ? ` ${stuck}건` : ""}</span>` : "";
+  const wait = a.wait_reason && !a.activity?.now.text.startsWith(a.wait_reason) ? a.wait_reason : "";   // 활동 줄에 이미 적힌 사유는 되풀이하지 않는다
   return `<button class="agent ${on ? "selected" : ""}" data-act="agent" data-id="${esc(a.name)}" aria-pressed="${on}" style="${style || ""}">
     <span class="agent-top"><strong class="clip">${esc(a.name)}</strong>${lead}${style ? "" : model}<span class="state s-${a.state}"><i class="dot"></i>${esc(a.label)}</span></span>
-    ${style ? `${model}${need}` : `<span class="agent-task"><small>${job}</small><span class="clip">${a.pending.length ? esc(title(a.pending[0])) : "없음"}</span>${a.pending.length > 1 ? `<small>외 ${a.pending.length - 1}건</small>` : ""}</span>${a.wait_reason || need ? `
-    <span class="agent-foot">${a.wait_reason ? `<span class="agent-wait clip"><small>대기 사유</small> ${esc(a.wait_reason)}</span>` : ""}${need}</span>` : ""}`}</button>`;
+    ${style ? `${model}${need}` : `<span class="agent-task"><small>${job}</small><span class="clip">${a.pending.length ? esc(title(a.pending[0])) : "없음"}</span>${a.pending.length > 1 ? `<small>외 ${a.pending.length - 1}건</small>` : ""}</span>${activityLine(a, d.now)}${wait || need ? `
+    <span class="agent-foot">${wait ? `<span class="agent-wait clip"><small>대기 사유</small> ${esc(wait)}</span>` : ""}${need}</span>` : ""}`}</button>`;
 }
 
 function threadRow(d, t) {
@@ -303,6 +318,25 @@ function threadParts(d, t) {
     sections: [...ms.map(m => msgSection(m, m === latest || problems(m).length > 0)), ...rejected(ms), details(d, ms)], flagged: true };
 }
 
+const RESULT = { test: "테스트", edit: "수정", commit: "커밋", error: "오류", mail: "메일", lead: "팀장", start: "시작", end: "종료" };
+function activitySections(d, a) {
+  const x = a.activity;
+  if (!x) return [];
+  const now = x.now, facts = [["하는 일", activityText(a, d.now)], ...(now.detail ? [["원본", now.detail]] : []),
+    ["근거", `${{ observed: "관측", inferred: "추정", unknown: "확인 불가" }[now.basis]} (${now.source})`],
+    ["마지막 활동", x.last_at ? `${ago(x.last_at, d.now)} (${x.last_source})` : "확인 불가"]];
+  const rows = x.events.map(e => {
+    const bad = e.type === "error" || e.title === "테스트 실패";
+    const inside = `<span${bad ? ' class="b-attn"' : ""}>${esc(e.title)}${e.count > 1 ? ` ${e.count}번` : ""}</span><small>${esc(dayClock(e.at, d.now))} · ${RESULT[e.type]}${e.basis === "inferred" ? " · 추정" : ""}</small>${e.detail ? `<small class="${e.message ? "" : "mono"}">${esc(e.detail)}</small>` : ""}`;
+    return e.message ? `<button class="item" data-act="thread" data-id="${esc(threadOf(d, e.message))}">${inside}</button>` : `<div class="item">${inside}</div>`;
+  });
+  const note = x.log ? "" : `<p><small>${a.cli === "antigravity" ? "Antigravity의 세션 기록은 아직 읽지 않습니다." : "이 에이전트의 세션 기록을 찾지 못했습니다."} 명령과 파일 수정은 확인 불가입니다.</small></p>`;
+  return [fixed("now", `<span class="facts-list">${facts.map(([k, v]) => `<span>${k}</span><span>${esc(v)}</span>`).join("")}</span>`, "지금 활동"),
+    folded("events", `최근 활동 ${rows.length}건`, (rows.join("") || nothing("기록 없음")) + note, { open: true })];
+}
+// 답장을 누르면 그 답장이 든 스레드를 연다
+const threadOf = (d, id) => d.threads.find(t => messages(t).some(m => m.id === id))?.id || id;
+
 function agentParts(d, a) {
   const all = d.threads.flatMap(t => messages(t).map(m => ({ m, t })));
   const mine = all.filter(({ m }) => m.from === a.name || m.to.includes(a.name)).sort((x, y) => num(y.m) - num(x.m));
@@ -333,6 +367,7 @@ function agentParts(d, a) {
     folded("duties", "주요 책임", a.duties ? `<div class="msg-body">${esc(a.duties)}</div>` : nothing("미확인"), { body: a.duties }),
     ...(stuck.length ? [fixed("stuck", stuck.join(""), "직접 확인 필요")] : []),
     fixed("jobs", list(jobs, "없음"), `배정된 업무 ${jobs.length}건`),
+    ...activitySections(d, a),
     folded("done", `답장한 업무 ${done.length}건`, list(done, "없음") + basis),
     folded("waits", `기다리는 대상 ${asked.length}건`, list(asked, "없음")),
     folded("peers", "협업 상대", (Object.keys(peers).length

@@ -1,0 +1,163 @@
+"""python3 dashboard/test_session_log.py  (임시 폴더와 가짜 기록만 쓴다)"""
+
+import json
+import subprocess
+import tempfile
+import types
+from datetime import datetime, timezone
+from pathlib import Path
+
+import core.session_log as session_log
+from core.session_log import SessionLogs, command_text, mask
+
+NOW = 1_800_000_000
+
+
+def stamp(ago):
+    return datetime.fromtimestamp(NOW - ago, timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def use(ago, i, name, **given):
+    return {"type": "assistant", "timestamp": stamp(ago), "message": {"stop_reason": "tool_use", "content": [{"type": "tool_use", "id": f"c{i}", "name": name, "input": given}]}}
+
+
+def result(ago, i, text="", error=False):
+    return {"type": "user", "timestamp": stamp(ago), "message": {"content": [{"type": "tool_result", "tool_use_id": f"c{i}", "content": text, "is_error": error}]}}
+
+
+def said(ago, text, stop="end_turn"):
+    return {"type": "assistant", "timestamp": stamp(ago), "message": {"stop_reason": stop, "content": [{"type": "text", "text": text}]}}
+
+
+def codex(ago, kind, outer="event_msg", **more):
+    return {"type": outer, "timestamp": stamp(ago), "payload": {"type": kind, **more}}
+
+
+def ran(ago, command, code=0, output=""):
+    return codex(ago, "item_completed", item={"type": "CommandExecution", "command": ["/bin/bash", "-lc", command], "exit_code": code, "aggregated_output": output})
+
+
+def write(path, *rows, how="a"):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, how) as f:
+        f.write("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
+
+
+def check_mask():
+    hidden = "zq9secretzq9"
+    for text in (f"Authorization: Bearer {hidden}", f"curl -H 'Authorization: Basic {hidden}' x", f"Bearer {hidden}", f"sk-{hidden}", f"ghp_{hidden}",
+                 f"API_KEY={hidden}", f'"access_token": "{hidden}"', f"password='{hidden} {hidden}'", f"--token {hidden}", f"--api-key={hidden}",
+                 f"git clone https://me:{hidden}@example.com/r", f"https://{hidden}@example.com/r", f'export DB_PASSWORD="{hidden} {hidden}"'):
+        assert "zq9" not in mask(text) and "***" in mask(text), (text, mask(text))
+    for text in ("node dashboard/test_app.js", "git commit -m '토큰 표시 수정'", "ls -la /tmp", "https://example.com/a?b=c", "입력 토큰 100"):
+        assert mask(text) == text, mask(text)
+    assert command_text(f"FOO={hidden} BAR='{hidden} x' run --fast") == "FOO=*** BAR=*** run --fast"
+    assert command_text(f"cat > a.txt <<'E'\n{hidden}\nE") == "cat > a.txt <<'E'…"   # heredoc의 내용은 보내지 않는다
+    assert len(command_text("x" * 999)) == 301
+
+
+def check_kind():
+    for text, expected in (("node dashboard/test_app.js", True), ("cd x && python3 -B dashboard/test_server.py", True), ("npm run test", True), ("cat test_app.js", False),
+                           ("cat > a <<'E'\nnode test_app.js\nE", False), ("cat > a <<'E'\nx\nE\nnode test_app.js", True), ("python3 - <<E && pytest\nx\nE", True)):
+        assert session_log.is_test(text) == expected, text
+
+
+def check_logs(tmp):
+    repo, home = tmp / "repo", tmp / "home"
+    repo.mkdir()
+    git = lambda *a: subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", *a], capture_output=True, text=True, check=True).stdout.strip()
+    git("init", "-q")
+    git("commit", "-q", "--allow-empty", "-m", "처음")
+    sha = git("rev-parse", "--short", "HEAD")
+    main, other = home / ".claude/projects/p/a.jsonl", home / ".claude/projects/p/b.jsonl"
+    work = home / ".codex/sessions/2026/01/02/rollout-1.jsonl"
+    looked = []
+
+    def identify(path):
+        looked.append(path)
+        return {main: ("main", str(repo)), other: ("main", str(tmp)), work: ("code1", str(repo))}[path]   # other는 다른 폴더의 같은 이름이다
+    mod = types.SimpleNamespace(recent_files=lambda root, pattern: [p for p in root.glob(pattern)], identify=identify)
+    clock = [NOW]
+    logs = SessionLogs(home, lambda: clock[0])
+    agents = {"main": {"name": "main", "cli": "claude"}, "code1": {"name": "code1", "cli": "codex"}, "ui": {"name": "ui", "cli": "antigravity"}}
+    get = lambda name="main", state="busy", label="작업 중", output=NOW: logs.get(repo, mod, agents[name], state, label, output)
+    now = lambda *a, **k: (lambda x: (x["text"], x["basis"]))(get(*a, **k)["now"])
+    seen = lambda name="main": [(e["type"], e["title"], e["detail"], e["count"]) for e in reversed(get(name)["events"])]
+
+    write(other, said(1, "다른 폴더"))
+    write(main, {"type": "user", "timestamp": stamp(500), "message": {"content": "비밀 지시문"}}, {"type": "모르는 줄"}, ["목록"],
+          use(400, 1, "Bash", command="node dashboard/test_app.js"), result(395, 1),
+          use(390, 2, "Bash", command="python3 test_x.py | tail -3"), result(385, 2, "비밀 출력"),
+          use(380, 3, "Edit", file_path=str(repo / "a.js"), new_string="비밀 내용"), result(379, 3), use(378, 4, "Edit", file_path=str(repo / "a.js")), result(377, 4),
+          use(370, 5, "Bash", command="git commit -m x"), result(369, 5, f"[main {sha}] x"), use(368, 6, "Bash", command="git commit -m y"), result(367, 6, "[main 0123456789] y"),
+          use(360, 7, "Bash", command="ls 없음"), result(359, 7, "Exit code 2", True), use(350, 8, "Read", file_path="/x"), result(349, 8))
+    assert seen() == [("start", "작업 시작", None, 1), ("test", "테스트 통과", "node dashboard/test_app.js", 1),
+                      ("test", "테스트 실행, 결과 확인 불가", "python3 test_x.py | tail -3", 1), ("edit", "파일 수정", "a.js", 2),
+                      ("commit", "커밋", sha, 1), ("error", "명령이 오류로 끝남", "ls 없음", 1)]
+    out = get()
+    assert "비밀" not in json.dumps(out, ensure_ascii=False) and out["last_at"] == NOW - 349 and out["last_source"] == "세션 기록"
+    assert {e["type"]: e["basis"] for e in out["events"]} == {"start": "inferred", "test": "inferred", "edit": "observed", "commit": "observed", "error": "observed"}
+
+    # 지금 활동: 화면의 상태가 먼저고, 작업 중일 때만 기록을 본다
+    assert now() == ("응답 작성 중", "inferred")
+    assert now(output=NOW - 700) == ("응답 작성 중", "inferred")   # 기록이 349초 전에 움직였다
+    clock[0] = NOW + 400
+    assert now(output=NOW - 700) == ("정체 의심", "inferred") and now(output=clock[0]) == ("응답 작성 중", "inferred")
+    clock[0] = NOW
+    write(main, use(40, 9, "Bash", command="TOKEN=abc npm test"))
+    x = get()["now"]
+    assert (x["text"], x["basis"], x["since"], x["detail"]) == ("테스트 실행 중", "inferred", NOW - 40, "TOKEN=*** npm test")
+    clock[0] = NOW + 4000
+    assert now(output=NOW) == ("테스트 실행 중", "inferred")   # 도구가 도는 동안은 오래 걸려도 정체가 아니다
+    clock[0] = NOW
+    assert now(state="idle", label="쉬는 중")[0] == "쉬는 중" and now(state="waiting", label="직접 확인 필요")[0] == "승인 대기"
+    assert now(state="limit", label="한도 소진")[0] == "한도 소진으로 멈춤" and now(state="off", label="꺼짐")[0] == "꺼짐"
+    write(main, result(5, 9), use(4, 10, "Write", file_path="b"))
+    assert now() == ("파일 수정 중", "observed")
+
+    # 증분: 늘어난 부분만 읽고, 끝나지 않은 줄은 다음에 읽고, 파일이 줄면 다시 읽는다
+    log = logs.logs[main]
+    before, line = log.offset, json.dumps(result(3, 10)) + "\n"
+    with open(main, "a") as f:
+        f.write(line[:30])
+    get()
+    assert log.offset == before and now()[0] == "파일 수정 중"
+    with open(main, "a") as f:
+        f.write(line[30:])
+    assert now()[0] == "응답 작성 중" and log.offset == before + len(line.encode()) and seen()[-1][:3] == ("edit", "파일 수정", "b")
+    write(main, said(2, "끝"), how="w")
+    assert seen() == [("end", "작업 마침", None, 1)]
+    session_log.FIRST_BYTES, kept = 400, session_log.FIRST_BYTES
+    write(main, *[said(1, "가" * 50, "tool_use") for _ in range(20)], said(1, "끝"))
+    assert seen() == [("end", "작업 마침", None, 1)] and get()["last_at"] == NOW - 1   # 한 번에 많이 늘면 끝부분만
+    session_log.FIRST_BYTES = kept
+
+    # Codex: 시작·종료, 종료 코드, 바뀐 파일이 기록에 있다
+    write(work, codex(90, "task_started"), ran(80, "pytest -q", 1), ran(79, "rg 없음 | head"),
+          codex(70, "item_completed", item={"type": "FileChange", "status": "completed", "changes": {str(repo / "c.py"): {"type": "add", "content": "비밀"}}}),
+          codex(60, "custom_tool_call", "response_item", call_id="k", name="exec", input='tools.exec_command({cmd:"TOKEN=비밀 sleep 5"})'))
+    clock[0] = NOW + 4031   # 짝짓기는 30초마다
+    assert seen("code1") == [("start", "작업 시작", None, 1), ("test", "테스트 실패", "pytest -q", 1), ("edit", "파일 수정", "c.py", 1)]
+    x = get("code1")
+    assert (x["now"]["text"], x["now"]["detail"]) == ("명령 실행 중", None) and "비밀" not in json.dumps(x, ensure_ascii=False)
+    write(work, codex(50, "custom_tool_call_output", "response_item", call_id="k"), codex(49, "task_complete"))
+    assert seen("code1")[-1] == ("end", "작업 마침", None, 1) and x["events"][-1]["basis"] == "observed"
+
+    # 기록이 없는 CLI와 읽을 수 없는 팀은 지어내지 않는다
+    x = get("ui")
+    assert (x["now"]["basis"], x["events"], x["log"], x["last_source"]) == ("unknown", [], False, "화면 출력")
+    x = logs.get(repo, None, agents["main"], "busy", "작업 중", None)
+    assert (x["now"]["text"], x["last_at"], x["log"]) == ("작업 중, 내용 확인 불가", None, False)
+    assert len(looked) == len(set(looked)), "이미 아는 파일의 앞부분을 다시 읽었다"
+
+
+def check():
+    check_mask()
+    check_kind()
+    with tempfile.TemporaryDirectory() as tmp:
+        check_logs(Path(tmp).resolve())
+
+
+if __name__ == "__main__":
+    check()
+    print("ok")

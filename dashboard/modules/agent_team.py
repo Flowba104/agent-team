@@ -13,9 +13,11 @@ from pathlib import Path
 if __package__ and "." in __package__:
     from ..core.activity import ACTIVE_SEC, BUSY_RE, TAIL_LINES, WORK_RE, agent_state, agy_screen, codex_approval
     from ..core.limits import Usage
+    from ..core.session_log import SHOW, SessionLogs, event, mask
 else:
     from core.activity import ACTIVE_SEC, BUSY_RE, TAIL_LINES, WORK_RE, agent_state, agy_screen, codex_approval
     from core.limits import Usage
+    from core.session_log import SHOW, SessionLogs, event, mask
 
 HERE = Path(__file__).resolve().parent.parent
 
@@ -291,11 +293,11 @@ def role_info(maildir, name):
     return {"role": role.group(1) if role else None, "duties": (duties.group(1).strip() or None) if duties else None}
 
 
-def lead_name(maildir):
+def lead_data(maildir):
     """lead.py의 load와 같은 기준 (lead.py가 이 모듈을 import하므로 여기서 부르지 않는다). 모르면 None."""
     try:
         data = json.loads((maildir / "lead.json").read_text(encoding="utf-8"))
-        return data["lead"] if isinstance(data["lead"], str) and isinstance(data["term"], int) else None
+        return data if isinstance(data["lead"], str) and isinstance(data["term"], int) else None
     except (OSError, ValueError, KeyError, TypeError):
         return None
 
@@ -347,7 +349,24 @@ def capture(session):
 
 # ── 상태 조립 ────────────────────────────────────────────────────────────────
 
-def snapshot(repo, team, maildir, usage, thread_id=None):
+SESSION_LOGS = SessionLogs()
+
+
+def activity(repo, maildir, usage, agent, state, label, output_at, msgs):
+    """세션 기록의 활동에 메일과 팀장 변경을 시간순으로 더한다."""
+    out = SESSION_LOGS.get(repo, getattr(usage, "mod", None), agent, state, label, output_at)
+    name = agent["name"]
+    extra = [event(m["ts"], "mail", f"{'답장' if m['reply_to'] else '메일'} 보냄 → {', '.join(m['to'])}", m["display_title"] or m["subject"] or None, message=m["id"])
+             for m in msgs if m["from"] == name and m["ts"]]
+    lead = lead_data(maildir)
+    if lead and lead["lead"] == name and isinstance(lead.get("since"), (int, float)):
+        extra.append(event(lead["since"], "lead", "팀장이 됨"))
+    # 메일이 많아도 세션 기록의 시작보다 앞선 것이 자리를 채우지 않게, 합친 뒤 최근 것만 남긴다
+    out["events"] = sorted(out["events"] + extra, key=lambda e: e["at"], reverse=True)[:SHOW]
+    return out
+
+
+def snapshot(repo, team, maildir, usage, thread_id=None, with_activity=False):
     now = time.time()
     agents = parse_agents(read(maildir / "agents.conf"))
     msgs = parse_inbox(read(maildir / "inbox.md"))
@@ -375,7 +394,7 @@ def snapshot(repo, team, maildir, usage, thread_id=None):
     limits = u.get("limits", {}) if isinstance(u, dict) else {}
 
     handoff = read(maildir / "handoff").split()
-    lead = lead_name(maildir)
+    lead = (lead_data(maildir) or {}).get("lead")
     out_agents = []
     for a in agents:
         sess = f"{team}/{a['name']}"
@@ -390,9 +409,10 @@ def snapshot(repo, team, maildir, usage, thread_id=None):
         out_agents.append({
             **a, **role_info(maildir, a["name"]), "session": sess, "state": state, "label": label,
             "is_lead": None if lead is None else a["name"] == lead, "wait_reason": wait_reason(state, label, working_on),
-            "last_output": act, "tail": lines, "pending": pending,
+            "last_output": act, "tail": [mask(line) for line in lines], "pending": pending,
             "delegated": working_on,
             "tokens": (u.get("tokens") or {}).get(a["name"]) if isinstance(u, dict) else None,
+            **({"activity": activity(repo, maildir, usage, a, state, label, act, msgs)} if with_activity else {}),
         })
 
     return {
