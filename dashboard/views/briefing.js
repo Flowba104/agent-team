@@ -133,6 +133,9 @@ function sectionEl(section, draws) {
   for (const raw of section.blocks) {
     try {
       const { el: out, block } = Report.block(raw, ctx);
+      // 프로젝트 id는 알아볼 수 없어 이름으로 보인다
+      for (const chip of out?.querySelectorAll('.chip[data-id^="project:"]') || [])
+        chip.textContent = section.evidence.find(e => e.ref === chip.dataset.id)?.title || chip.textContent;
       body.append(out);
       if (out.draw) draws.push(out);
       if (block.series) body.append(values(block));
