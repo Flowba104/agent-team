@@ -1,7 +1,7 @@
 # agent-team 웹 대시보드 (Control Center)
 
 팀이 남기는 파일(`.agent-mail/`)과 tmux 상태를 읽어서 브라우저에 보여주는 대시보드다.
-팀의 파일은 읽기만 한다. 쓰는 것은 화면에서 등록한 프로젝트 목록(`~/.config/control-center/projects.json`)과, 경로를 확인한 뒤 `~/projects`에 만드는 빈 폴더뿐이다. 둘 다 이 PC의 localhost 주소에서만 된다.
+팀의 파일은 읽기만 한다. 쓰는 것은 화면에서 등록한 프로젝트 목록(`~/.config/control-center/projects.json`), 설명하기가 저장하는 지식(`~/.config/control-center/knowledge/`), 경로를 확인한 뒤 `~/projects`에 만드는 빈 폴더뿐이다. 모두 이 PC의 localhost 주소에서만 된다.
 `scripts/agent-team/`의 원본 스크립트는 수정하지 않았다. 표준 라이브러리만 쓰므로 따로 설치할 것은 없다.
 
 ## 실행
@@ -42,6 +42,8 @@ python3 dashboard/server.py --scan ~/projects --port 7782
 | --- | --- | --- |
 | `~/.config/control-center/projects.json` | 등록한 프로젝트의 이름·아이콘·즐겨찾기·보관·최근 사용, 확인한 탐색 경로, 확인 필요 항목의 읽음 표시 | 화면에서 바꿀 때. 처음 저장할 때 만들어진다 |
 | `~/.config/control-center/projects.json.lock` | 여러 서버가 동시에 저장하지 못하게 하는 잠금 파일 | 위와 같음 |
+| `~/.config/control-center/knowledge/<프로젝트 id>/` | 설명하기의 섹션(`sections/`)과 지난 브리핑(`reports/`, 프로젝트마다 20개). 지워도 원본에서 다시 만든다 | 설명하기를 눌렀을 때만 |
+| `~/.config/control-center/knowledge/calls.jsonl` | 호출 시각, Provider, 걸린 시간, 성공 여부만. 요청과 응답은 남기지 않는다 | 위와 같음 |
 | `~/projects/<새 이름>` | 화면에서 만든 빈 프로젝트 폴더 | 최종 경로를 확인하고 만들 때 |
 | 각 프로젝트의 `.agent-mail/` | 메일, 전달 기록, 팀 설정 | 읽기만 한다 |
 | `~/.claude/`, `~/.codex/` | 토큰 기록과 한도 조회에 쓰는 로그인 정보 | 읽기만 한다 |
@@ -68,6 +70,15 @@ python3 dashboard/server.py --scan ~/projects --port 7782
 - 메일 본문: Markdown, 표, 코드, 수식, `mermaid`와 `chart` 블록. 그리지 못하면 원문을 보여준다. 작성 규칙은 `ROLE_RULES.md` (`agent-mail-template/roles/`에 같은 내용이 들어 있다)
 
 라이브러리는 `vendor/`에 들어 있어 인터넷 연결 없이도 화면이 뜬다.
+
+## 설명하기
+
+상단이나 프로젝트 화면의 "설명하기"에서 대상(작업 공간 전체 또는 등록 프로젝트), 설명 유형, Provider를 고른다. 설치된 `claude`(기본)나 `codex` 구독 CLI를 한 번 부른다. API 키 환경변수는 넘기지 않는다.
+
+- 화면을 열거나 새로 고치는 것만으로는 AI를 부르지 않는다. 바뀐 것이 없으면 "시작"을 눌러도 부르지 않는다
+- 원본(커밋, 파일, 이슈, 메일 상태)이 바뀐 섹션은 "오래됨"으로 표시하고, "바뀐 부분만 다시 분석"은 그 섹션만 다시 쓴다
+- 추적하지 않는 파일, `.env`와 키·자격 증명 이름의 파일, 바이너리, 200KB가 넘는 파일, 메일 본문은 넘기지 않는다
+- 근거 칩을 누르면 인용과 앞뒤 원문이 보인다. 원문과 맞지 않는 블록은 버리고 개수를 섹션에 표시한다
 
 ## 상태 판정
 

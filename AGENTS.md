@@ -33,6 +33,7 @@ node dashboard/test_app.js
 node dashboard/test_render.js
 node dashboard/test_report.js
 python3 dashboard/test_report_engine.py
+python3 dashboard/test_briefing.py
 ```
 
 화면을 고치면 `node dashboard/test_browser.js`도 돌린다(Playwright 필요).
