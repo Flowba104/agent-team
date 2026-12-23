@@ -296,7 +296,8 @@ def main():
             continue
         tot, _, mtime = row
         cache = tot["cache_r"] + tot["cache_w"]
-        total = tot["inp"] + tot["out"] + cache
+        # codex의 입력에는 캐시가 이미 들어 있다 (claude는 따로 센다)
+        total = tot["inp"] + tot["out"] + (0 if cli == "codex" else cache)
         nums = (tot["inp"], tot["out"], cache, total)
         print(pad(name, NAME_W) + pad(label, MODEL_W)
               + "".join(pad(human(v), NUM_W, right=True) for v in nums)

@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -984,6 +985,20 @@ with tempfile.TemporaryDirectory() as tmp:
     finally:
         if real: limit_module.control_center_usage = real
         else: del limit_module.control_center_usage
+# 터미널 사용량 표: codex의 입력에는 캐시가 들어 있어 합계에 다시 더하지 않는다 (#19)
+with tempfile.TemporaryDirectory() as tmp:
+    (Path(tmp) / "agents.conf").write_text("main:claude:opus\ncode1:codex:sol\n")
+    table = subprocess.run([sys.executable, "-B", "-c", """
+import sys, time; sys.path.insert(0, sys.argv[1])
+import usage
+row = {"inp": 1000, "out": 10, "cache_r": 900, "cache_w": 0}
+usage.collect = lambda: {"main": (row, None, 0), "code1": (row, None, 0)}
+usage.live_limits = lambda: ({"claude": "x", "codex": "x"}, 0)
+usage.human = str
+usage.main()""", str(server.HERE.parent / "scripts/agent-team")], capture_output=True, text=True, env={**os.environ, "MAILDIR": tmp, "TEAM": "t"})
+    totals = {l.split()[0]: l.split()[-2] for l in table.stdout.splitlines() if l.startswith(("main ", "code1 "))}
+    assert totals == {"main": "1910", "code1": "1010"}, table.stdout + table.stderr
+
 test_agy_state.check()
 test_watchdog.check()
 test_lead.check()
