@@ -541,4 +541,6 @@ dialog.proof mark { background: var(--wait); color: var(--background); }
 .compose-row button { min-height: 44px; margin-left: auto; }
 .compose-note { min-width: 0; font-size: 13px; overflow-wrap: anywhere; }
 .compose-note.bad { color: var(--bad); }
+.compose-note.sent .link { color: var(--ok); font-weight: 600; }
+.login code { display: block; margin-top: 6px; font-size: 12px; overflow-x: auto; white-space: nowrap; }
 .panel.folded .panel-foot { display: none; }

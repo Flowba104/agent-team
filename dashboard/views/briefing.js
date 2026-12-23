@@ -258,6 +258,8 @@ function openAsk(from, target, projects) {
   mine.target = h("select", { "data-ask": "target" }, ...targets.map(([id, name]) => h("option", { value: id, text: name })));
   mine.target.value = targets.some(t => t[0] === target) ? target : "workspace";
   mine.provider = h("select", { "data-ask": "provider", disabled: true }, h("option", { value: "claude", text: "Claude Code" }));
+  mine.limit = h("p", { class: "muted", role: "status" });
+  mine.provider.addEventListener("change", () => showLimit(mine));
   mine.status = h("p", { class: "form-error", role: "alert" });
   if (target === null) mine.status.textContent = "이 팀의 프로젝트는 등록되지 않아 대상을 작업 공간 전체로 두었습니다. 이 프로젝트만 보려면 먼저 등록하세요.";
   mine.start = h("button", { type: "submit", class: "ui-action primary", text: "시작" });
@@ -273,11 +275,18 @@ function openAsk(from, target, projects) {
       h("p", { class: "brief-label", text: "설명 유형" }),
       h("ul", { class: "add-options", "aria-label": "설명 유형" }, ...types.map(b => h("li", {}, b))),
       h("label", { class: "field" }, h("span", { text: "Provider" }), mine.provider),
+      mine.limit,
       h("p", { class: "muted", text: "AI를 최대 한 번 부릅니다. 바뀐 것이 없으면 부르지 않습니다." }),
       mine.status, h("div", { class: "add-footer" }, mine.start)));
   if (!ask.open) ask.showModal();
   types.find(b => b.getAttribute("aria-pressed") === "true")?.focus();
   providers(mine);
+}
+
+// 우리 쪽에서 끌 수 없는 동작이라 고르기 전에 알린다
+function showLimit(mine) {
+  mine.limit.textContent = mine.provider.value === "codex"
+    ? "Codex는 연결이 끊기면 스스로 여러 번 다시 연결합니다. 그만큼 한도를 더 쓸 수 있습니다." : "";
 }
 
 async function providers(mine) {
@@ -288,6 +297,7 @@ async function providers(mine) {
       text: `${p.label}${p.id === "codex" ? " · 주간 한도를 함께 씀" : ""}${p.available ? "" : " · 사용할 수 없음"}` })));
     mine.provider.value = (data.providers.find(p => p.default && p.available) || data.providers.find(p => p.available))?.id || "";
     mine.provider.disabled = false;
+    showLimit(mine);
     if (!mine.provider.value) { mine.status.textContent = "사용할 수 있는 Provider가 없습니다."; mine.start.disabled = true; }
   } catch (e) {
     if (form === mine) mine.status.textContent = e.message;

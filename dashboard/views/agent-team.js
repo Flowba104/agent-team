@@ -516,6 +516,7 @@ function composer(team, to) {
         link.dataset.act = "thread";
         link.dataset.id = data.id;
         say("");
+        note.classList.add("sent");
         note.append(link);
         document.dispatchEvent(new CustomEvent("team:changed"));
       }
