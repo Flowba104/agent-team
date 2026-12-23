@@ -659,6 +659,56 @@ async function extras({ page, base, url, overflow }) {
   assert.deepStrictEqual([await search.inputValue(), await threads.count()], ["", 3]);
 }
 
+// 등록 제거, 홈에 보일 도구, 좁은 화면의 상단
+async function tidy(t) {
+  const { page, base, view, go, saved, overflow } = t, width = page.viewportSize().width;
+  const shot = async name => {
+    assert(await overflow() <= 0, `${name} 가로 넘침`);
+    if (process.env.CAPTURE) await page.screenshot({ path: path.join(process.env.CAPTURE, `${name}-${width}.png`) });
+  };
+  await go("#/projects");
+  await register(t, "가짜-서점");
+  await register(t, "가짜-날씨");
+  if (width < 500) {
+    assert((await page.locator(".topbar").boundingBox()).height <= 100, "상단이 두 줄을 넘는다");
+    for (const x of await page.locator(".topbar .ui-action, .topbar .search-box").all()) assert((await x.boundingBox()).height >= 44);
+    await page.getByRole("button", { name: "프로젝트 추가" }).first().waitFor();
+  }
+  await view.getByRole("button", { name: "가짜-서점 보관" }).click();
+  assert.strictEqual(await view.getByRole("button", { name: /등록 제거/ }).count(), 0);   // 보관함에서만
+  await go("#/archive");
+  const remove = view.getByRole("button", { name: "가짜-서점 등록 제거" });
+  await remove.waitFor();
+  await shot("archive-remove");
+  page.once("dialog", d => d.dismiss());
+  await remove.click();
+  assert.strictEqual(saved().projects.length, 2);
+  page.once("dialog", d => { assert.match(d.message(), /지우지 않습니다[\s\S]*이어지지 않습니다/); d.accept(); });
+  await remove.click();
+  await view.getByText("보관한 프로젝트가 없습니다").waitFor();
+  assert.deepStrictEqual(saved().projects.map(p => p.display_name), ["가짜-날씨"]);
+  assert(fs.existsSync(path.join(base, "work/가짜-서점/README.md")));
+
+  const usage = page.locator("#usage-view"), home = page.locator("#home-usage");
+  await go("#/usage");
+  await usage.getByRole("checkbox", { name: "Codex 홈에 표시" }).uncheck();
+  await go("#/home");
+  await home.locator(".tile").first().waitFor();
+  assert.deepStrictEqual(await home.locator("h3").allInnerTexts(), ["Claude Code", "Antigravity"]);
+  await page.reload();
+  await home.locator(".tile").first().waitFor();
+  assert.strictEqual(await home.locator(".tile").count(), 2);
+  await shot("home-tool-off");
+  await go("#/usage");
+  assert.strictEqual(await usage.locator(".tile").count(), 3);   // 사용량 화면은 모두
+  for (const name of ["Claude Code", "Antigravity"]) await usage.getByRole("checkbox", { name: `${name} 홈에 표시` }).uncheck();
+  await go("#/home");
+  await home.getByText("표시할 도구를 고르지 않았습니다").waitFor();
+  await page.evaluate(() => localStorage.setItem("cc-home-hidden", "{"));
+  await page.reload();
+  await home.locator(".tile").nth(2).waitFor();
+}
+
 // 처음 켠 상태: 빈 화면마다 이유와 다음 행동이 있고, 등록하면 팀이 연결된다
 async function empty(t) {
   const { page, base, go, view, dialog, overflow } = t, width = page.viewportSize().width;
@@ -712,6 +762,7 @@ async function empty(t) {
     ...[1440, 390].map(width => scenario(browser, "프로젝트 상세", width, detail)),
     ...[1440, 390].map(width => scenario(browser, "빈 화면", width, empty, "empty")),
     ...[1440, 390].map(width => scenario(browser, "팀 보강", width, extras, "remote")),
+    ...[1440, 390].map(width => scenario(browser, "정리", width, tidy)),
   ]);
   await browser.close();
   const failed = results.filter(r => r.status === "rejected");

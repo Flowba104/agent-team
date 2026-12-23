@@ -37,6 +37,7 @@ function listHTML(projects, archived, hasArchived) {
       : `등록한 프로젝트가 없습니다. 폴더를 등록하면 여기에 보입니다. ${addButton()}`}</p>`;
   return `<ul class="rows">${projects.map(p => `<li class="pick-row">${markHTML(p)}<span><a href="${href(p.id)}" data-key="open:${esc(p.id)}"><b>${esc(p.display_name)}</b></a><br><small>${stateText(p)}</small></span>
     <span class="row-actions">${archived ? button("restore", "꺼내기", { id: p.id, attrs: `aria-label="${esc(p.display_name)} 꺼내기"` })
+      + button("remove", "제거", { id: p.id, attrs: `aria-label="${esc(p.display_name)} 등록 제거"` })
       : starHTML(p) + button("archive", "보관", { id: p.id, attrs: `aria-label="${esc(p.display_name)} 보관"` })}</span></li>`).join("")}</ul>`;
 }
 
@@ -407,6 +408,11 @@ const DO = {
   favorite: el => edit("update", { id: el.dataset.id, favorite: el.getAttribute("aria-pressed") !== "true" }),
   archive: el => edit("archive", { id: el.dataset.id }),
   restore: el => edit("restore", { id: el.dataset.id }),
+  remove: el => {
+    const name = latest?.projects?.find(p => p.id === el.dataset.id)?.display_name || "이 프로젝트";
+    if (confirm(`${name}의 등록을 제거할까요?\n\n· 프로젝트 폴더와 파일, 메일함, 저장한 브리핑 파일은 지우지 않습니다.\n· 여기서 정한 이름, 즐겨찾기, 설정은 사라집니다.\n· 다시 등록해도 지난 브리핑은 이어지지 않습니다.\n· 팀 메일함이 있고 탐색 경로 아래에 있으면 자동 추천에 다시 나옵니다. 탐색 폴더 밖이면 팀 연결이 끊깁니다.`))
+      return edit("remove", { id: el.dataset.id });
+  },
   "add-root": el => editRoot(el, "add-root", el.dataset.id),
   "remove-root": el => editRoot(el, "remove-root", el.dataset.id),
   reload: el => { changed(); if (inDialog(el) && (!add.busy || add.reading)) setMode(add.mode, true); },

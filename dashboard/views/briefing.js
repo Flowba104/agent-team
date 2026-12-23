@@ -272,6 +272,7 @@ function openAsk(from, target, projects, total) {
     ask.addEventListener("close", () => { form = null; if (document.activeElement === document.body) asker?.focus(); });
     document.body.append(ask);
   }
+  ask.classList.remove("short");
   const top = h("div", { class: "add-top" }, h("h2", { id: "ask-title", tabindex: "-1", text: "설명하기" }),
     h("button", { type: "button", class: "ui-action icon-action", "aria-label": "설명하기 창 닫기", text: "✕", onclick: () => ask.close() }));
   // 고를 것이 없으면 눌러 보기 전에 알린다
@@ -279,6 +280,7 @@ function openAsk(from, target, projects, total) {
     form = null;
     const reason = total ? "all_archived" : "no_projects";
     const next = nextStep(reason);
+    ask.classList.add("short");
     ask.replaceChildren(top, h("p", { text: total ? "등록한 프로젝트가 모두 보관함에 있습니다. 보관함에서 꺼내면 설명할 수 있습니다."
       : "설명할 프로젝트가 없습니다. 프로젝트를 먼저 등록하세요." }), h("div", { class: "add-footer" }, next));
     if (!ask.open) ask.showModal();

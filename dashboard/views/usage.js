@@ -56,10 +56,34 @@ const UsageView = (() => {
     switch (provider.status) {
       case "not_connected": return `계정이 연결되어 있지 않습니다. 터미널에서 ${LOGIN[provider.id] || "로그인 명령 확인 불가"}`;
       case "backoff": return wait || "다시 조회할 시각은 확인 불가입니다.";
-      case "unavailable": return `원인 확인 불가. ${wait || "다시 조회할 시각도 확인 불가입니다."}`;
+      case "unavailable": return wait ? `원인 확인 불가. ${wait}` : "원인과 다시 조회할 시각을 알 수 없습니다.";
       case "pending": return "팀이 연결된 프로젝트를 등록하면 조회합니다.";
       default: return "";
     }
+  }
+
+  // 홈에서 숨길 도구. 이 브라우저에만 남긴다. 저장소가 막혔거나 값이 깨졌으면 모두 보인다
+  const HOME_KEY = "cc-home-hidden";
+  function hidden() {
+    try {
+      const value = JSON.parse(localStorage.getItem(HOME_KEY));
+      return Array.isArray(value) ? PROVIDERS.map(([id]) => id).filter(id => value.includes(id)) : [];
+    } catch { return []; }
+  }
+
+  function homeToggle(id, label) {
+    const row = el("label", "home-toggle"), box = el("input");
+    box.type = "checkbox";
+    box.checked = !hidden().includes(id);
+    box.setAttribute("data-home", id);
+    box.setAttribute("aria-label", `${label} 홈에 표시`);
+    box.onchange = () => {
+      const next = hidden().filter(x => x !== id);
+      if (!box.checked) next.push(id);
+      try { localStorage.setItem(HOME_KEY, JSON.stringify(next)); } catch { box.checked = true; }
+    };
+    row.append(box, el("span", null, "홈에 표시"));
+    return row;
   }
 
   function windowRow(windowInfo, stale) {
@@ -134,6 +158,7 @@ const UsageView = (() => {
     const tile = el("article", "tile");
     const heading = el("div", "section-title");
     heading.append(el("h3", null, label));
+    if (!compact) heading.append(homeToggle(provider.id, label));
     tile.append(heading, el("p", "muted", stateLabel(provider)));
     const step = compact ? "" : nextStep(provider);   // 홈은 첫 줄의 상태만. 길어지면 확인 필요가 첫 화면에서 밀린다
     if (step) tile.append(el("p", "muted", step));
@@ -206,6 +231,7 @@ const UsageView = (() => {
 
   function render(container, data, options = {}) {
     const compact = options.compact === true;
+    const focused = container.contains?.(document.activeElement) ? document.activeElement.dataset?.home : null;
     container.replaceChildren();
     container.setAttribute("aria-busy", data ? "false" : "true");
     if (!data) {
@@ -227,16 +253,27 @@ const UsageView = (() => {
     for (const provider of data.providers) {
       if (provider && typeof provider.id === "string" && !providers.has(provider.id)) providers.set(provider.id, provider);
     }
+    const off = compact ? hidden() : [];
+    if (off.length === PROVIDERS.length) {
+      const none = el("p", "overview-empty", "표시할 도구를 고르지 않았습니다. ");
+      const link = el("a", null, "사용량에서 고르기");
+      link.href = "#/usage";
+      none.append(link);
+      container.append(none);
+      return;
+    }
     const grid = el("div", "tile-grid");
     for (const [id, label] of PROVIDERS) {
+      if (off.includes(id)) continue;
       const provider = providers.get(id);
       if (provider) grid.append(providerTile(provider, label, compact, data.briefing_calls));
       else grid.append(el("article", "tile", `${label} · 제공자 정보 없음`));
     }
     container.append(grid);
+    if (focused) container.querySelector(`[data-home="${focused}"]`)?.focus({ preventScroll: true });
   }
 
-  return { render };
+  return { render, hidden };
 })();
 
 if (typeof module !== "undefined" && module.exports) module.exports = UsageView;

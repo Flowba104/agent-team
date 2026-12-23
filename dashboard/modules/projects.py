@@ -276,6 +276,17 @@ class Registry:
     def restore(self, body):
         return self.change(body, lambda p: p.update(archived_at=None))
 
+    def remove(self, body):
+        """보관한 프로젝트를 등록 파일에서만 뺀다. 폴더, 메일함, 저장한 브리핑은 건드리지 않는다."""
+        with self.edit() as data:
+            project = next((p for p in data["projects"] if p["id"] == body.get("id")), None)
+            if project is None:
+                raise RegistryError(404, "등록된 프로젝트를 찾을 수 없습니다.")
+            if not project.get("archived_at"):
+                raise RegistryError(409, "보관함에 있는 프로젝트만 제거할 수 있습니다.")
+            data["projects"].remove(project)
+        return {"removed": project["id"]}
+
     def opened(self, body):
         def touch(p):
             if not p.get("archived_at") and os.path.isdir(p["canonical_path"]):
@@ -450,6 +461,6 @@ class Registry:
 
 
 ACTIONS = {"register": Registry.register, "settings": Registry.settings, "update": Registry.update, "archive": Registry.archive,
-           "restore": Registry.restore, "opened": Registry.opened, "add-root": Registry.add_root,
+           "restore": Registry.restore, "remove": Registry.remove, "opened": Registry.opened, "add-root": Registry.add_root,
            "remove-root": Registry.remove_root, "seen": Registry.seen, "create-preview": Registry.preview_create,
            "create": Registry.create_empty_project}

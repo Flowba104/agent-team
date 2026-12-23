@@ -106,8 +106,10 @@ const PAGES = {
 function renderUsage(id, compact) {
   const box = $(id);
   if (!globalThis.UsageView) { box.textContent = "사용량 화면을 불러오지 못했습니다."; return; }
-  if (box.usageData === usageData) return;   // 3초 갱신마다 다시 그리지 않는다
+  const off = compact ? globalThis.UsageView.hidden().join() : "";
+  if (box.usageData === usageData && box.usageOff === off) return;   // 3초 갱신마다 다시 그리지 않는다
   box.usageData = usageData;
+  box.usageOff = off;
   globalThis.UsageView.render(box, usageData, { compact });
 }
 

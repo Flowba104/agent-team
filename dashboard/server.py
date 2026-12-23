@@ -343,16 +343,22 @@ def make_handler(live, issue_cache=None, repo_reader=None, issue_status_reader=N
             result = action(registry, body)
             if result.get("status") in ("registered", "created", "existing", "archived"):
                 self.connect_teams(result["project"])
+            elif "removed" in result:   # 등록 때문에 연결했던 팀을 바로 뺀다
+                self.scan_again()
             return result
 
         def connect_teams(self, project):
-            """등록하자마자 팀을 연결한다. 실패해도 등록은 성공이고 다음 탐색이 다시 찾는다."""
+            """등록하자마자 팀을 연결한다."""
+            self.scan_again()
+            project["teams"] = [name for name, team in dict(live).items() if str(Path(team[0]).resolve()) == project["canonical_path"]]
+
+        def scan_again(self):
+            """실패해도 방금 한 저장은 성공이고 다음 탐색이 다시 찾는다."""
             if rescan:
                 try:
                     rescan()
                 except Exception as e:
                     print(f"프로젝트 찾기 실패: {e!r}", file=sys.stderr, flush=True)
-            project["teams"] = [name for name, team in dict(live).items() if str(Path(team[0]).resolve()) == project["canonical_path"]]
 
         def briefing_ready(self):
             self.local_only()

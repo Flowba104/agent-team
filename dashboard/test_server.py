@@ -1133,6 +1133,22 @@ def registered_teams():
         threading.Thread(target=broken.serve_forever, daemon=True).start()
         here, first_server = f"127.0.0.1:{broken.server_port}", srv
         assert call("registry/register", {"path": str(base / "c/plain")})["status"] == "existing"
+        # 제거는 보관한 것만. 폴더와 다른 항목은 그대로고, 등록 때문에 연결했던 팀은 빠진다
+        here = f"127.0.0.1:{srv.server_port}"
+
+        def refused(body):
+            try:
+                call("registry/remove", body)
+            except urllib.error.HTTPError as e:
+                with e:
+                    return e.code
+
+        others = [p for p in reg.load()["projects"] if p["id"] != first["id"]]
+        assert refused({"id": clash["id"]}) == 409 and refused({"id": "none"}) == 404
+        assert call("registry/remove", {"id": first["id"]}) == {"removed": first["id"]}
+        assert reg.load()["projects"] == others and (base / "a/app/.agent-mail").is_dir()
+        assert "qa" not in teams and teams["app"][0] == base / "b/app"
+
         for s in (first_server, broken):
             s.shutdown()
             s.server_close()
