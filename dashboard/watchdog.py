@@ -70,7 +70,7 @@ def delivered(io, session, cli, sleep):
     for _ in range(CONFIRM_TRIES):
         sleep(1)
         lines = io.capture(session)
-        tail = "\n".join(lines[-6:])
+        tail = "\n".join(lines[-12:])   # Codex는 입력창과 상태줄 위에 Working 줄이 있다
         busy = agy_screen(lines) == "busy" if cli == "antigravity" else bool((WORK_RE if cli == "claude" else BUSY_RE).search(tail))
         if busy and composer(cli, io.screen(session)) != "typed":
             return True
