@@ -4,6 +4,8 @@
 팀의 파일은 읽기만 한다. 쓰는 것은 화면에서 등록한 프로젝트 목록(`~/.config/control-center/projects.json`), 설명하기가 저장하는 지식(`~/.config/control-center/knowledge/`), 경로를 확인한 뒤 `~/projects`에 만드는 빈 폴더뿐이다. 모두 이 PC의 localhost 주소에서만 되고, 원격 모드(`--listen`)에서는 로그인한 브라우저에서도 된다. 원격 모드에서는 화면에서 에이전트에게 메일도 보낼 수 있다.
 `scripts/agent-team/`의 원본 스크립트는 수정하지 않았다. 표준 라이브러리만 쓰므로 따로 설치할 것은 없다.
 
+화면을 쓰는 방법은 [사용 설명서](docs/USER_GUIDE.md), 밖에서 접속하는 방법은 [REMOTE_ACCESS.md](docs/REMOTE_ACCESS.md)에 있다.
+
 ## 실행
 
 팀과 **같은 WSL 안에서** 실행해야 tmux 세션을 볼 수 있다.
