@@ -109,6 +109,29 @@ with tempfile.TemporaryDirectory() as tmp:
         assert state["thread_counts"]["open"] == count and [x["id"] for x in shown] == (["MSG-0001"] if not extra else ["MSG-0002"])
         assert [p["id"] for p in code1["pending"]] == ([] if extra else ["MSG-0001"]), name
 
+# 역할과 팀장은 파일에 적힌 것만 쓰고, 팀장 읽기는 lead.py와 같은 기준이다
+import lead
+with tempfile.TemporaryDirectory() as tmp:
+    maildir = Path(tmp)
+    (maildir / "agents.conf").write_text("main:claude:m\ncode1:claude:m\n")
+    (maildir / "roles").mkdir()
+    (maildir / "roles/code1.md").write_text("# code1\n  기본 역할: 들여쓴 줄\n기본 역할: 개발 \n\n## 역할 / 목적\n\n- 구현\n\n## 다음\n\n제외\n")
+    (maildir / "roles/main.md").write_text("기본 역할:\n## 역할 / 목적\n")
+    agents = lambda: server.snapshot(maildir, "t", maildir, NoUsageStub())["agents"]
+    assert [(a["role"], a["duties"], a["is_lead"], a["wait_reason"]) for a in agents()] == [(None, None, None, None), ("개발", "- 구현", None, None)]
+    for text in ('{"lead": "code1", "term": 1}', '{"lead": "code1"}', '{"lead": 1, "term": 1}', "[]", "깨짐"):
+        (maildir / "lead.json").write_text(text)
+        data = lead.load(maildir)
+        assert agent_team.lead_name(maildir) == (data["lead"] if data else None), text
+    (maildir / "lead.json").write_text('{"lead": "code1", "term": 1}')
+    assert [a["is_lead"] for a in agents()] == [False, True]
+asked = [{"to": ["a", "b"]}, {"to": ["a"]}]
+assert agent_team.wait_reason("idle", "쉬는 중", asked) == "a, b의 답장 대기"
+assert agent_team.wait_reason("waiting", "직접 확인 필요", asked) == "승인 대기"
+assert agent_team.wait_reason("limit", "한도 소진", []) == "한도 소진"
+assert [agent_team.wait_reason(s, l, asked) for s, l in (("busy", "작업 중"), ("off", "꺼짐"), ("waiting", "처리할 메일 있음"))] == [None] * 3
+assert agent_team.wait_reason("idle", "쉬는 중", []) is None
+
 # 진행 중이거나 막혔다고 답한 업무는 배정된 업무에 남고, 바뀐 지시의 전달 실패는 사람이 볼 일에서 빠진다
 with tempfile.TemporaryDirectory() as tmp:
     maildir = Path(tmp)
@@ -230,7 +253,7 @@ def commit_log_ok(argv, **kwargs):
     return subprocess.CompletedProcess(argv, 0, "abcdef012345\t2026-12-20T01:00:00+00:00\tfixture\n", "")
 commit_result = repo_module.commit_activity(Path("/tmp/registered"), timeout=4, run=commit_log_ok)
 assert commit_result["items"][0]["hash"] == "abcdef012345"
-assert "--format=%H%x09%cI%x09%s" in repo_calls[-1][0] and repo_calls[-1][1]["timeout"] == 4
+assert "--format=%H%x09%aI%x09%s" in repo_calls[-1][0] and repo_calls[-1][1]["timeout"] == 4
 def issue_timeout(argv, **kwargs):
     raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
 assert repo_module.issue_status(Path("/tmp/registered"), run=issue_timeout)["error"]
@@ -514,7 +537,7 @@ with tempfile.TemporaryDirectory() as tmp:
     contract = [
         (cards[0], "team repo agents busy limited open needs_attn"),
         (a, "now team repo maildir tmux_ok agents threads thread_counts context relay needs_attn handoff usage"),
-        (a["agents"][0], "name cli model session state label last_output tail pending delegated tokens"),
+        (a["agents"][0], "name cli model session state label last_output tail pending delegated tokens role duties is_lead wait_reason"),
         (a["threads"][0], "id from to subject time body ts attn delivery replies missing status"),
         (get("/api/settings")[1]["projects"][0], "team repo maildir"),
         (get("/api/overview")[1], "now teams attention threads agents scan_errors"),

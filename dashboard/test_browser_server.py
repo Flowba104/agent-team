@@ -25,6 +25,9 @@ def message(i, sender, to, subject, reply=""):
 
 
 (mail / "agents.conf").write_text("main:claude:opus\ncode1:codex:m\n")
+(mail / "roles").mkdir()
+(mail / "roles/code1.md").write_text("기본 역할: 기능 개발\n\n## 역할 / 목적\n\n- 지정된 파일만 고친다\n")
+(mail / "lead.json").write_text('{"lead": "main", "term": 1}')
 (mail / "inbox.md").write_text(message(1, "main", "code1", "끝난 요청") + message(2, "code1", "main", "답장", "Reply-To: MSG-0001\n")
                                + message(3, "main", "code1", "열린 요청")
                                # 제목·요약 줄이 있는 새 메일 (위의 셋은 없는 옛 메일). HTML은 글자로만 나와야 한다

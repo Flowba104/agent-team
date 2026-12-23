@@ -163,17 +163,17 @@ function alertsHTML(d) {
   return out.join("");
 }
 
-const waitingFor = a => [...new Set(a.delegated.flatMap(x => x.to))].join(", ");
-
 // style을 주면 그래프 위에 놓는 작은 카드
 function agentHTML(d, a, style) {
   const on = ui.panel?.kind === "agent" && ui.panel.id === a.name, stuck = blocked(d, a.name).length;
-  const model = `<small class="clip">${esc(a.cli)} · ${esc(a.model)}</small>`;
+  const model = `<small class="agent-model"><span class="clip">${esc(a.cli)} · ${esc(a.model)}</span><span class="clip">· ${a.role ? esc(a.role) : "역할 미확인"}</span></small>`;
+  const lead = a.is_lead ? '<span class="agent-lead">팀장</span>' : "";
+  const job = a.state === "busy" && a.pending.length === 1 ? "현재 업무" : "배정된 업무";   // 여럿이면 어느 것을 하는지 알 수 없다
   const need = stuck ? `<span class="need">${icon("info")}직접 확인 필요${stuck > 1 ? ` ${stuck}건` : ""}</span>` : "";
   return `<button class="agent ${on ? "selected" : ""}" data-act="agent" data-id="${esc(a.name)}" aria-pressed="${on}" style="${style || ""}">
-    <span class="agent-top"><strong class="clip">${esc(a.name)}</strong>${style ? "" : model}<span class="state s-${a.state}"><i class="dot"></i>${esc(a.label)}</span></span>
-    ${style ? `${model}${need}` : `<span class="agent-task"><small>배정된 업무</small><span class="clip">${a.pending.length ? esc(title(a.pending[0])) : "없음"}</span>${a.pending.length > 1 ? `<small>외 ${a.pending.length - 1}건</small>` : ""}</span>${a.delegated.length || need ? `
-    <span class="agent-foot">${a.delegated.length ? `<span class="agent-wait clip"><small>대기</small> ${esc(waitingFor(a))}의 답장</span>` : ""}${need}</span>` : ""}`}</button>`;
+    <span class="agent-top"><strong class="clip">${esc(a.name)}</strong>${lead}${style ? "" : model}<span class="state s-${a.state}"><i class="dot"></i>${esc(a.label)}</span></span>
+    ${style ? `${model}${need}` : `<span class="agent-task"><small>${job}</small><span class="clip">${a.pending.length ? esc(title(a.pending[0])) : "없음"}</span>${a.pending.length > 1 ? `<small>외 ${a.pending.length - 1}건</small>` : ""}</span>${a.wait_reason || need ? `
+    <span class="agent-foot">${a.wait_reason ? `<span class="agent-wait clip"><small>대기 사유</small> ${esc(a.wait_reason)}</span>` : ""}${need}</span>` : ""}`}</button>`;
 }
 
 function threadRow(d, t) {
@@ -325,7 +325,12 @@ function agentParts(d, a) {
   // 자기 섹션을 먼저, 나머지 섹션은 그 아래에
   const ctx = Object.entries(d.context).sort(([x], [y]) => (y === a.name) - (x === a.name));
 
+  const role = [["기본 역할", a.role || "미확인"], ["팀장", a.is_lead == null ? "미확인" : a.is_lead ? "예" : "아니오"],
+    ...(a.wait_reason ? [["대기 사유", a.wait_reason]] : [])];
+
   return { head: headLine(a.name, `<span class="state s-${a.state}"><i class="dot"></i>${esc(a.label)}</span>`), sections: [
+    fixed("role", `<span class="facts-list">${role.map(([k, v]) => `<span>${k}</span><span>${esc(v)}</span>`).join("")}</span>`, "역할"),
+    folded("duties", "주요 책임", a.duties ? `<div class="msg-body">${esc(a.duties)}</div>` : nothing("미확인"), { body: a.duties }),
     ...(stuck.length ? [fixed("stuck", stuck.join(""), "직접 확인 필요")] : []),
     fixed("jobs", list(jobs, "없음"), `배정된 업무 ${jobs.length}건`),
     folded("done", `답장한 업무 ${done.length}건`, list(done, "없음") + basis),

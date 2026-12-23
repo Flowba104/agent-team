@@ -106,3 +106,11 @@
 - **API:** 메시지에 `directives`, `changes`, `ignored`, 스레드와 `pending`에 `work`를 추가했다. 기존 `status`와 `missing`은 그대로다.
 - **테스트:** 5개 명령과 `test_browser.js` 통과. 목록과 패널을 확인했다(`screens/work-*.png`).
 - **미해결:** `agt status`는 바뀐 지시를 계속 `OPEN`으로 보여 준다. 원본 수정이라 diff를 보고한 뒤 정한다.
+
+### Phase 3 (#37)
+
+- **변경:** 카드에 팀장, 기본 역할, 대기 사유를 보인다. 작업 중이고 배정된 업무가 하나일 때만 "현재 업무"로 적는다. 에이전트 패널 맨 위에 역할을 두고 주요 책임은 접어 둔다.
+- **파일:** `modules/agent_team.py`, `views/agent-team.js`, `style.css`, `ROLE_RULES.md`, 테스트 4개 파일
+- **API:** `/api/state`의 에이전트에 `role`, `duties`, `is_lead`, `wait_reason`을 추가했다. 기존 필드는 그대로다.
+- **대기 사유:** 승인 창, 한도 소진, 쉬는 중에 답장을 기다리는 상대만 적는다.
+- **미해결:** 역할 파일에 `기본 역할:` 줄이 없으면 "미확인"이다. 템플릿은 고치지 않았다.

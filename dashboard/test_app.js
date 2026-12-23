@@ -71,7 +71,18 @@ assert.match(parts({ repo_url: "https://github.com/a/b" }).sections.at(-1).html,
 assert.doesNotMatch(parts().head + parts().sections[0].html, /MSG-|<b>/);
 ui.panel = { kind: "agent", id: "code1" };
 const info = parts({ agents: [{ ...agent("code1", "claude"), tail: ["x"], session: "t/code1" }], usage: {} });
-assert.deepStrictEqual(info.sections.filter(s => !s.fold).map(s => s.key), ["jobs"]);
+assert.deepStrictEqual(info.sections.filter(s => !s.fold).map(s => s.key), ["role", "jobs"]);
+assert.match(info.sections[0].html, /미확인[\s\S]*미확인/);
+// 작업 중이고 배정된 업무가 하나일 때만 "현재 업무". 팀장과 역할은 근거가 있을 때만
+const cards = o => { const out = {}; ui.panel = null; global.document = { getElementById: id => out[id] ??= { contains: () => false, classList: { toggle() {} } },
+  body: { classList: { toggle() {} } }, activeElement: null };
+  require("./views/agent-team.js").render({ ...d, projects: [], team: "t", repo: "/r", needs_attn: [], usage: {}, context: {},
+    agents: [{ ...agent("main", "claude"), ...o }] }, { state: "ok" }, "t"); delete global.document; return out.agents.innerHTML; };
+const job = { id: "MSG-0001", subject: "일", work: "미확인" };
+assert.match(cards({ state: "busy", pending: [job], is_lead: true, role: "<i>" }), /agent-lead">팀장[\s\S]*· &lt;i&gt;[\s\S]*현재 업무/);
+for (const o of [{ state: "busy", pending: [job, job] }, { state: "idle", pending: [job] }]) assert.match(cards(o), /배정된 업무/);
+assert.doesNotMatch(cards({ is_lead: null }), /팀장|대기 사유/);
+assert.match(cards({ wait_reason: "승인 대기" }), /역할 미확인[\s\S]*대기 사유<\/small> 승인 대기/);
 assert(info.sections.filter(s => s.fold).every(s => !s.open));
 ui.panel = null;
 

@@ -1,6 +1,7 @@
 """Agent Team discovery, parsing, and live state assembly."""
 
 import functools
+import json
 import os
 import re
 import subprocess
@@ -282,6 +283,34 @@ def repo_url(repo):
     return f"https://github.com/{m.group(1)}" if m else None
 
 
+def role_info(maildir, name):
+    """역할 파일의 `기본 역할:` 줄과 `## 역할 / 목적` 부분. 없으면 None."""
+    text = read(maildir / "roles" / f"{name}.md")
+    role = re.search(r"^기본 역할:[ \t]*(\S.*?)[ \t]*$", text, re.M)
+    duties = re.search(r"^## 역할 / 목적[ \t]*$(.*?)(?=^## |\Z)", text, re.M | re.S)
+    return {"role": role.group(1) if role else None, "duties": (duties.group(1).strip() or None) if duties else None}
+
+
+def lead_name(maildir):
+    """lead.py의 load와 같은 기준 (lead.py가 이 모듈을 import하므로 여기서 부르지 않는다). 모르면 None."""
+    try:
+        data = json.loads((maildir / "lead.json").read_text(encoding="utf-8"))
+        return data["lead"] if isinstance(data["lead"], str) and isinstance(data["term"], int) else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def wait_reason(state, label, delegated):
+    """근거가 있을 때만. agent_state의 "직접 확인 필요"는 승인 창을 알아본 경우뿐이다."""
+    if state == "waiting" and label == "직접 확인 필요":
+        return "승인 대기"
+    if state == "limit":
+        return "한도 소진"
+    if state == "idle" and delegated:
+        return f"{', '.join(dict.fromkeys(n for x in delegated for n in x['to']))}의 답장 대기"
+    return None
+
+
 # ── tmux ─────────────────────────────────────────────────────────────────────
 
 def tmux(*args):
@@ -346,6 +375,7 @@ def snapshot(repo, team, maildir, usage, thread_id=None):
     limits = u.get("limits", {}) if isinstance(u, dict) else {}
 
     handoff = read(maildir / "handoff").split()
+    lead = lead_name(maildir)
     out_agents = []
     for a in agents:
         sess = f"{team}/{a['name']}"
@@ -358,7 +388,8 @@ def snapshot(repo, team, maildir, usage, thread_id=None):
         unanswered = [p for p in pending if p["work"] not in ("진행 중", "막힘")]   # 이미 답한 업무는 처리할 메일이 아니다
         state, label = agent_state(a, act, lines, unanswered, limits, now)
         out_agents.append({
-            **a, "session": sess, "state": state, "label": label,
+            **a, **role_info(maildir, a["name"]), "session": sess, "state": state, "label": label,
+            "is_lead": None if lead is None else a["name"] == lead, "wait_reason": wait_reason(state, label, working_on),
             "last_output": act, "tail": lines, "pending": pending,
             "delegated": working_on,
             "tokens": (u.get("tokens") or {}).get(a["name"]) if isinstance(u, dict) else None,

@@ -187,6 +187,9 @@ async function panel({ page, base, go }) {
   const inbox = path.join(base, "scanned/가짜-팀/.agent-mail/inbox.md");
   const add = (id, from, to, head, body) => fs.appendFileSync(inbox, `## ${id}\nFrom: ${from}\nTo: ${to}\n${head}\nTime: 2026-01-02 09:00\n\n${body}\n\n---\n`);
   await go("#/p/가짜-팀?agent=code1");
+  await box.getByRole("heading", { name: "역할" }).waitFor();
+  await sec("주요 책임").locator("summary").click();
+  await box.getByRole("listitem").filter({ hasText: "지정된 파일만 고친다" }).waitFor();
   await sec("터미널").locator("summary").click();
   add("MSG-0020", "main", "code1", "Subject: 새 업무", "본문");
   await box.getByRole("button", { name: /새 업무/ }).waitFor();   // 3초 갱신이 지나갔다
@@ -303,7 +306,7 @@ async function pages({ page, go, overflow, focused }) {
   for (const shown of ["로그인 화면 정리", "버튼 배치를 한 줄로 바꿉니다", "열린 요청", "끝난 요청", "<b>굵게</b>", "<img src=x onerror=alert(1)>"]) assert(list.includes(shown), shown);
   assert.doesNotMatch(list, /가짜 본문|숨겨야 할 본문|내부 제목|MSG-/);
   assert.strictEqual(await page.locator(".threads img, .threads b, .agents img, .agents b").count(), 0);
-  assert.match(await page.locator("#agents").innerText(), /배정된 업무/);
+  assert.match(await page.locator("#agents").innerText(), /main\s+팀장[\s\S]*역할 미확인[\s\S]*배정된 업무[\s\S]*· 기능 개발/);
   // 카드 아래에서 열린 패널도 화면 안으로 들어온다
   const size = page.viewportSize();
   await page.setViewportSize({ width: 1024, height: 500 });
