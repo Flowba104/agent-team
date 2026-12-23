@@ -46,6 +46,7 @@ PROSE_MASKS = (
     (re.compile(r"(?i)(\bbearer\s+)(?=[\w.~+/=\-]*\d)[\w.~+/=\-]{12,}"), r"\1***"),
     MASKS[2], MASKS[3],
     (re.compile(r"(?i)([\w-]*(?:key|token|secret|passw(?:or)?d|credential)[\w-]*=)(?=[^\s\"'&;,|`]*\d)[^\s\"'&;,|`]{8,}"), r"\1***"),
+    (re.compile(r"(?i)((?:passw(?:or)?d|secret|credential|token|api[ _-]?key|비밀번호)['\"]?\s*:\s*['\"`]?)(?=[^\s'\"`,]*[a-z])(?=[^\s'\"`,]*\d)[^\s'\"`,]{8,}"), r"\1***"),   # 글자와 숫자가 섞인 값만
     *MASKS[6:],
 )
 
@@ -103,12 +104,11 @@ def finished(at, command, failed, output, since=None):
     return out
 
 
-def shell_edits(at, command, paths):
-    """셸 명령이 도는 동안 바뀐 파일들. 다른 에이전트가 같은 때 고친 파일도 섞이므로 명령에 이름이 있는 것만 관측이다."""
-    named = [Path(p).name in command for p in paths]
+def shell_edits(at, paths):
+    """셸 명령이 도는 동안 바뀐 파일들. 다른 에이전트가 같은 때 고친 파일도 섞이므로 모두 추론이다."""
     if len(paths) > 5:
-        return [event(at, "edit", f"파일 {len(paths)}개 수정", None, "observed" if all(named) else "inferred")]
-    return [event(at, "edit", "파일 수정", p, "observed" if n else "inferred") for p, n in zip(paths, named)]
+        return [event(at, "edit", f"파일 {len(paths)}개 수정", None, "inferred")]
+    return [event(at, "edit", "파일 수정", p, "inferred") for p in paths]
 
 
 def when(text):
@@ -186,7 +186,7 @@ class Log:
                     diff = row.get("toolUseResult")
                     diff = diff.get("bashEditDiff") if isinstance(diff, dict) else None
                     if diff:
-                        self.add(*shell_edits(at, given["command"], diff["changedFiles"]))
+                        self.add(*shell_edits(at, diff["changedFiles"]))
                 elif failed:
                     self.add(event(at, "error", "도구가 오류로 끝남", name))
                 elif name in EDIT_TOOLS:
