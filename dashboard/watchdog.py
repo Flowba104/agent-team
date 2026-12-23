@@ -14,7 +14,7 @@ import sys
 import time
 
 import lead
-from core.activity import BUSY_RE, WORK_RE, agent_state, agy_screen, composer
+from core.activity import BUSY_RE, WORK_RE, agent_state, agy_screen, composer, composer_text
 from lead import open_work
 from modules.agent_team import capture, parse_agents, read, resolve, tmux, tmux_sessions
 
@@ -34,13 +34,9 @@ class Tmux:
     def screen(self, session):
         return tmux("capture-pane", "-p", "-e", "-t", f"={session}:") or ""
 
-    def send(self, session, text):
+    def keys(self, session, *keys):
         try:
-            for keys in (["-l", text], ["Enter"]):
-                if subprocess.run(["tmux", "send-keys", "-t", f"={session}:", *keys], timeout=5).returncode:
-                    return False
-                time.sleep(0.15)
-            return True
+            return subprocess.run(["tmux", "send-keys", "-t", f"={session}:", *keys], timeout=5).returncode == 0
         except (OSError, subprocess.TimeoutExpired):
             return False
 
@@ -55,6 +51,18 @@ def account_limits(maildir, now):
                 for cli, info in cache["data"].items()}
     except (ValueError, KeyError, TypeError, AttributeError, IndexError):
         return {}
+
+
+def send(io, session, cli, text, sleep):
+    """글을 넣고, 입력창에 우리 글만 있을 때만 Enter를 누른다. 그사이 사람이 쓴 글을 같이 보내지 않기 위해서다."""
+    if composer(cli, io.screen(session)) != "empty" or not io.keys(session, "-l", text):
+        return False
+    want = "".join(text.split())
+    for _ in range(CONFIRM_TRIES):
+        sleep(0.2)
+        if composer_text(cli, io.screen(session)) == want:
+            return io.keys(session, "Enter")
+    return False
 
 
 def delivered(io, session, cli, sleep):
@@ -76,8 +84,9 @@ class Watchdog:
         self.clock, self.sleep, self.dry_run, self.say = clock, sleep, dry_run, say
         self.path = maildir / "watchdog.json"
         try:
-            self.state = json.loads(read(self.path))["agents"]
-        except (ValueError, KeyError, TypeError):
+            state = json.loads(read(self.path))["agents"]
+            self.state = state if all(isinstance(v, dict) for v in state.values()) else {}
+        except (ValueError, KeyError, TypeError, AttributeError):
             self.state = {}
 
     def save(self):
@@ -185,9 +194,8 @@ class Watchdog:
             return self.note_once(f"none:{old}", f"팀장 {old} {why}. 이어받을 main이 없음 (켜져 있고 5시간 한도가 30% 넘게 남은 쪽)")
         new = min(spares)[1]
         self.say(f"팀장 승계: {old} -> {new} ({why})")
-        if self.dry_run or not lead.swap(self.maildir, current["term"], new, f"{old} {why}", now):
+        if self.dry_run or not lead.swap(self.maildir, current["term"], new, f"{old} {why}", now, moved=old):
             return
-        (self.maildir / "handoff").write_text(f"{old} {new} {lead.MARK}\n", encoding="utf-8")
         self.state["_lead"] = {"until": until}
         listed = [f"- {mid} ({a['name']})" for a in agents for mid, _ in open_work(threads, a["name"], blocked=True)]
         lead.send(self.maildir, lead.NOTICE, new, "팀장 승계",
@@ -268,7 +276,7 @@ class Watchdog:
             mails[mid]["n"] += 0 if lifted else 1
             mails[mid]["at"] = now
         self.save()   # 보내기 전에 적는다. 중간에 죽어도 다시 켰을 때 두 번 보내지 않는다
-        ok = self.io.send(session, text) and delivered(self.io, session, cli, self.sleep)
+        ok = send(self.io, session, cli, text, self.sleep) and delivered(self.io, session, cli, self.sleep)
         self.say(f"{name}: {'알림 전송' if ok else '알림 전달 실패'} ({', '.join(aged)})")
         if not ok:
             for mid in due:

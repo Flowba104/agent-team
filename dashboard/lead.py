@@ -57,8 +57,11 @@ def load(maildir):
         return None
 
 
-def swap(maildir, term, name, reason, now=None):
-    """읽었던 term(없었으면 0)이 그대로일 때만 팀장을 바꾼다. 늦었으면 None."""
+def swap(maildir, term, name, reason, now=None, moved=None):
+    """읽었던 term(없었으면 0)이 그대로일 때만 팀장을 바꾼다. 늦었으면 None.
+
+    handoff도 같은 잠금 안에서 고친다. moved가 있으면 그 에이전트의 알림을 새 팀장에게 돌리고, 없으면 자동 승계가 돌려 둔 것을 푼다.
+    """
     with locked(maildir):
         old = load(maildir)
         if (old["term"] if old else 0) != term:
@@ -68,6 +71,10 @@ def swap(maildir, term, name, reason, now=None):
         tmp = maildir / "lead.json.tmp"
         tmp.write_text(json.dumps(new, ensure_ascii=False), encoding="utf-8")
         tmp.replace(maildir / "lead.json")
+        if moved:
+            (maildir / "handoff").write_text(f"{moved} {name} {MARK}\n", encoding="utf-8")
+        elif (old_handoff := handoff(maildir)) and old_handoff[2]:
+            (maildir / "handoff").unlink()
         return new
 
 
@@ -157,9 +164,6 @@ def main(argv=None):
         old = load(maildir)
         if not swap(maildir, old["term"] if old else 0, args.name, "사용자 지정"):
             sys.exit("그사이 팀장이 바뀌었습니다. 다시 확인하세요.")
-        moved = handoff(maildir)
-        if moved and moved[2]:   # 자동 승계가 돌려 놓은 알림은 사용자가 정하면 푼다
-            (maildir / "handoff").unlink()
         print(f"팀장: {args.name}")
         return
     threads = {t["id"]: t for t in threads_in(maildir)}

@@ -129,33 +129,39 @@ def composer(cli, screen):
 
     모양을 확실히 알아볼 때만 empty다. 흐린 글자는 안내 문구로 보고, 흐리지 않은 안내 문구는 typed가 된다(안 보내는 쪽).
     """
+    text = composer_text(cli, screen)
+    return "unknown" if text is None else "typed" if text else "empty"
+
+
+def composer_text(cli, screen):
+    """입력창에 쓰인 글(공백 제외). 비었으면 "", 입력창을 알아보지 못하면 None."""
     mark = PROMPTS.get(cli)
     rows = styled(screen)
     text = ["".join(c for c, _, _ in row) for row in rows]
     if not mark:
-        return "unknown"
+        return None
     if cli == "codex":   # 가로줄 없이 `›` 줄, 빈 줄, 상태줄 순서다
         at = next((i for i in range(len(text) - 1, -1, -1) if text[i].startswith(mark)), None)
         if at is None or not any("for shortcuts" in x or " · " in x for x in text[at + 1:]):
-            return "unknown"
+            return None
         box = [rows[at]]
         for row, line in zip(rows[at + 1:], text[at + 1:]):
             if not line.strip():
                 break
             box.append(row)
         else:
-            return "unknown"
+            return None
     else:
         rules = [i for i, line in enumerate(text) if RULE_RE.fullmatch(line)]
         if len(rules) < 2:
-            return "unknown"
+            return None
         box = rows[rules[-2] + 1:rules[-1]]
         if not box or not "".join(c for c, _, _ in box[0]).startswith(mark):
-            return "unknown"
+            return None
     box = [box[0][1:], *box[1:]]
     chars = [c for row in box for c in row]
     typed = [(c, inv) for c, dim, inv in chars if not dim and c.strip()]
     # 안내 문구 위의 커서는 첫 글자 하나만 반전된다
     if len(typed) == 1 and typed[0][1] and any(dim and c.strip() for c, dim, _ in chars):
-        return "empty"
-    return "typed" if typed else "empty"
+        return ""
+    return "".join(c for c, _ in typed)

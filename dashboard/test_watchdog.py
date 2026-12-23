@@ -65,10 +65,13 @@ class Fake:
     def capture(self, session):
         return SGR_RE.sub("", self.screens.get(session, "")).split("\n")
 
-    def send(self, session, text):
-        self.sent.append((session, text))
-        if self.works:
-            self.screens[session] = BUSY
+    def keys(self, session, *keys):
+        if keys[0] == "-l":
+            self.text = keys[1]
+            self.screens[session] = claude("❯\xa0" + keys[1][:30] + "\n  " + keys[1][30:])   # 긴 글은 다음 줄로 넘어간다
+        else:
+            self.sent.append((session, self.text))
+            self.screens[session] = BUSY if self.works else EMPTY
         return True
 
 
@@ -171,9 +174,21 @@ def check_states(tmp):
     t.io.works = False
     assert t.at(5) == 1 and t.at(20) == 2 and t.dog.state["code2"]["mails"]["MSG-0001"]["failed"] == 2
     assert t.attn() == []
-    t.io.send = lambda session, text: t.io.screens.__setitem__(session, TYPED) or True   # Enter가 먹히지 않음
+    # 그사이 사람이 쓴 글이 섞이면 Enter를 누르지 않는다
+    pressed = []
+    t.io.keys = lambda session, *keys: pressed.append(keys[0]) or t.io.screens.__setitem__(session, claude("❯\xa0쓰던 글" + keys[-1])) or True
     t.at(65)
-    assert t.dog.state["code2"]["mails"]["MSG-0001"]["failed"] == 3 and "입력창에 남아" in t.attn()[0]
+    assert pressed == ["-l"] and t.dog.state["code2"]["mails"]["MSG-0001"]["failed"] == 3 and "입력창에 남아" in t.attn()[0]
+    # 살핀 뒤 보내기 직전에 쓰기 시작했으면 아무것도 넣지 않는다
+    t.io.screens["t/code2"], pressed[:] = TYPED, []
+    assert not watchdog.send(t.io, "t/code2", "claude", "알림", lambda s: None) and pressed == []
+
+    # 모양이 다른 상태 파일은 처음부터 다시 센다
+    for broken in ('{"agents": []}', '{"agents": {"code2": []}}', "[]", "{"):
+        t = Team(tmp / f"broken{len(broken)}")
+        (t.dir / "watchdog.json").write_text(broken)
+        t.dog = t.start()
+        assert t.at(5) == 1, broken
 
     # dry-run은 보내지도 쓰지도 않는다
     t = Team(tmp / "dry")
