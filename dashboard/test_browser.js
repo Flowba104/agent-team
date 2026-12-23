@@ -25,7 +25,7 @@ async function scenario(browser, name, width, run) {
     const errors = [];
     page.on("pageerror", e => errors.push(e.message));
     const url = `http://127.0.0.1:${port}/`;
-    await run({ page, base, url, dialog: page.locator("dialog"), view: page.locator("#projects-view"),
+    await run({ page, base, url, dialog: page.locator('dialog[aria-labelledby="add-title"]'), view: page.locator("#projects-view"),
       go: hash => page.goto(url + hash),
       saved: () => JSON.parse(fs.readFileSync(path.join(base, "conf/projects.json"), "utf8")),
       fail: (what, on) => on ? fs.writeFileSync(path.join(base, `fail-${what}`), "") : fs.unlinkSync(path.join(base, `fail-${what}`)),
@@ -336,6 +336,128 @@ async function pages({ page, go, overflow, focused }) {
   assert.strictEqual(await focused(), "add-project");
 }
 
+// 설명하기: 요청 → 생성 → 문서. 열기와 새로 고침은 AI를 부르지 않는다
+async function briefing(t) {
+  const { page, base, go, url, fail, overflow } = t;
+  const view = page.locator("#briefing-view"), ask = page.locator('dialog[aria-labelledby="ask-title"]');
+  const calls = () => fs.existsSync(path.join(base, "calls")) ? fs.readFileSync(path.join(base, "calls"), "utf8").trim().split("\n") : [];
+  const sections = view.locator(".sec"), start = () => ask.getByRole("button", { name: "시작" }).click();
+  const width = page.viewportSize().width;
+  const shot = async name => { if (process.env.CAPTURE) await page.screenshot({ path: path.join(process.env.CAPTURE, `${name}-${width}.png`), fullPage: true }); };
+  await go("#/home");
+  await register(t, "가짜-서점");
+  const id = t.saved().projects[0].id;
+
+  // 홈의 기본 대상은 작업 공간 전체다
+  await page.locator(".topbar [data-explain]").click();
+  await ask.locator("[data-ask=provider]:not([disabled])").waitFor();
+  assert.strictEqual(await ask.locator("[data-ask=target]").inputValue(), "workspace");
+  assert.strictEqual(await ask.locator("option[value=codex]").evaluate(x => x.disabled), true);
+  assert.match(await ask.innerText(), /AI를 최대 한 번[\s\S]*/);
+  await shot("briefing-ask");
+  await page.keyboard.press("Escape");
+  assert.strictEqual(await page.evaluate(() => document.activeElement.hasAttribute("data-explain")), true);
+  assert.deepStrictEqual(calls(), []);
+
+  await page.locator(".topbar [data-explain]").click();
+  await start();
+  await view.getByText("설명을 만드는 중").waitFor();
+  await view.getByText("가짜 설명 1번").first().waitFor();
+  assert.match(page.url(), /#\/briefing\/workspace\?type=progress$/);
+  assert.strictEqual(await sections.count(), 2);
+  assert.strictEqual(calls().length, 1);
+
+  // 프로젝트 상세에서는 그 프로젝트가 기본 대상이다
+  await go(`#/projects/${id}`);
+  await page.locator("#projects-view [data-explain]").click();
+  assert.strictEqual(await ask.locator("[data-ask=target]").inputValue(), id);
+  await start();
+  await view.getByText("가짜 설명 2번").first().waitFor();
+  await page.reload();
+  await view.getByText("가짜 설명 2번").first().waitFor();
+  assert.strictEqual(calls().length, 2);
+  assert.strictEqual(await view.locator("img").count(), 0);
+  assert.doesNotMatch(await view.innerText(), /onerror/);
+  assert.match(await view.innerText(), /버린 블록 \d+개/);
+  assert.match(await view.locator(".brief-meta").innerText(), /현재 진행 상황[\s\S]*fake-main/);
+  await view.locator(".dg-svg").first().waitFor();
+  await view.locator(".rb-chart canvas").first().waitFor();
+  assert(await overflow() <= 0, "브리핑 가로 넘침");
+  await shot("briefing-document");
+
+  // 바뀐 것이 없으면 부르지 않는다
+  await page.locator(".topbar [data-explain]").click();
+  await start();
+  await view.getByText("AI를 부르지 않았습니다").waitFor();
+  assert.strictEqual(calls().length, 2);
+
+  // 근거 창: 인용을 표시하고, 닫으면 누른 칩으로 초점이 돌아간다
+  const chip = view.locator(".sec .chip").first();
+  await chip.focus();
+  await page.keyboard.press("Enter");
+  const proof = page.locator("dialog.proof");
+  await proof.locator("mark").first().waitFor();
+  assert.doesNotMatch(await proof.innerText(), /null|undefined/);
+  await shot("briefing-proof");
+  await page.keyboard.press("Escape");
+  assert.strictEqual(await chip.evaluate(x => x === document.activeElement), true);
+
+  // 목차, 접기, 키보드
+  const toc = view.getByRole("navigation", { name: "목차" }).getByRole("button");
+  await toc.nth(1).focus();
+  await page.keyboard.press("Enter");
+  assert.strictEqual(await toc.nth(1).getAttribute("aria-current"), "location");
+  await view.getByRole("button", { name: "모두 접기" }).click();
+  assert.strictEqual(await view.locator(".sec[open]").count(), 0);
+  await page.waitForTimeout(3500);   // 주기 갱신이 접은 섹션을 펴지 않는다
+  assert.strictEqual(await view.locator(".sec[open]").count(), 0);
+  await view.getByRole("button", { name: "모두 펼치기" }).click();
+
+  // 오래된 섹션만 다시 분석한다
+  fs.appendFileSync(path.join(base, "work/가짜-서점/PROGRESS.md"), "장바구니 담기를 새로 확인했습니다.\n");
+  await page.reload();
+  await view.locator(".sec.stale").first().waitFor();
+  assert.strictEqual(await view.locator(".sec.stale").count(), 1);
+  await shot("briefing-stale");
+  await view.getByRole("button", { name: "바뀐 부분만 다시 분석" }).click();
+  await view.getByText("가짜 설명 3번").waitFor();
+  assert.deepStrictEqual(calls().slice(2), ["progress"]);
+
+  // 실패하면 이유를 보이고 이전 내용을 둔다. 전체 재분석은 한 번 더 묻는다
+  page.once("dialog", d => d.dismiss());
+  await view.getByRole("button", { name: "전체 재분석" }).click();
+  assert.strictEqual(calls().length, 3);
+  fail("provider", true);
+  page.once("dialog", d => d.accept());
+  await view.getByRole("button", { name: "전체 재분석" }).click();
+  await view.getByRole("alert").getByText("사용 한도를 넘었습니다").waitFor();
+  await view.getByText("가짜 설명 3번").waitFor();
+  assert.strictEqual(calls().length, 4);
+  await shot("briefing-failed");
+  fail("provider", false);
+
+  // 이전 브리핑과 Markdown
+  await view.getByText(/이전 브리핑 \d+개/).click();
+  await view.locator(".brief-past a").last().click();
+  await view.getByText("이전 브리핑을 보고 있습니다").waitFor();
+  await view.getByText("가짜 설명 2번").first().waitFor();
+  assert.strictEqual(await view.getByRole("button", { name: /분석/ }).count(), 0);
+  const link = await view.getByRole("link", { name: "Markdown 내보내기" }).getAttribute("href");
+  const markdown = await page.request.get(new URL(link, url).href);
+  assert.match(markdown.headers()["content-disposition"], /attachment/);
+  assert.match(await markdown.text(), /## 진행 상황[\s\S]*가짜 설명 2번/);
+  assert(await overflow() <= 0, "이전 브리핑 가로 넘침");
+
+  // 팀 화면 제목 옆 버튼. 등록하지 않은 팀은 작업 공간이 기본이다
+  await go("#/p/가짜-팀");
+  await page.locator(".detail-title [data-explain]").click();
+  assert.strictEqual(await ask.locator("[data-ask=target]").inputValue(), "workspace");
+  await page.keyboard.press("Escape");
+  await go("#/usage");
+  await page.locator("#usage-view").getByText("설명하기로 쓴 호출 · 오늘 4회 · 최근 7일 4회(실패 1회)").waitFor();
+  assert.strictEqual(calls().length, 4);
+}
+
 (async () => {
   const browser = await chromium.launch();
   const results = await Promise.allSettled([
@@ -343,10 +465,11 @@ async function pages({ page, go, overflow, focused }) {
     scenario(browser, "검색", 1024, search), scenario(browser, "읽음과 해결", 1440, seen), scenario(browser, "실패와 복구", 1024, failures),
     ...[1440, 1024, 390].map(width => scenario(browser, "주소와 폭", width, pages)),
     scenario(browser, "상세 패널", 1440, panel), scenario(browser, "상세 패널", 390, panel),
+    ...[1440, 1024, 390].map(width => scenario(browser, "설명하기", width, briefing)),
   ]);
   await browser.close();
   const failed = results.filter(r => r.status === "rejected");
-  for (const r of failed) console.error(r.reason.message);
+  for (const r of failed) console.error(r.reason.message, process.env.STACK ? r.reason.stack : "");
   if (failed.length) process.exit(1);
   console.log("ok");
 })();

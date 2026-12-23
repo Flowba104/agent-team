@@ -3,6 +3,9 @@
 임시 폴더에 fail-save, fail-registry, fail-scan, fail-usage 파일을 만들면 그 동작이 실패한다.
 """
 
+import json
+import os
+import re
 import subprocess
 import sys
 import time
@@ -12,6 +15,8 @@ import core.limits as limits
 import modules.agent_team as agent_team
 import modules.projects as projects
 import server
+from core.provider import ProviderError
+from reports.briefing import Briefing
 
 base = Path(sys.argv[1]).resolve()
 for d in ("work/가짜-서점/안쪽", "work/가짜-날씨", "scanned/가짜-팀/.agent-mail", "made"):
@@ -85,10 +90,65 @@ class NoIssues:
         return {"issues": [], "error": None, "status": "no_repo"}
 
 
+# 설명하기가 읽을 가짜 저장소. 커밋 이름과 주소도 가짜다
+GIT = {**os.environ, "GIT_AUTHOR_NAME": "fake", "GIT_AUTHOR_EMAIL": "fake@example.invalid",
+       "GIT_COMMITTER_NAME": "fake", "GIT_COMMITTER_EMAIL": "fake@example.invalid"}
+shop = base / "work/가짜-서점"
+for name, text in (("README.md", "가짜-서점은 책을 찾아 장바구니에 담는 연습용 가게입니다.\n"),
+                   ("PROGRESS.md", "책 목록과 검색은 구현했고 장바구니는 아직 확인하지 못했습니다.\n"),
+                   ("TODO.md", "다음에는 결제 방식을 정해야 합니다.\n")):
+    (shop / name).write_text(text)
+for argv in (["init", "-q", "-b", "fake-main"], ["add", "-A"], ["commit", "-q", "-m", "가짜 커밋: 책 목록을 만들었습니다"]):
+    subprocess.run(["git", *argv], cwd=shop, env=GIT, check=True)
+
+
+class FakeProvider:
+    """받은 첫 자료를 인용하는 블록을 돌려준다. 부른 횟수와 섹션은 calls 파일에 남긴다."""
+
+    def __init__(self, id, label, installed):
+        self.id, self.label, self.installed = id, label, installed
+
+    def available(self):
+        return self.installed
+
+    def run(self, system, prompt):
+        sections = re.search(r"이번에 쓸 섹션: (.*)", system).group(1).split(", ")
+        with (base / "calls").open("a") as f:
+            f.write(",".join(sections) + "\n")
+        time.sleep(1)   # 진행 표시가 보일 시간
+        if broken("provider"):
+            raise ProviderError("사용 한도를 넘었습니다")
+        found = [(json.loads(r), t) for _, r, t in re.findall(r'<<DATA (\w+) ref=("[^"\n]*")>>\n(.*?)\n<<END \1>>', prompt, re.S)]
+        ref, text = next((r, t) for r, t in found if r.startswith(("file:", "project:", "commit:")))
+        quote = [x.lstrip("+ ").strip() for x in text.splitlines() if len(x.strip()) >= 10][-1][:60]   # diff의 + 표시는 원문이 아니다
+        cite = {"refs": [ref], "evidence": [{"ref": ref, "quote": quote}]}
+        round_ = len((base / "calls").read_text().splitlines())
+        rows = []
+        for section in sections:
+            blocks = [
+                {"type": "summary", "id": "sum", "lead": f"가짜 설명 {round_}번: 책을 찾아 담는 연습용 가게입니다.",
+                 "points": [{"text": "<img src=x onerror=alert(1)> 검색은 구현됐습니다.", **cite},
+                            {"text": "결제는 결정을 기다립니다.", **cite}], **cite},
+                {"type": "task_list", "id": "task", "items": [
+                    {"text": "결제 방식 결정", "status": "blocked", **cite}, {"text": "장바구니 확인", "status": "todo", **cite}]},
+                {"type": "diagram", "id": "flow", "layout": "lr", "caption": "화면에서 저장까지의 흐름",
+                 "nodes": [{"id": "a", "label": "책 목록", **cite}, {"id": "b", "label": "장바구니", **cite}],
+                 "edges": [{"from": "a", "to": "b", "label": "담기", **cite}]},
+                {"type": "bar_chart", "id": "chart", "data_ref": "daily_activity", "caption": "날짜별 커밋"},
+                {"type": "table", "id": "projects", "data_ref": "projects", "caption": "프로젝트 현황"},
+                {"type": "nope", "id": "bad"},
+            ]
+            rows += [json.dumps({"section": section, "block": b}, ensure_ascii=False) for b in blocks]
+        return "\n".join(rows)
+
+
 registry = projects.Registry(base / "conf/projects.json", [base / "scanned"], base / "made")
 registry.save = fail_when("save", registry.save)
 registry.load = fail_when("registry", registry.load)
-srv = server.ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler(
-    {"가짜-팀": (team, "가짜-팀", mail, NoUsage())}, NoIssues(), registry=registry))
+teams = {"가짜-팀": (team, "가짜-팀", mail, NoUsage())}
+briefing = Briefing(base / "knowledge", registry, teams, ttl=0,
+                    providers=[FakeProvider("claude", "Claude Code", True), FakeProvider("codex", "Codex", False)],
+                    issue_reader=lambda repo: {"issues": [], "error": None, "status": "no_repo"})
+srv = server.ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler(teams, NoIssues(), registry=registry, briefing=briefing))
 print(srv.server_port, flush=True)
 srv.serve_forever()
