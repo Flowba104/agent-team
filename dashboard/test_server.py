@@ -979,7 +979,7 @@ with tempfile.TemporaryDirectory() as tmp:
     real = getattr(limit_module, "control_center_usage", None)
     try:
         limit_module.control_center_usage = lambda teams: {"providers": [t[1] for t in teams]}
-        assert call("usage") == (200, {"providers": ["alpha"]})
+        assert call("usage") == (200, {"providers": ["alpha"], "briefing_calls": None})
         limit_module.control_center_usage = lambda teams: 1 / 0
         assert call("usage")[0] == 500 and call("usage")[1]["providers"] == []
     finally:

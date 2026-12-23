@@ -41,6 +41,7 @@ if __package__:
         refresh, resolve, scan_teams, snapshot, tmux, tmux_sessions,
     )
     from .reports.validation import validate_report
+    from .reports.briefing import Briefing
 else:
     from core import limits as limits_module
     from core.limits import BACKOFF, LIMITS, LIMITS_TTL, USAGE_TTL, Limits, Usage, rate_limited, retry_after
@@ -53,6 +54,7 @@ else:
         refresh, resolve, scan_teams, snapshot, tmux, tmux_sessions,
     )
     from reports.validation import validate_report
+    from reports.briefing import Briefing
 
 # ── HTTP ─────────────────────────────────────────────────────────────────────
 
@@ -60,7 +62,7 @@ PAGES = {"/": "index.html", "/index.html": "index.html", "/style.css": "style.cs
          "/app.js": "app.js", "/render.js": "render.js", "/report.js": "report.js",
          "/views/agent-team.js": "views/agent-team.js", "/views/overview.js": "views/overview.js",
          "/views/settings.js": "views/settings.js", "/views/projects.js": "views/projects.js",
-         "/views/usage.js": "views/usage.js"}
+         "/views/usage.js": "views/usage.js", "/views/briefing.js": "views/briefing.js"}
 MAX_BODY = 64 * 1024
 REPORT_MAIL_ID = re.compile(r"^MSG-\d{4,6}$")
 ISSUES = repo_module.IssueCache()
@@ -83,7 +85,7 @@ def static_file(path):
     return f if ok else None
 
 
-def make_handler(live, issue_cache=None, repo_reader=None, issue_status_reader=None, registry=None):
+def make_handler(live, issue_cache=None, repo_reader=None, issue_status_reader=None, registry=None, briefing=None):
     """live: {팀 이름: (repo, team, maildir, usage)}. --scan이면 실행 중에 바뀐다.
     registry가 없으면 등록 API를 끈다. 실제 설정 파일을 쓰는 것은 main()뿐이다."""
     if issue_cache is None:
@@ -96,13 +98,15 @@ def make_handler(live, issue_cache=None, repo_reader=None, issue_status_reader=N
         def log_message(self, *a):
             pass
 
-        def send(self, code, body, ctype):
+        def send(self, code, body, ctype, headers=None):
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Security-Policy", CSP)
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Content-Length", str(len(body)))
+            for key, value in (headers or {}).items():
+                self.send_header(key, value)
             self.end_headers()
             self.wfile.write(body)
 
@@ -139,7 +143,8 @@ def make_handler(live, issue_cache=None, repo_reader=None, issue_status_reader=N
                 return registry.folders(query.get("root", [""])[0], query.get("path", [""])[0])
             raise projects_module.RegistryError(404, "없는 주소입니다.")
 
-        def registry_post(self, raw):
+        def post_body(self, raw):
+            """쓰기 요청의 공통 검사. 통과하면 JSON 객체."""
             self.local_only()
             if self.headers.get("Origin") != f"http://{self.headers.get('Host')}":
                 raise projects_module.RegistryError(403, "같은 주소의 화면에서 보낸 요청만 받습니다.")
@@ -147,21 +152,47 @@ def make_handler(live, issue_cache=None, repo_reader=None, issue_status_reader=N
                 raise projects_module.RegistryError(403, "화면을 새로 고친 뒤 다시 시도하세요.")
             if self.headers.get_content_type() != "application/json" or raw is None:
                 raise projects_module.RegistryError(400, "JSON 요청이 아니거나 너무 큽니다.")
-            action = projects_module.ACTIONS.get(urlsplit(self.path).path.removeprefix("/api/registry/"))
-            if action is None:
-                raise projects_module.RegistryError(404, "없는 동작입니다.")
             try:
                 body = json.loads(raw)
             except ValueError:
                 body = None
             if not isinstance(body, dict):
                 raise projects_module.RegistryError(400, "JSON 객체가 필요합니다.")
+            return body
+
+        def registry_post(self, raw):
+            action = projects_module.ACTIONS.get(urlsplit(self.path).path.removeprefix("/api/registry/"))
+            body = self.post_body(raw)
+            if action is None:
+                raise projects_module.RegistryError(404, "없는 동작입니다.")
             return action(registry, body)
+
+        def briefing_ready(self):
+            self.local_only()
+            if briefing is None:
+                raise projects_module.RegistryError(503, "설명하기를 사용할 수 없습니다.")
+
+        def briefing_post(self, raw):
+            body = self.post_body(raw)
+            self.briefing_ready()
+            return briefing.start(body)
+
+        def briefing_get(self, path, query):
+            self.briefing_ready()
+            if path == "/api/briefing/job":
+                return briefing.job
+            args = [query.get(k, [None])[0] for k in ("project", "type", "report")]
+            if path == "/api/briefing":
+                return briefing.get(*args)
+            if path == "/api/briefing/markdown":
+                return briefing.markdown(*args)
+            raise projects_module.RegistryError(404, "없는 주소입니다.")
 
         def do_POST(self):
             length = self.headers.get("Content-Length", "")
             raw = self.rfile.read(int(length)) if re.fullmatch(r"[0-9]{1,6}", length) and int(length) <= MAX_BODY else None
-            self.registry_call(lambda: self.registry_post(raw))
+            post = self.briefing_post if urlsplit(self.path).path == "/api/briefing" else self.registry_post
+            self.registry_call(lambda: post(raw))
 
         def sample_stream(self, query):
             """보고서 샘플을 SSE로 흘린다 (REPORT_DESIGN 8장의 검수 모드). 검증 없이 그대로 보내고, 렌더러가 막는다."""
@@ -210,12 +241,23 @@ def make_handler(live, issue_cache=None, repo_reader=None, issue_status_reader=N
                 return self.sample_stream(query)
             if path == "/api/registry" or path.startswith("/api/registry/"):
                 return self.registry_call(lambda: self.registry_get(path, query, teams))
+            if path == "/api/briefing/markdown":
+                try:
+                    body = self.briefing_get(path, query).encode("utf-8", "replace")
+                except projects_module.RegistryError as e:
+                    return self.send_json(e.status, {"error": str(e)})
+                except OSError as e:
+                    return self.send_json(500, {"error": f"파일을 읽지 못했습니다: {type(e).__name__}"})
+                return self.send(200, body, "text/markdown; charset=utf-8",
+                                 {"Content-Disposition": f'attachment; filename="briefing-{query["type"][0]}.md"'})
+            if path == "/api/briefing" or path.startswith("/api/briefing/"):
+                return self.registry_call(lambda: self.briefing_get(path, query))
             if path == "/api/usage":
                 try:
                     data = limits_module.control_center_usage(list(teams.values()))
                 except Exception as e:
                     return self.send_json(500, {"providers": [], "error": f"사용량을 읽지 못했습니다: {type(e).__name__}"})
-                return self.send_json(200, data)
+                return self.send_json(200, {**data, "briefing_calls": briefing and briefing.calls()})
             if path == "/api/projects":
                 with ThreadPoolExecutor(8) as pool:   # 한도 조회가 느린 팀이 있어도 시간이 더해지지 않게
                     self.send_json(200, {"now": time.time(), "projects": list(pool.map(project, teams.values()))})
@@ -344,7 +386,9 @@ def main():
     found = load_teams(args.repo, args.team) if args.repo or not folders else {}
     # --scan과 같이 이 저장소의 usage.py를 쓴다. 팀 폴더의 옛 사본은 모르는 사용률을 0%로 채운다
     teams = {name: (*t, Usage(*t, HERE.parent / "scripts" / "agent-team")) for name, t in found.items()}
-    srv = ThreadingHTTPServer((args.host, args.port), make_handler(teams, registry=projects_module.Registry(scan_folders=folders)))
+    registry = projects_module.Registry(scan_folders=folders)
+    briefing = Briefing(registry.path.parent / "knowledge", registry, teams)
+    srv = ThreadingHTTPServer((args.host, args.port), make_handler(teams, registry=registry, briefing=briefing))
     for _, team, maildir, _ in teams.values():
         print(f"팀 {team} ({maildir})")
     if folders:
