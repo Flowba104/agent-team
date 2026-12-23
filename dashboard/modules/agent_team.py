@@ -255,6 +255,65 @@ def build_threads(msgs, agents=()):
     return threads
 
 
+UNFINISHED = ("진행 중", "막힘")
+
+
+def status_of(message):
+    """답장의 `업무:` 줄. 없으면 None."""
+    return next((v for k, v in reversed(message.get("directives", [])) if k == "업무"), None)
+
+
+def short_title(thread):
+    return mask(thread["display_title"] or thread["subject"], prose=True) or "(제목 없음)"
+
+
+def blocked_work(threads):
+    """업무 상태가 막힘인 스레드. reply는 가장 최근에 막혔다고 적은 답장이라, 새 답장이 오면 화면이 다시 안 읽음으로 본다."""
+    out = []
+    for t in threads:
+        if t["work"]["state"] != "막힘":
+            continue
+        said = [r for r in t["replies"] if r["from"] in t["to"] and status_of(r) == "막힘"]
+        if said:
+            last = max(said, key=lambda r: int(r["id"][4:]))
+            out.append({"thread": t["id"], "id": t["id"], "reply": last["id"], "title": short_title(t),
+                        "owner": last["from"], "time": last["time"]})
+    return out
+
+
+def duplicate_work(threads):
+    """`이슈: #n` 줄이 같은 지시가 둘 이상 끝나지 않은 경우. 제목이나 본문의 #번호로는 짐작하지 않는다."""
+    found = {}
+    for t in threads:
+        state = t["work"]["state"]
+        if state != "완료" and (waiting(t) or state in UNFINISHED):
+            numbers = [n for k, v in t.get("directives", []) if k == "이슈" for n in re.findall(r"#(\d{1,5})(?!\w)", v)]
+            for n in dict.fromkeys(map(int, numbers)):
+                found.setdefault(n, []).append(t)
+    return [(n, ts) for n, ts in sorted(found.items()) if len(ts) > 1]
+
+
+def task_at(threads, name, at):
+    """그 시각에 name에게 배정돼 있던 업무가 하나뿐이면 그 스레드, 아니면 None.
+
+    메일 시각은 분 단위라 답장이나 취소는 그 분이 지난 뒤부터 끝난 것으로 본다.
+    """
+    by_reply = {r["id"]: r for t in threads for r in t["replies"]}
+    found = []
+    for t in threads:
+        if name not in t["to"] or t["work"]["state"] == "안내" or t["ts"] is None or t["ts"] > at:
+            continue
+        changed = by_reply.get(t["work"]["by"]) or next((x for x in threads if x["id"] == t["work"]["by"]), None)
+        if changed and changed["ts"] is not None and changed["ts"] + 60 <= at:
+            continue
+        mine = [r for r in t["replies"] if r["from"] == name and r["ts"] is not None and r["ts"] + 60 <= at]
+        said = [status_of(r) for r in mine if status_of(r)]
+        if said[-1] == "완료" if said else any(r["reply_to"] == t["id"] for r in mine):
+            continue
+        found.append(t)
+    return found[0] if len(found) == 1 else None
+
+
 def parse_agents(text):
     agents = []
     for line in text.splitlines():
@@ -431,6 +490,21 @@ def snapshot(repo, team, maildir, usage, thread_id=None, with_activity=False):
             "tokens": (u.get("tokens") or {}).get(a["name"]) if isinstance(u, dict) else None,
             **({"activity": activity(repo, maildir, usage, a, state, label, act, msgs, sess)} if with_activity else {}),
         })
+        if with_activity:   # 업무를 하나로 정할 수 있는 활동에만 붙인다. 추정이다
+            events = []
+            for e in out_agents[-1]["activity"]["events"]:   # 원본은 세션 기록의 캐시라 복사해서 붙인다
+                task = task_at(threads, a["name"], e["at"])
+                if task:
+                    e = {**e, "related": {"id": task["id"], "title": short_title(task)}}
+                    if task not in shown:
+                        shown.append(task)
+                events.append(e)
+            out_agents[-1]["activity"] = {**out_agents[-1]["activity"], "events": events}
+
+    duplicates = []
+    for number, same in duplicate_work(threads):
+        shown.extend(t for t in same if t not in shown)
+        duplicates.append({"issue": number, "threads": [{"id": t["id"], "title": short_title(t)} for t in same]})
 
     for t in shown:   # 다 쓴 뒤 내보내기 직전에
         for m in (t, *t["replies"]):
@@ -440,6 +514,7 @@ def snapshot(repo, team, maildir, usage, thread_id=None, with_activity=False):
         "tmux_ok": tmux("-V") is not None,
         "agents": out_agents,
         "threads": shown,
+        "duplicates": duplicates,
         "thread_counts": {"open": sum(map(waiting, threads)), "total": len(threads)},
         "context": parse_context(mask(read(maildir / "context.md"), prose=True)),
         "relay": [mask(line, prose=True) for line in relay_text.splitlines()[-60:]],
@@ -454,7 +529,7 @@ def overview(team_info):
     repo, team, maildir = team_info[:3]
     # read()는 못 읽은 파일을 빈 글로 바꾼다. 그대로 두면 읽지 못한 팀이 "확인할 항목 없음"으로 보인다
     if not maildir.is_dir() or any((maildir / f).exists() and not os.access(maildir / f, os.R_OK) for f in ("inbox.md", "NEEDS_ATTN")):
-        return {"team": team, "repo": str(repo), "error": "메일함을 읽지 못했습니다", "attention": [], "threads": [], "agents": []}
+        return {"team": team, "repo": str(repo), "error": "메일함을 읽지 못했습니다", "attention": [], "blocked": [], "threads": [], "agents": []}
     msgs = parse_inbox(read(maildir / "inbox.md"))
     agents = parse_agents(read(maildir / "agents.conf"))
     threads = build_threads(msgs, [a["name"] for a in agents])
@@ -484,7 +559,8 @@ def overview(team_info):
         if state != "waiting" or label != "직접 확인 필요":
             continue
         human.append({"name": a["name"], "cli": a["cli"], "label": label})
-    return {"team": team, "repo": str(repo), "attention": attention, "threads": open_threads, "agents": human}
+    return {"team": team, "repo": str(repo), "attention": attention, "blocked": blocked_work(threads),
+            "threads": open_threads, "agents": human}
 
 
 def report_snapshot(team_info, repo_sources=None, now=None):

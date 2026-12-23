@@ -175,4 +175,24 @@ const old = require("./views/agent-team.js").limitHTML({ cli: "claude", agents: 
 assert.match(old, /5시간 확인 불가 <small>초기화 지남 · 지난 값 100%/);
 assert.doesNotMatch(old, /한도 소진|width:100%/);
 assert.match(old, /7일 <span class="bar"[\s\S]*20%/);
+// 막힘은 같은 스레드의 알림과 한 행이고, 새 막힘 답장이 오면 버전이 바뀐다
+const stuck = reply => ({ team: "t", thread: "MSG-0001", id: "MSG-0001", reply, title: "막힌 일", owner: "code1", time: "2026-01-02 09:00" });
+const blockedRows = Overview.attentionRows({ blocked: [stuck("MSG-0002")] });
+assert.deepStrictEqual(blockedRows.map(x => [x.type, x.title, x.who]), [["업무 막힘", "막힌 일", "code1"]]);
+assert.notStrictEqual(blockedRows[0].version, Overview.attentionRows({ blocked: [stuck("MSG-0003")] })[0].version);
+const merged = Overview.attentionRows({ blocked: [stuck("MSG-0002")], threads: [{ team: "t", id: "MSG-0001", subject: "일" }],
+  attention: [{ team: "t", id: "MSG-0001", thread: "MSG-0001", text: "MSG-0001: depth=4" }] });
+assert.deepStrictEqual(merged.map(x => x.type), ["업무 막힘"]);
+
+// 답하기 버튼은 보낼 수 있을 때만, 검색은 보낸이·받는이·제목·요약에서만, 겹친 업무는 알림 한 줄
+const asked = mail("MSG-0009", "main", ["code1"], { display_title: "장바구니", body: "본문낱말" });
+const base = { ...d, context: {}, threads: [asked], agents: [agent("main", "claude"), agent("code1", "claude")] };
+ui.panel = { kind: "thread", id: "MSG-0009" };
+assert.match(panelParts({ ...base, can_message: true }).head, /data-act="message" data-id="code1">code1에게 메시지 보내기/);
+assert.doesNotMatch(panelParts(base).head, /data-act="message"/);
+const searched = q => { ui.query = q; const html = VIEWS.mail[1](base); ui.query = ""; return html; };
+for (const q of ["장바구", "CODE1", "main"]) assert.match(searched(q), /class="thread/);
+assert.match(searched("본문낱말"), /검색 결과가 없습니다[\s\S]*clear-search/);
+assert.match(require("./views/agent-team.js").alertsHTML({ ...base, needs_attn: [], tmux_ok: true,
+  duplicates: [{ issue: 7, threads: [{ id: "MSG-0001", title: "<b>" }, { id: "MSG-0002", title: "둘" }] }] }), /이슈 #7 업무 2개[\s\S]*data-id="MSG-0001">&lt;b&gt;/);
 console.log("ok");

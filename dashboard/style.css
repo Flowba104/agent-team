@@ -227,6 +227,8 @@ button.stat > b { font-size: 20px; line-height: 1.3; }
 .tabs button:hover, .filters button:hover { color: var(--text); }
 .tabs button.on { color: var(--text); border-bottom-color: var(--primary); }
 .filters button.on { background: var(--primary); color: var(--background); font-weight: 600; }
+.mail-search { margin-bottom: 8px; }
+.mail-search input { width: 100%; min-height: 40px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; font-size: 13px; }
 .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; margin-bottom: 10px; }
 .filters small { margin-left: auto; font-size: 12px; }
 

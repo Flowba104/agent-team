@@ -332,6 +332,8 @@ function navigate(event) {
   projectData = null;
   ui.view = route.view;
   ui.filter = "all";
+  ui.query = "";
+  if (typeof document !== "undefined" && $("mail-query")) $("mail-query").value = "";
   ui.panel = route.thread ? { kind: "thread", id: route.thread } : route.agent ? { kind: "agent", id: route.agent } : null;
   $("search-input").value = "";
   $("search-results").hidden = true;
@@ -407,6 +409,8 @@ const ACTIONS = {
     ui.view = id;
   },
   filter: id => { ui.view = "mail"; ui.filter = id; },
+  "clear-search": () => { ui.query = $("mail-query").value = ""; $("mail-query").focus(); },
+  message: id => { ui.panel = { kind: "agent", id }; ui.compose = true; },
   jump: id => {
     const thread = target(projectData, id);
     ui.view = "mail";
@@ -470,6 +474,7 @@ if (typeof module !== "undefined") {
     if (registryData?.projects) return open();
     getJSON("/api/registry").catch(() => null).then(data => { if (data?.projects) registryData = data; open(); });
   });
+  $("mail-query").addEventListener("input", e => { ui.query = e.target.value; render(); });
   $("add-project").addEventListener("click", e => globalThis.ProjectsView?.openAdd(e.currentTarget));
   $("search-input").addEventListener("input", renderSearch);
   $("search").addEventListener("keydown", e => {

@@ -1140,4 +1140,39 @@ def registered_teams():
 
 registered_teams()
 
+
+# ── 막힌 업무, 겹친 이슈, 활동의 관련 업무 ──────────────────────────────────
+def team_extras():
+    def mail(i, sender, to, head, at, reply=None):
+        return (f"## MSG-{i:04d}\nFrom: {sender}\nTo: {to}\n" + (f"Reply-To: MSG-{reply:04d}\n" if reply else "")
+                + f"Subject: s{i}\nTime: 2026-01-02 {at}\n\n{head}\n\n본문 #99\n\n---\n")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        box = Path(tmp) / ".agent-mail"
+        box.mkdir()
+        (box / "agents.conf").write_text("main:claude:o\ncode1:claude:s\n")
+        first = (mail(1, "main", "code1", "이슈: #7", "08:00") + mail(2, "code1", "main", "업무: 막힘", "09:00", 1)
+                 + mail(3, "main", "code1", "이슈: #7", "09:30") + mail(4, "main", "code1, main", "이슈: #8", "09:40")
+                 + mail(5, "main", "code1", "제목: #7 이야기", "09:50"))
+        (box / "inbox.md").write_text(first)
+        team = (Path(tmp), "t", box)
+        card = agent_team.overview(team)
+        assert [(x["thread"], x["reply"], x["owner"]) for x in card["blocked"]] == [("MSG-0001", "MSG-0002", "code1")]
+        msgs = agent_team.parse_inbox(first)
+        for m in msgs:
+            m["ts"] = agent_team.epoch(m["time"])
+        threads = agent_team.build_threads(msgs)
+        # #8은 한 메일을 둘이 받았을 뿐이고, 제목과 본문의 #번호는 세지 않는다
+        assert [(n, sorted(t["id"] for t in ts)) for n, ts in agent_team.duplicate_work(threads)] == [(7, ["MSG-0001", "MSG-0003"])]
+        at = lambda clock: (agent_team.task_at(threads, "code1", agent_team.epoch(f"2026-01-02 {clock}")) or {}).get("id")
+        assert [at("07:00"), at("08:30"), at("09:00"), at("09:35")] == [None, "MSG-0001", "MSG-0001", None]
+        # 끝난 업무는 겹침과 막힘에서 빠진다
+        (box / "inbox.md").write_text(first + mail(6, "code1", "main", "업무: 완료", "10:00", 1))
+        assert agent_team.overview(team)["blocked"] == []
+        done = agent_team.build_threads(agent_team.parse_inbox((box / "inbox.md").read_text()))
+        assert agent_team.duplicate_work(done) == []
+
+
+team_extras()
+
 print("ok")

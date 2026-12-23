@@ -185,7 +185,7 @@ def project_info(found, teams, briefing, issue_cache, issues_read):
     reports = briefing.reports(found["id"]) if briefing else []
     last = max(activity, default=None)
     data = {key: [{**item, "team": c["team"], "repo": c["repo"]} for c in cards for item in c[key]]
-            for key in ("attention", "threads", "agents")}
+            for key in ("attention", "blocked", "threads", "agents")}
     return {"id": found["id"], "exists": exists, "modules": modules, "teams": [t[1] for t in mine],
             "last_activity": last and {"time": last[0], "source": last[1]},
             "briefing": reports[0] if reports else None, "git": git, "issues": issues,
@@ -468,17 +468,17 @@ def make_handler(live, issue_cache=None, repo_reader=None, issue_status_reader=N
 
                 def local(team):
                     if str(Path(team[0]).resolve()) in muted:   # 끈 모듈은 읽지 않고, 팀 이름만 남긴다
-                        return {"team": team[1], "repo": str(team[0]), "attention": [], "threads": [], "agents": []}
+                        return {"team": team[1], "repo": str(team[0]), "attention": [], "blocked": [], "threads": [], "agents": []}
                     try:
                         return overview(team)
                     except Exception as e:
                         return {"team": team[1], "repo": str(team[0]), "error": repr(e),
-                                "attention": [], "threads": [], "agents": []}
+                                "attention": [], "blocked": [], "threads": [], "agents": []}
                 with ThreadPoolExecutor(max_workers=max(1, min(8, len(teams)))) as pool:
                     cards = list(pool.map(local, teams.values()))
                 data = {"now": time.time(), "teams": cards,
                         "scan_errors": projects_module.unreadable(registry.scan_folders) if registry else []}
-                for key in ("attention", "threads", "agents"):
+                for key in ("attention", "blocked", "threads", "agents"):
                     data[key] = [{**item, "team": card["team"], "repo": card["repo"]}
                                  for card in cards for item in card[key]]
                 self.send_json(200, data)

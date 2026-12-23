@@ -10,7 +10,7 @@ const projectColor = name => COLORS[[...name].reduce((h, c) => (h * 31 + c.codeP
 const symbol = name => `<span class="symbol p-${projectColor(name)}" aria-hidden="true">${esc([...name][0])}</span>`;
 
 // panel: null | {kind: "thread"|"agent", id}
-const ui = { view: "mail", filter: "all", panel: null, folded: false };
+const ui = { view: "mail", filter: "all", query: "", panel: null, folded: false, compose: false };
 
 // ── 값 다듬기 ────────────────────────────────────────────────────────────────
 
@@ -164,6 +164,8 @@ function alertsHTML(d) {
     const raw = l.replace(/^MSG-\d+:\s*/, ""), say = reasonText(raw);
     out.push(`<div class="alert">${icon("info")} 직접 확인 필요: ${esc(say)}${say === raw ? "" : ` <small>${esc(raw)}</small>`}</div>`);
   }
+  for (const x of d.duplicates || []) out.push(`<div class="alert">${icon("info")} 이슈 #${esc(x.issue)} 업무 ${x.threads.length}개가 함께 열려 있습니다: ${x.threads.map(t =>
+    `<button class="link" data-act="thread" data-id="${esc(t.id)}">${esc(t.title)}</button>`).join(", ")}</div>`);
   return out.join("");
 }
 
@@ -203,15 +205,21 @@ function threadRow(d, t) {
     <span class="facts">${why.map(r => `<span class="state b-${f[0]}">${icon("info")}${esc(r)}</span>`).join("")}</span>` : ""}</button>`;
 }
 
+// 표시 중인 스레드의 보낸이, 받는이, 제목, 요약에서만 찾는다
+const found = (t, q) => messages(t).some(m => [m.from, ...m.to, m.subject, m.display_title, m.display_summary]
+  .some(v => String(v ?? "").toLowerCase().includes(q)));
+
 function mailHTML(d) {
-  const list = [...d.threads].sort((a, b) => rank(a) - rank(b));
+  const q = ui.query.trim().toLowerCase();
+  const list = [...d.threads].sort((a, b) => rank(a) - rank(b)).filter(t => !q || found(t, q));
   const has = k => list.filter(t => k === "all" || flags(t).includes(k));
   const rows = has(ui.filter);
   const total = d.thread_counts.total;
   return `<div class="filters">${[["all", "전체"], ...Object.entries(FLAG)].map(([k, n]) =>
       `<button class="${ui.filter === k ? "on" : ""}" aria-pressed="${ui.filter === k}" data-act="filter" data-id="${k}">${n} ${has(k).length}</button>`).join("")}
-      ${total > list.length ? `<small>전체 ${total}개 중 ${list.length}개 표시</small>` : ""}</div>
+      ${total > d.threads.length ? `<small>전체 ${total}개 중 ${d.threads.length}개 표시</small>` : ""}</div>
     ${rows.length ? `<div class="threads">${rows.map(t => threadRow(d, t)).join("")}</div>`
+      : q ? '<div class="empty">검색 결과가 없습니다. <button class="ui-action" data-act="clear-search">지우기</button></div>'
       : `<div class="empty">${total ? "해당하는 스레드가 없습니다." : "아직 주고받은 메일이 없습니다."}</div>`}`;
 }
 
@@ -300,10 +308,14 @@ function rejected(ms) {
 }
 
 // 저장소 주소(d.repo_url)를 알 때만 이슈를 링크로 건다
-function details(d, ms) {
+function issueLinks(d, ms) {
   const found = ms.flatMap(m => [...`${m.display_title || ""} ${m.subject} ${m.body}`.matchAll(/(?<![\w&#/])#(\d{1,5})(?!\w)/g)].map(x => +x[1]));
-  const issues = [...new Set(found)].sort((a, b) => a - b).map(n => d.repo_url
+  return [...new Set(found)].sort((a, b) => a - b).map(n => d.repo_url
     ? `<a href="${esc(d.repo_url)}/issues/${n}" target="_blank" rel="noopener noreferrer">#${n}</a>` : `#${n}`);
+}
+
+function details(d, ms) {
+  const issues = issueLinks(d, ms);
   return folded("details", "세부 정보", `<span class="facts-list">${issues.length ? `<span>관련 이슈</span><span>${issues.join(", ")}</span>` : ""}
     <span>메시지 ID</span><span>${ms.map(m => esc(m.id)).join(", ")}</span></span>`);
 }
@@ -316,10 +328,18 @@ function links(d, t) {
   return out.length ? `<p class="links">${out.join("")}</p>` : "";
 }
 
+// 답할 상대는 이 스레드에서 업무를 받은 팀 에이전트. 받은 쪽이 팀에 없으면 보낸 에이전트다
+function replyButtons(d, t) {
+  if (!d.can_message) return "";
+  const inTeam = names => names.filter(n => d.agents.some(a => a.name === n));
+  const to = inTeam(t.to).length ? inTeam(t.to) : inTeam([t.from]);
+  return to.length ? `<p class="row-actions">${to.map(n => `<button class="ui-action" data-act="message" data-id="${esc(n)}">${esc(n)}에게 메시지 보내기</button>`).join("")}</p>` : "";
+}
+
 function threadParts(d, t) {
   const ms = messages(t), latest = ms.reduce((a, b) => num(b) > num(a) ? b : a);
   return { head: `${headLine(title(t))}<div class="line meta">${ms.length > 1 ? "" : `<span class="route">${route(t)}</span><small>${esc(t.time)}</small>`}${badges(t)}<span class="${workClass(t)}">업무 상태: ${esc(t.work?.state || "미확인")}</span>${t.missing.length ? `<small>${esc(t.missing.join(", "))}의 답장 ${dropped(t) ? "없음" : "대기"}</small>` : ""}</div>
-      ${links(d, t)}
+      ${links(d, t)}${replyButtons(d, t)}
       ${t.display_summary ? `<p class="gist">${esc(t.display_summary)}</p>` : ""}`,
     sections: [...ms.map(m => msgSection(m, m === latest || problems(m).length > 0, { alone: ms.length === 1, head: m === t })), ...rejected(ms), details(d, ms)], flagged: true };
 }
@@ -333,7 +353,8 @@ function activitySections(d, a) {
   const rows = x.events.map(e => {
     const bad = e.type === "error" || e.title === "테스트 실패";
     const inside = `<span${bad ? ' class="b-attn"' : ""}>${esc(e.title)}${e.count > 1 ? ` ${e.count}번` : ""}</span><small>${esc(dayClock(e.at, d.now))} · ${RESULT[e.type]}${e.basis === "inferred" ? " · 추정" : ""}</small>${e.detail ? `<small class="${e.message ? "" : "mono"}">${esc(e.detail)}</small>` : ""}`;
-    return e.message ? `<button class="item" data-act="thread" data-id="${esc(threadOf(d, e.message))}">${inside}</button>` : `<div class="item">${inside}</div>`;
+    const task = e.related ? `<button class="link" data-act="thread" data-id="${esc(e.related.id)}">관련 업무(추정): ${esc(e.related.title)}</button>` : "";
+    return (e.message ? `<button class="item" data-act="thread" data-id="${esc(threadOf(d, e.message))}">${inside}</button>` : `<div class="item">${inside}</div>`) + task;
   });
   const note = x.log ? "" : `<p><small>이 에이전트의 세션 기록을 찾지 못했습니다. 명령과 파일 수정은 확인 불가입니다.</small></p>`;
   return [fixed("now", `<span class="facts-list">${facts.map(([k, v]) => `<span>${k}</span><span>${esc(v)}</span>`).join("")}</span>`, "지금 활동"),
@@ -367,6 +388,7 @@ function agentParts(d, a) {
   const role = [["기본 역할", a.role || "미확인"], ["팀장", a.is_lead == null ? "미확인" : a.is_lead ? "예" : "아니오"],
     ...(a.wait_reason ? [["대기 사유", a.wait_reason]] : [])];
 
+  const issues = issueLinks(d, mine.map(x => x.m));
   return { head: headLine(a.name, `<span class="state s-${a.state}"><i class="dot"></i>${esc(a.label)}</span>`), sections: [
     fixed("role", `<span class="facts-list">${role.map(([k, v]) => `<span>${k}</span><span>${esc(v)}</span>`).join("")}</span>`, "역할"),
     folded("duties", "주요 책임", a.duties ? `<div class="msg-body">${esc(a.duties)}</div>` : nothing("미확인"), { body: a.duties }),
@@ -375,6 +397,7 @@ function agentParts(d, a) {
     ...activitySections(d, a),
     folded("done", `답장한 업무 ${done.length}건`, list(done, "없음") + basis),
     folded("waits", `기다리는 대상 ${asked.length}건`, list(asked, "없음")),
+    folded("issues", "관련 이슈", (issues.length ? `<p>${issues.join(", ")}</p>` : nothing("없음")) + basis),
     folded("peers", "협업 상대", (Object.keys(peers).length
       ? `<span class="facts-list">${Object.entries(peers).map(([k, n]) => `<span>${esc(k)}</span><span>메일 ${n}통</span>`).join("")}</span>` : nothing("없음")) + basis),
     folded("recent", "최근 메시지", list(mine.slice(0, 5).map(({ m, t }) => row(t.id, title(m.subject || m.display_title ? m : t), `${route(m)} · ${esc(shortTime(m.time, d.now))}`)), "없음") + basis),
@@ -535,6 +558,7 @@ function renderCompose(d, team) {
   const c = composer(team, a.name);
   if (foot.firstChild !== c.form) foot.replaceChildren(c.form);
   c.allow(!!d.can_message);
+  if (ui.compose) { ui.compose = false; c.area.focus(); }
 }
 
 let panelKey = null;
@@ -592,6 +616,7 @@ function render(last, conn, team) {
   put("alerts", alertsHTML(d));
   put("agents", d.agents.map(a => agentHTML(d, a)).join(""));
   put("tabs", tabsHTML());
+  $("mail-search").hidden = ui.view !== "mail";   // 입력창은 다시 그리지 않는다. 글자, 커서, 한글 조합이 남는다
   const report = ui.view === "report";
   $("view").hidden = report;
   $("report").hidden = !report;

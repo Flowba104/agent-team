@@ -612,6 +612,53 @@ async function remote({ page, base, url, overflow }) {
   async function go(query) { await page.evaluate(h => { location.hash = h; }, hash.replace("?agent=main", query)); }
 }
 
+// 막힌 업무 → 스레드 → 답할 곳, 메일 검색, 겹친 업무, 관련 이슈와 관련 업무
+async function extras({ page, base, url, overflow }) {
+  const width = page.viewportSize().width, box = path.join(base, "scanned/가짜-팀/.agent-mail");
+  const shot = async name => {
+    assert(await overflow() <= 0, `${name} 가로 넘침`);
+    if (process.env.CAPTURE) await page.screenshot({ path: path.join(process.env.CAPTURE, `${name}-${width}.png`) });
+  };
+  const mail = (id, from, to, head, at, reply = "") => `## ${id}\nFrom: ${from}\nTo: ${to}\n${reply}Subject: ${id}\nTime: 2026-01-02 ${at}\n\n${head}\n\n가짜 본문\n\n---\n`;
+  fs.writeFileSync(path.join(box, "inbox.md"), mail("MSG-0001", "main", "code1", "제목: 검색 만들기\n이슈: #7", "08:00")
+    + mail("MSG-0002", "code1", "main", "업무: 막힘", "09:00", "Reply-To: MSG-0001\n")
+    + mail("MSG-0003", "main", "code1", "제목: 결제 다시 맡김\n이슈: #7", "09:30"));
+  fs.writeFileSync(path.join(box, "NEEDS_ATTN"), "");
+  await page.goto(url);
+  await page.fill("#token", fs.readFileSync(path.join(base, "conf/access-token"), "utf8").trim());
+  await page.keyboard.press("Enter");
+  const row = page.locator("#home-attention .request-row").filter({ hasText: "업무 막힘" });
+  await row.getByText("검색 만들기").waitFor();
+  await shot("blocked-home");
+
+  await row.getByRole("link").click();
+  const panel = page.locator("#panel"), reply = panel.getByRole("button", { name: "code1에게 메시지 보내기" });
+  await reply.waitFor();
+  await page.locator("#alerts").getByText("이슈 #7 업무 2개가 함께 열려 있습니다").waitFor();
+  await shot("thread-reply");
+  await reply.click();
+  await panel.getByRole("heading", { name: "code1" }).waitFor();
+  await page.waitForFunction(() => document.activeElement.matches(".compose textarea"));
+  await panel.locator("summary", { hasText: "관련 이슈" }).click();
+  await panel.getByText("#7", { exact: true }).waitFor();
+  await panel.getByRole("button", { name: "관련 업무(추정): 검색 만들기" }).first().waitFor();
+  await panel.getByRole("button", { name: "상세 패널 닫기" }).click();
+
+  const search = page.getByRole("searchbox", { name: "메일 검색" }), threads = page.locator("#view .thread");
+  await search.click();
+  await page.keyboard.type("결제");
+  assert.strictEqual(await threads.count(), 1);
+  await search.evaluate(x => { x.setSelectionRange(1, 1); window.kept = x; });
+  fs.appendFileSync(path.join(box, "inbox.md"), mail("MSG-0004", "main", "code1", "제목: 결제 확인", "10:00"));
+  await page.waitForFunction(() => document.querySelectorAll("#view .thread").length === 2);   // 3초 갱신
+  assert.deepStrictEqual(await search.evaluate(x => [x === window.kept, x === document.activeElement, x.selectionStart, x.value]), [true, true, 1, "결제"]);
+  await shot("search");
+  await search.fill("없는 낱말");
+  await page.getByText("검색 결과가 없습니다").waitFor();
+  await page.locator("#view").getByRole("button", { name: "지우기" }).click();
+  assert.deepStrictEqual([await search.inputValue(), await threads.count()], ["", 3]);
+}
+
 // 처음 켠 상태: 빈 화면마다 이유와 다음 행동이 있고, 등록하면 팀이 연결된다
 async function empty(t) {
   const { page, base, go, view, dialog, overflow } = t, width = page.viewportSize().width;
@@ -664,6 +711,7 @@ async function empty(t) {
     ...[1440, 1024, 390].map(width => scenario(browser, "원격 접속", width, remote, "remote")),
     ...[1440, 390].map(width => scenario(browser, "프로젝트 상세", width, detail)),
     ...[1440, 390].map(width => scenario(browser, "빈 화면", width, empty, "empty")),
+    ...[1440, 390].map(width => scenario(browser, "팀 보강", width, extras, "remote")),
   ]);
   await browser.close();
   const failed = results.filter(r => r.status === "rejected");
