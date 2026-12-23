@@ -11,11 +11,14 @@ const Report = (() => {
   const arr = v => Array.isArray(v) ? v : [];
   const str = (v, n) => (typeof v === "string" ? v : typeof v === "number" ? String(v) : "").slice(0, n);
   const pick = (v, ok, dflt) => ok.includes(v) ? v : dflt;
+  // 브리핑(ctx.sources)은 메일 말고도 이슈, 커밋, 파일, 프로젝트를 근거로 쓴다. 팀 보고서는 메일만
+  const SOURCE = /^(?:MSG-\d{4,6}|issue:#\d{1,8}|commit:[0-9a-fA-F]{7,40}|file:.{1,300}|project:[\w-]{1,40})$/;
+  let refRe = MSG;
   const mailRef = r => typeof r === "string" && r.startsWith("mail:") ? r.slice(5) : r;
-  const refsOf = v => [...new Set(arr(v).map(mailRef).filter(r => typeof r === "string" && MSG.test(r)))].slice(0, 20);
+  const refsOf = v => [...new Set(arr(v).map(mailRef).filter(r => typeof r === "string" && refRe.test(r)))].slice(0, 20);
   // 근거 칩에 마우스를 올리면 보이는 인용. 대조는 3단계 검증기가 한다
   const quotes = v => Object.fromEntries(arr(v).map(e => ({ ...e, ref: mailRef(e?.ref) }))
-    .filter(e => MSG.test(e?.ref) && typeof e.quote === "string").map(e => [e.ref, e.quote.slice(0, 120)]));
+    .filter(e => refRe.test(e?.ref) && typeof e.quote === "string").map(e => [e.ref, e.quote.slice(0, 120)]));
 
   const TYPES = ["text", "summary", "table", "bar_chart", "line_chart", "timeline", "task_list", "alert", "dependency_graph", "diagram"];
   const TONES = ["neutral", "info", "ok", "warn", "bad"];
@@ -88,6 +91,7 @@ const Report = (() => {
   // 블록 하나 -> 그리기용 새 객체. 못 그리면 이유를 담아 throw, 고친 것은 warn으로 남긴다
   function prepare(raw, ctx, warnAll = () => {}) {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("블록이 객체가 아님");
+    refRe = ctx.sources ? SOURCE : MSG;
     const type = raw.type, id = str(raw.id, 40) || "(id 없음)";
     const warn = msg => warnAll(id, msg);
     if (!TYPES.includes(type)) throw new Error(`모르는 type: ${str(type, 30) || "(없음)"}`);
@@ -402,7 +406,8 @@ const Report = (() => {
   function chips(refs, q = {}) {
     const box = h("span", "chips");
     for (const r of refs) {
-      const c = h("button", "chip", r);
+      const c = h("button", "chip", r.replace(/^(commit:.{7}).+/, "$1"));
+      c.type = "button";
       c.dataset.act = "mail";
       c.dataset.id = r;
       c.title = q[r] ? `“${q[r]}”` : `${r} 열기`;
@@ -785,7 +790,14 @@ const Report = (() => {
       });
   }
 
-  return { prepare, place, mount, start, startLive, reset, current: () => current, mail: id => own(ctx.mails, id) };
+  /** 블록 하나를 그린다. 붙인 뒤 el.draw?.()를 불러야 차트와 구조도가 나온다 */
+  function block(raw, context, warn) {
+    const b = prepare(raw, context, warn), el = DRAW[b.type](b);
+    el.dataset.block = b.id;
+    return { el, block: b };
+  }
+
+  return { prepare, block, place, mount, start, startLive, reset, current: () => current, mail: id => own(ctx.mails, id) };
 })();
 
 if (typeof module !== "undefined") module.exports = Report;

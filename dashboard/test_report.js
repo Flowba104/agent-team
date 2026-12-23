@@ -12,6 +12,15 @@ const typedRef = prepare({ type: "text", id: "typed-ref", md: "근거 문장", r
 assert.deepStrictEqual(typedRef.refs, ["MSG-0034"]);
 assert.strictEqual(typedRef.quotes["MSG-0034"], "결정 전까지 단어장 저장은 멈춘다");
 
+// 브리핑(sources)만 이슈·커밋·파일·프로젝트 근거를 받는다. 팀 보고서는 전처럼 메일만
+const sources = ["issue:#12", "commit:0123456789abcdef", "file:dashboard/server.py", "project:abc123"];
+const sourced = { type: "summary", id: "s", lead: "첫 줄", refs: [...sources, "javascript:alert(1)", "MSG-0001"],
+  points: [{ text: "요점", refs: ["file:a b.md"], evidence: [{ ref: "file:a b.md", quote: "원문 그대로" }] }] };
+const briefed = prepare(sourced, { datasets: {}, agents: [], sources: true });
+assert.deepStrictEqual(briefed.refs, [...sources, "MSG-0001"]);
+assert.deepStrictEqual([briefed.points[0].refs, briefed.points[0].quotes], [["file:a b.md"], { "file:a b.md": "원문 그대로" }]);
+assert.deepStrictEqual(prepare(sourced, ctx).refs, ["MSG-0001"]);
+
 // 모든 블록을 돌려서 {id: 결과 | 버린 이유}, 경고는 id별로
 function run(report) {
   const out = {}, warns = {};
@@ -162,7 +171,7 @@ const source = fs.readFileSync(`${__dirname}/report.js`, "utf8");
 const body = (from, to) => source.slice(source.indexOf(from), source.indexOf(to));
 assert.match(FAKE_BANNER, /^가짜 데이터/);
 assert.match(body("function start(name)", "function startLive("), /FAKE_BANNER/);
-assert.doesNotMatch(body("function startLive(", "return { prepare, place, mount"), /FAKE_BANNER|rb-fake/);
+assert.doesNotMatch(body("function startLive(", "function block("), /FAKE_BANNER|rb-fake/);
 
 // report.js는 HTML 문자열을 DOM에 넣지 않는다
 assert.doesNotMatch(fs.readFileSync(`${__dirname}/report.js`, "utf8").replace(/^\s*\/\/.*$/gm, ""), /innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
