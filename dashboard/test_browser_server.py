@@ -15,6 +15,7 @@ import core.limits as limits
 import modules.agent_team as agent_team
 import modules.projects as projects
 import server
+from core.access import Access
 from core.provider import ProviderError
 from reports.briefing import Briefing
 
@@ -149,6 +150,17 @@ teams = {"가짜-팀": (team, "가짜-팀", mail, NoUsage())}
 briefing = Briefing(base / "knowledge", registry, teams, ttl=0,
                     providers=[FakeProvider("claude", "Claude Code", True), FakeProvider("codex", "Codex", False)],
                     issue_reader=lambda repo: {"issues": [], "error": None, "status": "no_repo"})
-srv = server.ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler(teams, NoIssues(), registry=registry, briefing=briefing))
+# 두 번째 인자가 remote면 원격 모드. tmux는 가짜다: main은 빈 입력창, code1은 승인 대기
+access = None
+if sys.argv[2:] == ["remote"]:
+    access = Access(base / "conf/access-token")
+    empty = "─" * 20 + "\n❯ \n" + "─" * 20
+    ask = "Do you want to proceed?\n❯ 1. Yes\n  2. No\n\nEsc to cancel"
+    screens = {"가짜-팀/main": empty, "가짜-팀/code1": ask}
+    server.tmux_sessions = lambda: {name: now - 60 for name in screens}
+    server.capture = lambda session: screens[session].split("\n")
+    server.tmux = lambda *args: "0" if args[0] == "display-message" else screens[args[-1].strip("=:")]
+    (mail / "agents.conf").write_text("main:claude:opus\ncode1:claude:sonnet\n")
+srv = server.ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler(teams, NoIssues(), registry=registry, briefing=briefing, access=access))
 print(srv.server_port, flush=True)
 srv.serve_forever()

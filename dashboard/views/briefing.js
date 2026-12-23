@@ -24,6 +24,7 @@ async function getJSON(url, options) {
   let response, data;
   try {
     response = await fetch(url, { cache: "no-store", ...options });
+    if (response.status === 401) globalThis.toLogin?.();
     data = await response.json();
   } catch { throw new Error("서버에 연결하지 못했습니다."); }
   if (!response.ok) throw new Error(data.error || "요청을 처리하지 못했습니다.");

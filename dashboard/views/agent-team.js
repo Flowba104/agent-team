@@ -466,8 +466,78 @@ function putSections(el, sections) {
   while (el.children.length > wanted.length) el.lastChild.remove();
 }
 
+// ── 메시지 보내기 ────────────────────────────────────────────────────────────
+
+// 에이전트마다 입력 요소를 하나씩 두고 다시 만들지 않는다. 쓰던 글, 커서, 한글 조합이 3초 갱신에도 남는다
+const composers = new Map();
+const NO_SEND = "--listen으로 켜고 로그인하면 보낼 수 있습니다";
+
+function composer(team, to) {
+  const key = JSON.stringify([team, to]);
+  if (composers.has(key)) return composers.get(key);
+  const make = (tag, props) => Object.assign(document.createElement(tag), props);
+  const form = make("form", { className: "compose" });
+  const area = make("textarea", { rows: 2, maxLength: 4000, placeholder: `${to}에게 보낼 메시지` });
+  area.setAttribute("aria-label", `${to}에게 보낼 메시지`);
+  const note = make("span", { className: "compose-note" });
+  note.setAttribute("role", "status");
+  const button = make("button", { className: "ui-action primary", type: "submit", textContent: "보내기", title: "Ctrl/⌘+Enter" });
+  const row = make("div", { className: "compose-row" });
+  row.append(note, button);
+  form.append(area, row);
+  const c = { form, area, note, button, sending: false, can: false };
+  composers.set(key, c);
+  const say = (text, bad) => { note.className = `compose-note ${bad ? "bad" : "muted"}`; note.textContent = text; };
+  c.allow = can => {
+    if (c.can === can && note.textContent) return;
+    c.can = can;
+    area.disabled = !can;
+    button.disabled = !can || c.sending;
+    say(can ? "Ctrl/⌘+Enter로 보내기" : NO_SEND);
+  };
+  area.addEventListener("keydown", e => {
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.isComposing) { e.preventDefault(); form.requestSubmit(); }
+  });
+  form.addEventListener("submit", async e => {
+    e.preventDefault();
+    if (c.sending || !c.can || !area.value.trim()) return;
+    c.sending = button.disabled = area.readOnly = true;
+    say("보내는 중…");
+    try {
+      const registry = await (await fetch("/api/registry", { cache: "no-store" })).json();
+      const response = await fetch("/api/message", { method: "POST", body: JSON.stringify({ team, to, body: area.value }),
+        headers: { "Content-Type": "application/json", "X-Control-Token": registry.token || "" } });
+      if (response.status === 401) globalThis.toLogin?.();
+      const data = await response.json();
+      if (!response.ok) say(data.error || "보내지 못했습니다.", true);
+      else {
+        area.value = "";
+        const link = make("button", { className: "link", type: "button", textContent: `${data.id} 보냄 · 스레드 열기` });
+        link.dataset.act = "thread";
+        link.dataset.id = data.id;
+        say("");
+        note.append(link);
+        document.dispatchEvent(new CustomEvent("team:changed"));
+      }
+    } catch { say("서버에 연결하지 못했습니다. 보내졌는지 메일 목록을 확인하세요.", true); }
+    c.sending = area.readOnly = false;
+    button.disabled = !c.can;
+  });
+  return c;
+}
+
+function renderCompose(d, team) {
+  const foot = $("panel-foot");
+  const a = ui.panel?.kind === "agent" && d.agents.find(x => x.name === ui.panel.id);
+  foot.hidden = !a;
+  if (!a) return;
+  const c = composer(team, a.name);
+  if (foot.firstChild !== c.form) foot.replaceChildren(c.form);
+  c.allow(!!d.can_message);
+}
+
 let panelKey = null;
-function renderPanel(d) {
+function renderPanel(d, team) {
   const panel = $("panel");
   panel.hidden = !ui.panel;
   $("columns").classList.toggle("open", !!ui.panel);
@@ -480,6 +550,7 @@ function renderPanel(d) {
   const p = panelParts(d);
   if (fresh || !selecting($("panel-head"))) put("panel-head", p.head);
   putSections(el, p.sections);
+  renderCompose(d, team);
   if (fresh) {
     el.scrollTop = 0;
     // 카드가 여러 줄이면 패널이 화면 아래에서 열려 누른 반응이 없어 보인다
@@ -525,7 +596,7 @@ function render(last, conn, team) {
   $("report").hidden = !report;
   if (report) Report.mount($("report"), team);
   else put("view", VIEWS[ui.view][1](d));
-  renderPanel(d);
+  renderPanel(d, team);
 }
 
 const AgentTeamView = { limitHTML,

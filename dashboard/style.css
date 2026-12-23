@@ -429,6 +429,8 @@ button.item:hover { background: var(--project-gray-end); }
   .columns.open, .columns.open.folded { grid-template-columns: minmax(0, 1fr); }
   .panel { position: fixed; inset: 0; height: auto; border-radius: 0; z-index: 10; }
   .panel.folded { top: auto; border-top: 1px solid var(--border); }
+  /* 화면 키보드가 올라와도 아래의 글칸과 버튼이 보이게 보이는 높이에 맞춘다 */
+  .panel:not(.folded) { top: var(--vvt, 0px); bottom: auto; height: var(--vvh, 100dvh); }
   .resizer { display: none; }
 }
 @media (max-width: 760px) {
@@ -525,3 +527,18 @@ dialog.proof mark { background: var(--wait); color: var(--background); }
   .sec { padding: 4px 12px; }
   .sec .state { margin-left: 0; width: 100%; }
 }
+
+/* 로그인 */
+.login { max-width: 360px; margin: 0 auto; padding: 56px 16px; display: grid; gap: 16px; overflow-wrap: anywhere; }
+.login form { display: grid; gap: 8px; }
+.login input { min-height: 44px; padding: 8px 12px; font-family: inherit; font-size: 16px; line-height: 1.4; color: var(--text); background: var(--raised); border: 1px solid var(--border); border-radius: 8px; }
+.login button { min-height: 44px; justify-content: center; }
+
+/* 에이전트에게 메시지 */
+.compose { display: grid; gap: 6px; }
+.compose textarea { width: 100%; box-sizing: border-box; resize: vertical; max-height: 30vh; padding: 8px 10px; font-family: inherit; font-size: 16px; line-height: 1.4; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; }
+.compose-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.compose-row button { min-height: 44px; margin-left: auto; }
+.compose-note { min-width: 0; font-size: 13px; overflow-wrap: anywhere; }
+.compose-note.bad { color: var(--bad); }
+.panel.folded .panel-foot { display: none; }

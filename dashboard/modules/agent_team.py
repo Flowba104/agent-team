@@ -130,6 +130,8 @@ def parse_relay(text):
             state = "held"
         elif "알 수 없는 수신자" in rest:
             name = re.search(r"'([^']*)'", rest)
+            if name and name.group(1) == "사용자":   # 화면에서 보낸 메일의 답장. 사람은 터미널 알림 대상이 아니다
+                continue
             state, to = "unknown", name.group(1) if name else None
         else:
             continue

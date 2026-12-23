@@ -31,6 +31,7 @@ RELAY = """[2026-01-02 03:04:05] watch.py 시작
 [2026-01-02 03:04:09] MSG-0004: 알 수 없는 수신자 'ghost' (agents.conf에 없음)
 [2026-01-02 03:04:10] MSG-0005: main-gpt 앞 메일 알림을 인계자 main-claude에게 돌림 (handoff)
 """
+assert server.parse_relay("[2026-01-02 08:00:00] MSG-0001: 알 수 없는 수신자 '사용자' (agents.conf에 없음)") == {}
 got = {k: [(x["to"], x["state"]) for x in v] for k, v in server.parse_relay(RELAY).items()}
 assert got == {"MSG-0001": [("code1", "sent")], "MSG-0002": [("code2", "failed")],
                "MSG-0003": [(None, "held")], "MSG-0004": [("ghost", "unknown")]}, got

@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>로그인 · Control Center</title>
+<link rel="icon" href="/static/brand/app-icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/design-tokens.css">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main class="login">
+  <h1>Control Center</h1>
+  <form id="login" method="post">
+    <label for="token">접속 토큰</label>
+    <input id="token" name="token" type="password" autocomplete="current-password" autocapitalize="none" spellcheck="false" required>
+    <button class="ui-action primary" type="submit">로그인</button>
+    <p class="form-error" id="login-error" role="alert"></p>
+  </form>
+  <p class="muted">토큰은 대시보드가 도는 PC에서 확인합니다.<br><code>cat ~/.config/control-center/access-token</code></p>
+</main>
+<script src="/login.js"></script>
+</body>
+</html>

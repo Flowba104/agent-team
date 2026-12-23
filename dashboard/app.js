@@ -163,8 +163,12 @@ function render() {
   }
 }
 
+// 원격 모드에서 로그인이 풀렸다. 로그인 뒤 돌아올 수 있게 해시만 넘긴다
+function toLogin() { location.replace(`/login${location.hash}`); }
+
 async function getJSON(url) {
   const response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(45000) });
+  if (response.status === 401) toLogin();
   return response.json();
 }
 
@@ -382,6 +386,14 @@ if (typeof module !== "undefined") {
   });
   window.addEventListener("hashchange", navigate);
   document.addEventListener("registry:changed", loadRegistry);
+  document.addEventListener("team:changed", tick);
+  // 화면 키보드가 가리지 않는 높이. 좁은 화면의 상세 패널이 쓴다
+  const fit = () => {
+    document.documentElement.style.setProperty("--vvh", `${window.visualViewport.height}px`);
+    document.documentElement.style.setProperty("--vvt", `${window.visualViewport.offsetTop}px`);
+  };
+  window.visualViewport?.addEventListener("resize", fit);
+  window.visualViewport?.addEventListener("scroll", fit);
   document.addEventListener("click", e => {
     const el = e.target.closest("[data-explain]");
     if (!el) return;

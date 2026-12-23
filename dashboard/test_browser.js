@@ -13,9 +13,9 @@ function playwright() {
 const { chromium } = playwright();
 
 /** 시나리오마다 서버와 임시 폴더를 따로 써서 동시에 돌린다. */
-async function scenario(browser, name, width, run) {
+async function scenario(browser, name, width, run, ...mode) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "control-center-"));
-  const child = spawn("python3", ["-B", path.join(__dirname, "test_browser_server.py"), base], { stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn("python3", ["-B", path.join(__dirname, "test_browser_server.py"), base, ...mode], { stdio: ["ignore", "pipe", "pipe"] });
   let log = "";
   child.stderr.on("data", d => { log += d; });
   const page = await browser.newPage({ viewport: { width, height: width < 500 ? 844 : 900 } });
@@ -190,6 +190,9 @@ async function panel({ page, base, go }) {
   await box.getByRole("heading", { name: "역할" }).waitFor();
   await sec("주요 책임").locator("summary").click();
   await box.getByRole("listitem").filter({ hasText: "지정된 파일만 고친다" }).waitFor();
+  // 원격 모드가 아니면 보낼 수 없고 이유를 적는다
+  assert(await box.locator(".compose textarea").isDisabled() && await box.locator(".compose button").isDisabled());
+  await box.getByText("--listen으로 켜고 로그인하면 보낼 수 있습니다").waitFor();
   await sec("터미널").locator("summary").click();
   add("MSG-0020", "main", "code1", "Subject: 새 업무", "본문");
   await box.getByRole("button", { name: /새 업무/ }).waitFor();   // 3초 갱신이 지나갔다
@@ -458,6 +461,74 @@ async function briefing(t) {
   assert.strictEqual(calls().length, 4);
 }
 
+// 원격 모드: 로그인하면 보던 화면으로 돌아오고, 패널에서 메시지를 보낸다
+async function remote({ page, base, url, overflow }) {
+  const width = page.viewportSize().width;
+  const shot = async name => { if (process.env.CAPTURE) await page.screenshot({ path: path.join(process.env.CAPTURE, `remote-${name}-${width}.png`) }); };
+  const hash = "#/p/%EA%B0%80%EC%A7%9C-%ED%8C%80?agent=main";
+  const login = async token => { await page.fill("#token", token); await page.keyboard.press("Enter"); };
+  await page.goto(url + hash);
+  await page.waitForURL(`${url}login${hash}`);
+  assert(await page.locator("#token").evaluate(x => x === document.activeElement && parseFloat(getComputedStyle(x).fontSize) >= 16));
+  assert(await overflow() <= 0, "로그인 가로 넘침");
+  await shot("login");
+  await login("x".repeat(43));
+  await page.getByText("토큰이 맞지 않습니다.").waitFor();
+  const token = fs.readFileSync(path.join(base, "conf/access-token"), "utf8").trim();
+  await login(token);
+  await page.waitForURL(url + hash);
+
+  const box = page.locator("#panel"), area = box.locator(".compose textarea"), send = box.getByRole("button", { name: "보내기" });
+  const inbox = path.join(base, "scanned/가짜-팀/.agent-mail/inbox.md");
+  const mails = () => fs.readFileSync(inbox, "utf8").match(/^From: 사용자$/gm)?.length || 0;
+  await area.click();
+  await page.keyboard.type("테스트를 돌려 주세요");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("결과는 메일로");
+  await area.evaluate(x => { x.setSelectionRange(3, 3); window.kept = x; });
+  fs.appendFileSync(inbox, "## MSG-0040\nFrom: code1\nTo: main\nSubject: 갱신 확인\nTime: 2026-01-02 09:00\n\n본문\n\n---\n");
+  await box.getByRole("button", { name: /갱신 확인/ }).first().waitFor();   // 3초 갱신이 지나갔다
+  assert.deepStrictEqual(await area.evaluate(x => [x === window.kept, x === document.activeElement, x.selectionStart, x.value]),
+    [true, true, 3, "테스트를 돌려 주세요\n결과는 메일로"]);
+  const size = await send.boundingBox();
+  assert(size.height >= 44 && size.y + size.height <= page.viewportSize().height, JSON.stringify(size));
+  assert(await overflow() <= 0, "보내기 가로 넘침");
+  await shot("compose");
+
+  // 승인 대기인 에이전트는 거절하고 쓴 글을 남긴다. 글은 에이전트마다 따로다
+  await go("?agent=code1");
+  await box.getByRole("heading", { name: "code1" }).waitFor();
+  assert.strictEqual(await area.inputValue(), "");
+  await area.fill("이건 안 간다");
+  await send.click();
+  await box.getByText("승인을 기다리는 중입니다").waitFor();
+  assert.strictEqual(await area.inputValue(), "이건 안 간다");
+  assert.strictEqual(mails(), 0);
+  await shot("failed");
+
+  await go("?agent=main");
+  await box.getByRole("heading", { name: "main" }).waitFor();
+  assert.strictEqual(await area.inputValue(), "테스트를 돌려 주세요\n결과는 메일로");
+  await area.press("Control+Enter");
+  const link = box.getByRole("button", { name: /MSG-\d+ 보냄/ });
+  await link.waitFor();
+  assert.strictEqual(await area.inputValue(), "");
+  assert.strictEqual(mails(), 1);
+  await shot("sent");
+  await link.click();
+  await box.getByRole("heading", { name: "테스트를 돌려 주세요" }).waitFor();
+  await page.locator("#view .thread", { hasText: "테스트를 돌려 주세요" }).first().waitFor();
+
+  // 로그인이 풀리면 로그인 화면으로 갔다가 보던 곳으로 돌아온다
+  const at = new URL(page.url()).hash;
+  await page.context().clearCookies();
+  await page.waitForURL(`${url}login${at}`);
+  await login(token);
+  await page.waitForURL(url + at);
+
+  async function go(query) { await page.evaluate(h => { location.hash = h; }, hash.replace("?agent=main", query)); }
+}
+
 (async () => {
   const browser = await chromium.launch();
   const results = await Promise.allSettled([
@@ -466,6 +537,7 @@ async function briefing(t) {
     ...[1440, 1024, 390].map(width => scenario(browser, "주소와 폭", width, pages)),
     scenario(browser, "상세 패널", 1440, panel), scenario(browser, "상세 패널", 390, panel),
     ...[1440, 1024, 390].map(width => scenario(browser, "설명하기", width, briefing)),
+    ...[1440, 1024, 390].map(width => scenario(browser, "원격 접속", width, remote, "remote")),
   ]);
   await browser.close();
   const failed = results.filter(r => r.status === "rejected");

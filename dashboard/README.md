@@ -1,7 +1,7 @@
 # agent-team 웹 대시보드 (Control Center)
 
 팀이 남기는 파일(`.agent-mail/`)과 tmux 상태를 읽어서 브라우저에 보여주는 대시보드다.
-팀의 파일은 읽기만 한다. 쓰는 것은 화면에서 등록한 프로젝트 목록(`~/.config/control-center/projects.json`), 설명하기가 저장하는 지식(`~/.config/control-center/knowledge/`), 경로를 확인한 뒤 `~/projects`에 만드는 빈 폴더뿐이다. 모두 이 PC의 localhost 주소에서만 된다.
+팀의 파일은 읽기만 한다. 쓰는 것은 화면에서 등록한 프로젝트 목록(`~/.config/control-center/projects.json`), 설명하기가 저장하는 지식(`~/.config/control-center/knowledge/`), 경로를 확인한 뒤 `~/projects`에 만드는 빈 폴더뿐이다. 모두 이 PC의 localhost 주소에서만 되고, 원격 모드(`--listen`)에서는 로그인한 브라우저에서도 된다. 원격 모드에서는 화면에서 에이전트에게 메일도 보낼 수 있다.
 `scripts/agent-team/`의 원본 스크립트는 수정하지 않았다. 표준 라이브러리만 쓰므로 따로 설치할 것은 없다.
 
 ## 실행
@@ -44,6 +44,7 @@ python3 dashboard/server.py --scan ~/projects --port 7782
 | `~/.config/control-center/projects.json.lock` | 여러 서버가 동시에 저장하지 못하게 하는 잠금 파일 | 위와 같음 |
 | `~/.config/control-center/knowledge/<프로젝트 id>/` | 설명하기의 섹션(`sections/`)과 지난 브리핑(`reports/`, 프로젝트마다 20개). 지워도 원본에서 다시 만든다 | 설명하기를 눌렀을 때만 |
 | `~/.config/control-center/knowledge/calls.jsonl` | 호출 시각, Provider, 걸린 시간, 성공 여부만. 요청과 응답은 남기지 않는다 | 위와 같음 |
+| `~/.config/control-center/access-token` | 원격 모드의 로그인 토큰 (권한 0600) | `--listen`으로 처음 켤 때 |
 | `~/projects/<새 이름>` | 화면에서 만든 빈 프로젝트 폴더 | 최종 경로를 확인하고 만들 때 |
 | 각 프로젝트의 `.agent-mail/` | 메일, 전달 기록, 팀 설정 | 읽기만 한다 |
 | `~/.claude/`, `~/.codex/` | 토큰 기록과 한도 조회에 쓰는 로그인 정보 | 읽기만 한다 |
@@ -79,6 +80,22 @@ python3 dashboard/server.py --scan ~/projects --port 7782
 - 원본(커밋, 파일, 이슈, 메일 상태)이 바뀐 섹션은 "오래됨"으로 표시하고, "바뀐 부분만 다시 분석"은 그 섹션만 다시 쓴다
 - 추적하지 않는 파일, `.env`와 키·자격 증명 이름의 파일, 바이너리, 200KB가 넘는 파일, 메일 본문은 넘기지 않는다
 - 근거 칩을 누르면 인용과 앞뒤 원문이 보인다. 원문과 맞지 않는 블록은 버리고 개수를 섹션에 표시한다
+
+## 원격 접속
+
+`--listen`을 붙여 켜면 원격 모드다. 주소를 빼면 `127.0.0.1`에 열고(`tailscale serve`처럼 앞에 프록시를 둘 때), `--listen <주소>`는 그 주소에 연다. `--listen` 없이 `--host`로 밖에 여는 것은 거부한다.
+
+- 원격 모드에서는 이 PC의 localhost를 포함한 모든 요청에 로그인이 필요하다. 토큰은 `cat ~/.config/control-center/access-token`으로 본다
+- 로그인은 1년 유지된다. 토큰 파일을 지우고 다시 켜면 모든 기기에서 로그아웃된다
+- 원격 모드가 아니면 Host가 localhost, 127.0.0.1, ::1이 아닌 요청은 모두 403이다
+
+## 메시지 보내기
+
+원격 모드에서 로그인하면 에이전트 상세 패널 아래에서 메일을 보낼 수 있다. 보낸이는 `사용자`이고 서버는 `agent-team send`만 실행한다. Enter는 줄바꿈, Ctrl/⌘+Enter는 보내기다.
+
+- 터미널에 빈 입력창이 보일 때만 보낸다. 승인·선택을 기다리거나, 세션이 없거나, 상태를 알 수 없으면 보내지 않는다. 알림의 Enter가 승인이 될 수 있어서다
+- 터미널 알림은 팀의 `watch.py`가 2초쯤 뒤에 넣으므로, 그 사이에 승인 창이 뜨는 경우까지는 막지 못한다
+- 답장은 `사용자` 앞 메일로 남고 메일 목록에서 본다
 
 ## 상태 판정
 

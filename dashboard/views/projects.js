@@ -137,6 +137,7 @@ function fill(container, values) {
 
 async function get(path) {
   const response = await fetch(`/api/registry${path}`, { cache: "no-store" });
+  if (response.status === 401) globalThis.toLogin?.();
   const data = await response.json();
   if (data.error) throw Object.assign(new Error(data.error), { data });
   return data;
@@ -156,6 +157,7 @@ async function post(action, body) {
       headers: { "Content-Type": "application/json", "X-Control-Token": latest.token || "" } });
     data = await response.json();
   } catch { throw new Error("서버에 연결하지 못했습니다. 다시 시도하세요."); }
+  if (response.status === 401) globalThis.toLogin?.();
   if (response.status === 403) await load();   // 서버가 다시 시작돼 토큰이 바뀌었으면 다음 시도에서 맞는다
   if (!response.ok) throw Object.assign(new Error(data.error || "요청을 처리하지 못했습니다."), { data });
   return data;

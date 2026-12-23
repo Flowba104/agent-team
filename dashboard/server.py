@@ -2,13 +2,15 @@
 """agent-team 웹 대시보드.
 
 원본 scripts/agent-team 은 건드리지 않고, 팀이 남기는 파일과 tmux 상태만 읽어서
-브라우저에 보여준다. 쓰기는 이 PC에서 온 프로젝트 등록 요청(/api/registry/*)뿐이다. 표준 라이브러리만 쓴다.
+브라우저에 보여준다. 쓰기는 프로젝트 등록(/api/registry/*)과 설명하기, 그리고 원격 모드에서 로그인한 사람이 보내는
+메시지(/api/message, agent-team send)뿐이다. 표준 라이브러리만 쓴다.
 
   python3 dashboard/server.py                 # cwd에서 위로 올라가며 .agent-mail 을 찾음
   python3 dashboard/server.py --repo ~/proj   # 대상 프로젝트 지정
   python3 dashboard/server.py --repo ~/a --repo ~/b   # 여러 팀을 한 화면에서
   python3 dashboard/server.py --scan ~/projects       # 폴더 아래 프로젝트를 자동으로 찾음
   python3 dashboard/server.py --team featureA # 같은 저장소의 다른 팀(.agent-mail-featureA)
+  python3 dashboard/server.py --listen        # 원격 모드: 토큰으로 로그인해야 한다 (tailscale serve용)
 
 그다음 브라우저에서 http://localhost:7777 (WSL이면 Windows 브라우저에서 그대로 열림).
 """
@@ -19,9 +21,11 @@ import ipaddress
 import json
 import os
 import re
+import subprocess
 import sys
 import threading
 import time
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -42,6 +46,8 @@ if __package__:
     )
     from .reports.validation import validate_report
     from .reports.briefing import Briefing
+    from .core.access import Access
+    from .core.activity import composer
 else:
     from core import limits as limits_module
     from core.limits import BACKOFF, LIMITS, LIMITS_TTL, USAGE_TTL, Limits, Usage, rate_limited, retry_after
@@ -55,6 +61,8 @@ else:
     )
     from reports.validation import validate_report
     from reports.briefing import Briefing
+    from core.access import Access
+    from core.activity import composer
 
 # ── HTTP ─────────────────────────────────────────────────────────────────────
 
@@ -62,7 +70,10 @@ PAGES = {"/": "index.html", "/index.html": "index.html", "/style.css": "style.cs
          "/app.js": "app.js", "/render.js": "render.js", "/report.js": "report.js",
          "/views/agent-team.js": "views/agent-team.js", "/views/overview.js": "views/overview.js",
          "/views/settings.js": "views/settings.js", "/views/projects.js": "views/projects.js",
-         "/views/usage.js": "views/usage.js", "/views/briefing.js": "views/briefing.js"}
+         "/views/usage.js": "views/usage.js", "/views/briefing.js": "views/briefing.js",
+         "/login": "login.html", "/login.js": "login.js"}
+PUBLIC = ("/login", "/login.js", "/style.css")   # 원격 모드에서 로그인 없이 열리는 것
+LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
 MAX_BODY = 64 * 1024
 REPORT_MAIL_ID = re.compile(r"^MSG-\d{4,6}$")
 ISSUES = repo_module.IssueCache()
@@ -85,8 +96,77 @@ def static_file(path):
     return f if ok else None
 
 
-def make_handler(live, issue_cache=None, repo_reader=None, issue_status_reader=None, registry=None, briefing=None):
+def public_path(path):
+    if path in PUBLIC:
+        return True
+    f = static_file(path)
+    return bool(f) and any(f.is_relative_to(HERE / d) for d in ("static", "vendor/fonts"))
+
+
+# ── 메시지 보내기 ────────────────────────────────────────────────────────────
+
+SENDER = "사용자"
+AGENT_TEAM = HERE.parent / "scripts" / "agent-team" / "agent-team"
+MAX_MESSAGE = 4000
+
+
+def clean_message(body):
+    """메일함을 깨뜨리지 못하게 정리한다. `---`만 있는 줄은 메일 구분선이라 뒤에 가짜 메일을 붙일 수 있다."""
+    body = "\n".join(body.replace("\r\n", "\n").splitlines())   # 파서가 줄로 보는 문자를 모두 \n으로
+    body = "".join(c for c in body if c in "\n\t" or unicodedata.category(c) not in ("Cc", "Cs"))
+    return "\n".join("—" if line.strip() == "---" else line for line in body.split("\n")).strip()
+
+
+def terminal_problem(session, agent):
+    """알림은 터미널에 글자와 Enter를 넣는다. 넣어도 되는 화면인지 모르면 이유를 돌려준다."""
+    act = tmux_sessions().get(session)
+    if act is None or (tmux("display-message", "-p", "-t", f"={session}:", "#{pane_dead}") or "").strip() != "0":
+        return "에이전트 세션이 없거나 끝났습니다."
+    lines = capture(session)
+    if not lines:
+        return "터미널 상태를 확인할 수 없어 보내지 않았습니다."
+    if agent_state(agent, act, lines, [], {}, time.time())[0] == "waiting":
+        return "승인을 기다리는 중입니다. SSH로 들어가 확인하세요."
+    # agent_state가 모르는 승인·선택 창도 있다. 빈 입력창이 보일 때만 보낸다
+    if composer(agent["cli"], tmux("capture-pane", "-p", "-e", "-t", f"={session}:") or "") != "empty":
+        return "터미널에 빈 입력창이 보이지 않아 보내지 않았습니다. SSH로 들어가 확인하세요."
+    return None
+
+
+def send_message(teams, body):
+    """{team, to, body} -> {"id": "MSG-…"}. 실행하는 명령은 agent-team send 하나다."""
+    error = projects_module.RegistryError
+    name, to, text = body.get("team"), body.get("to"), body.get("body")
+    team = teams.get(name) if isinstance(name, str) else None
+    if team is None:
+        raise error(404, "등록된 팀을 찾을 수 없습니다.")
+    repo, team_name, maildir = team[:3]
+    agent = next((a for a in parse_agents(read(maildir / "agents.conf")) if a["name"] == to), None)
+    if agent is None or "," in to:
+        raise error(404, "이 팀에 없는 수신자입니다.")
+    if not isinstance(text, str) or len(text) > MAX_MESSAGE or not (text := clean_message(text)):
+        raise error(400, f"본문은 1자에서 {MAX_MESSAGE}자까지입니다.")
+    problem = terminal_problem(f"{team_name}/{to}", agent)
+    if problem:
+        raise error(409, problem)
+    title = text.split("\n", 1)[0].strip()[:60]
+    mail_team = "(기본팀)" if maildir.name == ".agent-mail" else maildir.name.removeprefix(".agent-mail-")
+    argv = [str(AGENT_TEAM), "--team", mail_team, "send", SENDER, to, title, f"제목: {title}\n\n{text}"]
+    env = {k: v for k, v in os.environ.items() if k not in ("REPO_ROOT", "TEAM", "MAILDIR")}
+    try:
+        done = subprocess.run(argv, cwd=repo, env=env, capture_output=True, text=True, timeout=15, shell=False)
+    except subprocess.TimeoutExpired:
+        raise error(500, "15초 안에 끝나지 않았습니다. 다시 보내기 전에 메일 목록을 확인하세요.") from None
+    sent = re.search(r"^MSG-\d+$", done.stdout, re.M)
+    if done.returncode or not sent:
+        raise error(500, f"agent-team send가 실패했습니다 (종료 코드 {done.returncode}).")
+    return {"id": sent.group()}
+
+
+def make_handler(live, issue_cache=None, repo_reader=None, issue_status_reader=None, registry=None, briefing=None,
+                 access=None):
     """live: {팀 이름: (repo, team, maildir, usage)}. --scan이면 실행 중에 바뀐다.
+    access가 있으면 원격 모드: 모든 요청에 로그인 쿠키가 필요하고 메시지를 보낼 수 있다.
     registry가 없으면 등록 API를 끈다. 실제 설정 파일을 쓰는 것은 main()뿐이다."""
     if issue_cache is None:
         issue_cache = ISSUES
@@ -113,13 +193,60 @@ def make_handler(live, issue_cache=None, repo_reader=None, issue_status_reader=N
         def send_json(self, code, data):
             self.send(code, json.dumps(data, ensure_ascii=False).encode(), "application/json")
 
+        def gate(self, path):
+            """모든 요청의 첫 검사. 막았으면 응답까지 보내고 False."""
+            if access is None:
+                # 프록시를 거치면 밖의 요청도 127.0.0.1에서 온다. 원격 모드가 아니면 다른 Host는 전부 막는다
+                if self.host_name() in LOCAL_HOSTS:
+                    return True
+                self.send_json(403, {"error": "이 PC의 localhost 주소에서만 열 수 있습니다. 밖에서 쓰려면 --listen으로 켜세요."})
+                return False
+            public = public_path(path) if self.command == "GET" else path == "/api/login"
+            if public or access.logged_in(self.headers.get("Cookie")):
+                return True
+            if path.startswith("/api/"):
+                self.send_json(401, {"error": "로그인이 필요합니다."})
+            else:
+                self.send(303, b"", "text/plain", {"Location": "/login"})   # 브라우저가 #해시를 이어 준다
+            return False
+
+        def host_name(self):
+            try:
+                return urlsplit(f"//{self.headers.get('Host', '')}").hostname
+            except ValueError:
+                return None
+
+        def same_origin(self):
+            schemes = ("http",) if access is None else ("http", "https")
+            if self.headers.get("Origin") not in [f"{s}://{self.headers.get('Host')}" for s in schemes]:
+                raise projects_module.RegistryError(403, "같은 주소의 화면에서 보낸 요청만 받습니다.")
+
+        def json_body(self, raw):
+            if self.headers.get_content_type() != "application/json" or raw is None:
+                raise projects_module.RegistryError(400, "JSON 요청이 아니거나 너무 큽니다.")
+            try:
+                body = json.loads(raw)
+            except ValueError:
+                body = None
+            if not isinstance(body, dict):
+                raise projects_module.RegistryError(400, "JSON 객체가 필요합니다.")
+            return body
+
+        def login(self, raw):
+            try:
+                self.same_origin()
+                token = self.json_body(raw).get("token")
+            except projects_module.RegistryError as e:
+                return self.send_json(e.status, {"error": str(e)})
+            if not access.check(token):
+                time.sleep(1)   # 요청마다 스레드가 따로라 다른 요청은 기다리지 않는다
+                return self.send_json(401, {"error": "토큰이 맞지 않습니다."})
+            secure = self.headers.get("X-Forwarded-Proto") == "https"
+            self.send(200, b"{}", "application/json", {"Set-Cookie": access.cookie(secure)})
+
         def local_only(self):
             """등록 API는 이 PC의 브라우저만 쓴다. Host도 봐야 DNS rebinding으로 토큰을 읽어 가지 못한다."""
-            try:
-                host = urlsplit(f"//{self.headers.get('Host', '')}").hostname
-            except ValueError:
-                host = None
-            if not ipaddress.ip_address(self.client_address[0]).is_loopback or host not in ("localhost", "127.0.0.1", "::1"):
+            if access is None and (not ipaddress.ip_address(self.client_address[0]).is_loopback or self.host_name() not in LOCAL_HOSTS):
                 raise projects_module.RegistryError(403, "프로젝트 등록은 이 PC의 localhost 주소에서만 쓸 수 있습니다.")
             if registry is None:
                 raise projects_module.RegistryError(503, "프로젝트 등록을 사용할 수 없습니다.")
@@ -146,19 +273,16 @@ def make_handler(live, issue_cache=None, repo_reader=None, issue_status_reader=N
         def post_body(self, raw):
             """쓰기 요청의 공통 검사. 통과하면 JSON 객체."""
             self.local_only()
-            if self.headers.get("Origin") != f"http://{self.headers.get('Host')}":
-                raise projects_module.RegistryError(403, "같은 주소의 화면에서 보낸 요청만 받습니다.")
+            self.same_origin()
             if not hmac.compare_digest(self.headers.get("X-Control-Token", "").encode(), registry.token.encode()):
                 raise projects_module.RegistryError(403, "화면을 새로 고친 뒤 다시 시도하세요.")
-            if self.headers.get_content_type() != "application/json" or raw is None:
-                raise projects_module.RegistryError(400, "JSON 요청이 아니거나 너무 큽니다.")
-            try:
-                body = json.loads(raw)
-            except ValueError:
-                body = None
-            if not isinstance(body, dict):
-                raise projects_module.RegistryError(400, "JSON 객체가 필요합니다.")
-            return body
+            return self.json_body(raw)
+
+        def message_post(self, raw):
+            body = self.post_body(raw)
+            if access is None:
+                raise projects_module.RegistryError(403, "--listen으로 켜고 로그인하면 보낼 수 있습니다.")
+            return send_message(dict(live), body)
 
         def registry_post(self, raw):
             action = projects_module.ACTIONS.get(urlsplit(self.path).path.removeprefix("/api/registry/"))
@@ -191,7 +315,12 @@ def make_handler(live, issue_cache=None, repo_reader=None, issue_status_reader=N
         def do_POST(self):
             length = self.headers.get("Content-Length", "")
             raw = self.rfile.read(int(length)) if re.fullmatch(r"[0-9]{1,6}", length) and int(length) <= MAX_BODY else None
-            post = self.briefing_post if urlsplit(self.path).path == "/api/briefing" else self.registry_post
+            path = urlsplit(self.path).path
+            if not self.gate(path):
+                return
+            if path == "/api/login" and access is not None:
+                return self.login(raw)
+            post = {"/api/briefing": self.briefing_post, "/api/message": self.message_post}.get(path, self.registry_post)
             self.registry_call(lambda: post(raw))
 
         def sample_stream(self, query):
@@ -236,6 +365,8 @@ def make_handler(live, issue_cache=None, repo_reader=None, issue_status_reader=N
 
         def do_GET(self):
             path, query = urlsplit(self.path).path, parse_qs(urlsplit(self.path).query)
+            if not self.gate(path):
+                return
             teams = dict(live)   # 요청을 처리하는 동안 목록이 바뀌지 않게
             if path == "/api/report/stream":
                 return self.sample_stream(query)
@@ -353,7 +484,8 @@ def make_handler(live, issue_cache=None, repo_reader=None, issue_status_reader=N
                 if team is None:
                     return self.send_json(404, {"error": f"없는 팀입니다: {name}"})
                 try:
-                    data = {**snapshot(*team, thread_id=query.get("thread", [None])[0], with_activity=True), "git": repo_module.cached_git_info(team[0])}
+                    data = {**snapshot(*team, thread_id=query.get("thread", [None])[0], with_activity=True), "git": repo_module.cached_git_info(team[0]),
+                            "can_message": access is not None and registry is not None}
                 except Exception as e:
                     return self.send_json(500, {"error": repr(e)})
                 self.send_json(200, data)
@@ -375,7 +507,17 @@ def main():
     ap.add_argument("--team", help="팀 이름 (기본: 저장소 폴더명)")
     ap.add_argument("--port", type=int, default=int(os.environ.get("DASH_PORT", 7777)))
     ap.add_argument("--host", default="127.0.0.1", help="기본은 이 PC에서만 접속 가능")
+    ap.add_argument("--listen", nargs="?", const="127.0.0.1", metavar="주소",
+                    help="원격 모드로 연다. 토큰 로그인이 필요하다. 주소를 빼면 127.0.0.1 (tailscale serve용)")
+    ap.add_argument("--token-file", help="접속 토큰 파일 (기본: ~/.config/control-center/access-token)")
     args = ap.parse_args()
+
+    try:
+        loopback = args.host == "localhost" or ipaddress.ip_address(args.host).is_loopback
+    except ValueError:
+        loopback = False
+    if not loopback and not args.listen:
+        sys.exit(f"--host {args.host}는 인증 없이 밖에 열립니다. 밖에서 쓰려면 --listen {args.host}를 쓰세요.")
 
     folders = [Path(f).expanduser().resolve() for f in args.scan]
     for f in folders:
@@ -388,7 +530,14 @@ def main():
     teams = {name: (*t, Usage(*t, HERE.parent / "scripts" / "agent-team")) for name, t in found.items()}
     registry = projects_module.Registry(scan_folders=folders)
     briefing = Briefing(registry.path.parent / "knowledge", registry, teams)
-    srv = ThreadingHTTPServer((args.host, args.port), make_handler(teams, registry=registry, briefing=briefing))
+    access = None
+    if args.listen:
+        try:
+            access = Access(args.token_file or registry.path.parent / "access-token")
+        except (OSError, ValueError) as e:
+            sys.exit(f"원격 모드를 켜지 못했습니다: {e}")
+    srv = ThreadingHTTPServer((args.listen or args.host, args.port),
+                              make_handler(teams, registry=registry, briefing=briefing, access=access))
     for _, team, maildir, _ in teams.values():
         print(f"팀 {team} ({maildir})")
     if folders:
@@ -396,6 +545,8 @@ def main():
         refresh(*scan)
         threading.Thread(target=keep_scanning, args=scan, daemon=True).start()
     print(f"대시보드: http://localhost:{args.port}   (Ctrl-C로 종료)")
+    if access:
+        print(f"원격 모드: 로그인 토큰은 {access.path} 파일에 있습니다.")
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
