@@ -11,11 +11,15 @@ TONES = {"neutral", "info", "ok", "warn", "bad"}
 SHAPES = {"rect", "round", "pill", "circle", "diamond"}
 LAYOUTS = {"lr", "tb", "radial", "grid"}
 MSG = re.compile(r"^MSG-\d{4,6}$")
-REF = re.compile(r"^(?:MSG-\d{4,6}|mail:MSG-\d{4,6}|issue:#\d{1,8}|commit:[0-9a-fA-F]{7,40})$")
+REF = re.compile(r"^(?:MSG-\d{4,6}|mail:MSG-\d{4,6}|issue:#\d{1,8}|commit:[0-9a-fA-F]{7,40}|file:[^\x00-\x1f]{1,300}|project:[A-Za-z0-9_-]{1,40})$")
 NUMBER = re.compile(r"(?<![A-Za-z0-9_.])\d+(?:[.,]\d+)*(?![A-Za-z0-9_.])")
 PROTECTED_NUMBERS = re.compile(r"(?:mail:)?MSG-\d{4,6}|(?:issue:)?#\d{1,8}|\b[\w.-]+\.[A-Za-z]{1,10}\b|\b[0-9a-fA-F]{7,40}\b")
 PATH = re.compile(r"(?<![\w:])(?:/(?:[^/\s,;]+/)*[^/\s,;]+|~/[^\s,;]+|[A-Za-z]:\\[^\s,;]+|(?:\.\.?/)+[^\s,;]+|(?:[\w.-]+/)+[\w.-]+)")
 TOKEN = re.compile(r"(?i)(?:sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9_]{20,}|[A-Za-z0-9+/]{40,}={0,2})")
+# 브리핑은 저장소 안의 상대 경로를 설명해야 한다. 이 PC를 드러내는 경로만 지운다
+LOCAL_PATH = re.compile(r"(?<![\w.:/-])/(?:home|Users|root|etc|var|usr|opt|tmp|mnt|srv|proc|private|run|media|Volumes|workspace)(?![\w-])(?:/[^\s,;]*)?"
+                        r"|~/[^\s,;]+|[A-Za-z]:\\[^\s,;]+|(?:\.\./)+[^\s,;]*")
+LOCAL_TOKEN = re.compile(r"(?i)(?:sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9_]{20,}|[A-Za-z0-9+]{40,}={0,2})")
 URL = re.compile(r"\b(?:https?|ftp|file)://[^\s<>()]+|\bmailto:[^\s<>()]+", re.I)
 HTML_BLOCK = re.compile(r"<(script|style)\b[^>]*>[\s\S]*?(?:</\1\s*>|$)", re.I)
 HTML_TAG = re.compile(r"</?[A-Za-z][^>]*>")
@@ -44,11 +48,11 @@ def _canonical(ref):
     return ref[5:] if isinstance(ref, str) and ref.startswith("mail:") else ref
 
 
-def _safe_diagnostic(value):
+def _safe_diagnostic(value, path=PATH):
     text = HTML_BLOCK.sub(" ", str(value))
     text = HTML_TAG.sub("", text)
     text = URL.sub("[URL 제거]", text)
-    text = PATH.sub("[경로 제거]", text)
+    text = path.sub("[경로 제거]", text)
     return TOKEN.sub("[토큰 제거]", text)[:160]
 
 
@@ -74,8 +78,9 @@ def _metrics(text, datasets, refs, warn):
     return pattern.sub(replace, text)
 
 
-def validate_report(raw_blocks, datasets, mails, agents, sources=None):
+def validate_report(raw_blocks, datasets, mails, agents, sources=None, keep_relative=False):
     """Return only whitelisted blocks plus rejection and mismatch summaries."""
+    path_re, token_re = (LOCAL_PATH, LOCAL_TOKEN) if keep_relative else (PATH, TOKEN)
     datasets, mails, sources = datasets or {}, mails or {}, sources or {}
     agents = set(agents or [])
     waiting_refs = {_canonical(ref) for refs in (datasets.get("waiting_pairs", {}).get("row_refs", []) or []) for ref in refs}
@@ -133,8 +138,8 @@ def validate_report(raw_blocks, datasets, mails, agents, sources=None):
         raw = HTML_BLOCK.sub(" ", raw)
         raw = HTML_TAG.sub("", raw)
         raw = URL.sub("[URL 제거]", raw)
-        raw = PATH.sub("[경로 제거]", raw)
-        raw = TOKEN.sub("[토큰 제거]", raw)
+        raw = path_re.sub("[경로 제거]", raw)
+        raw = token_re.sub("[토큰 제거]", raw)
         if raw != original:
             block_warnings.append("경로·토큰·HTML·URL을 제거했습니다")
         return raw[:limit]
@@ -143,8 +148,8 @@ def validate_report(raw_blocks, datasets, mails, agents, sources=None):
         clean = HTML_BLOCK.sub(" ", quote)
         clean = HTML_TAG.sub("", clean)
         clean = URL.sub("[URL 제거]", clean)
-        clean = PATH.sub("[경로 제거]", clean)
-        clean = TOKEN.sub("[토큰 제거]", clean)
+        clean = path_re.sub("[경로 제거]", clean)
+        clean = token_re.sub("[토큰 제거]", clean)
         if clean != quote:
             block_warnings.append("인용문의 경로·토큰·HTML·URL을 제거했습니다")
         return clean[:120]
@@ -459,7 +464,7 @@ def validate_report(raw_blocks, datasets, mails, agents, sources=None):
             accepted.append(common)
             seen_ids.add(block_id)
         except (ValueError, TypeError, AttributeError) as error:
-            rejected[block_id] = [_safe_diagnostic(error)]
+            rejected[block_id] = [_safe_diagnostic(error, path_re)]
             if block_warnings:
                 warnings[block_id] = list(dict.fromkeys(block_warnings))
 

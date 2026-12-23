@@ -299,5 +299,15 @@ class ReportValidatorTests(unittest.TestCase):
         self.assertRegex(" ".join(result["rejected"]["alert"]), r"waiting_pairs")
 
 
+class ValidationTests(unittest.TestCase):
+    def test_default_still_strips_relative_paths(self):
+        block = {"type": "text", "id": "a", "md": "dashboard/server.py", "refs": ["file:a.py"],
+                 "evidence": [{"ref": "file:a.py", "quote": "0123456789"}]}
+        sources = {"file:a.py": "0123456789"}
+        self.assertEqual(validate_report([block], {}, {}, [], sources)["blocks"][0]["md"], "[경로 제거]")
+        out = validate_report([{**block, "md": "a/b.py ~/x ../y /etc/passwd C:\\z"}], {}, {}, [], sources, keep_relative=True)
+        self.assertEqual(out["blocks"][0]["md"], "a/b.py [경로 제거] [경로 제거] [경로 제거] [경로 제거]")
+
+
 if __name__ == "__main__":
     unittest.main()
