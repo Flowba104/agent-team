@@ -174,6 +174,8 @@ class Registry:
                 "icon": p.get("icon") if p.get("icon") in ICONS else ICONS[0], "favorite": p.get("favorite") is True,
                 "archived_at": p.get("archived_at"), "last_opened_at": p.get("last_opened_at"),
                 "exists": os.path.isdir(p["canonical_path"]), "teams": (linked or {}).get(p["canonical_path"], []),
+                "mailbox": os.path.isdir(os.path.join(p["canonical_path"], ".agent-mail"))
+                           or any(Path(p["canonical_path"]).glob(".agent-mail-?*")),
                 "default_provider": p["default_provider"] if isinstance(p.get("default_provider"), str) else None,
                 "enabled_modules": [str(m) for m in p["enabled_modules"]] if isinstance(p.get("enabled_modules"), list) else None,
                 "modules": Registry.modules(p)}

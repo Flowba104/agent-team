@@ -1086,4 +1086,58 @@ def project_settings():
 
 project_settings()
 
+
+# ── 등록한 폴더의 팀 연결(#17) ────────────────────────────────────────────────
+def registered_teams():
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp).resolve()
+        scanned = base / "scanned"
+        for d in ("scanned", "a/app/.agent-mail", "a/app/.agent-mail-qa", "b/app/.agent-mail", "c/plain"):
+            (base / d).mkdir(parents=True)
+        reg = projects_module.Registry(base / "conf/projects.json")
+        teams, clashes = {}, set()
+        scan = (teams, [scanned], set(), clashes, reg)
+        srv = server.ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler(
+            teams, registry=reg, rescan=lambda: agent_team.refresh(*scan)))
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        here = f"127.0.0.1:{srv.server_port}"
+
+        def call(path, body=None):
+            head = {} if body is None else {"Origin": f"http://{here}", "X-Control-Token": reg.token, "Content-Type": "application/json"}
+            req = urllib.request.Request(f"http://{here}/api/{path}", None if body is None else json.dumps(body).encode(), head)
+            with urllib.request.urlopen(req) as r:
+                return json.load(r)
+
+        for root in ("a", "b", "c"):
+            call("registry/add-root", {"path": str(base / root)})
+        first = call("registry/register", {"path": str(base / "a/app")})["project"]
+        assert sorted(first["teams"]) == ["app", "qa"] and first["mailbox"], first
+        # 이름이 겹친 팀은 빠지고, 메일함이 있다는 것은 알 수 있다
+        clash = call("registry/register", {"path": str(base / "b/app")})["project"]
+        assert clash["teams"] == [] and clash["mailbox"] and teams["app"][0] == base / "a/app", clash
+        plain = call("registry/register", {"path": str(base / "c/plain")})["project"]
+        assert plain["teams"] == [] and plain["mailbox"] is False
+        reg.archive({"id": first["id"]})
+        agent_team.refresh(*scan)
+        assert sorted(teams) == ["app", "qa"]   # 보관해도 알림은 본다
+
+        kept = reg.path.read_text()
+        reg.path.write_text("{")
+        agent_team.refresh(*scan)
+        assert sorted(teams) == ["app", "qa"]
+        reg.path.write_text(kept)
+
+        def fail():
+            raise OSError(5, "가짜 실패")
+        broken = server.ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler(teams, registry=reg, rescan=fail))
+        threading.Thread(target=broken.serve_forever, daemon=True).start()
+        here, first_server = f"127.0.0.1:{broken.server_port}", srv
+        assert call("registry/register", {"path": str(base / "c/plain")})["status"] == "existing"
+        for s in (first_server, broken):
+            s.shutdown()
+            s.server_close()
+
+
+registered_teams()
+
 print("ok")

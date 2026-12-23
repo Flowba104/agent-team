@@ -420,6 +420,16 @@ def write_json(path, data):
         raise
 
 
+NO_SOURCE = {"no_projects": "설명할 프로젝트가 없습니다. 프로젝트를 먼저 등록하세요.",
+             "all_archived": "등록한 프로젝트가 모두 보관함에 있습니다. 보관함에서 꺼내세요.",
+             "folder_missing": "프로젝트 폴더를 찾을 수 없습니다. 경로를 확인하세요.",
+             "no_sources": "읽을 커밋·문서·메일이 없습니다. README, 첫 커밋, 팀 메일함 중 하나를 넣으세요."}
+
+
+def no_source(reason):
+    return RegistryError(400, NO_SOURCE[reason], reason=reason)
+
+
 class Briefing:
     def __init__(self, root, registry, teams, providers=None, issue_reader=None, commit_reader=None, ttl=CACHE_SEC):
         """root: 지식 폴더. 실제 경로는 main()만 넘긴다. teams: server의 live 사전."""
@@ -857,10 +867,11 @@ class Briefing:
             if not targets:
                 reasons = [r for v in states.values() if v[0] == "unknown" for r in v[1]]
                 return {"status": "fresh", **({"reasons": list(dict.fromkeys(reasons))} if reasons else {})}
+            self.require_folders(project)
             build = self.build_workspace if project["id"] == WORKSPACE else self.build_project
             prompt, meta = build(src, targets, states, full)
             if not prompt.count:
-                raise RegistryError(400, "설명에 쓸 원본이 없습니다.")
+                raise no_source("no_sources")
             self.job = {"running": True, "project": project["id"], "type": kind, "provider": provider.id,
                         "sections": targets, "started_at": time.time(), "finished_at": None, "error": None, "warnings": []}
             self.thread = threading.Thread(target=self.run, args=(project, kind, provider, prompt, meta, lockfile),
@@ -873,6 +884,18 @@ class Briefing:
                 if lockfile:
                     lockfile.close()
                 self.lock.release()
+
+    def require_folders(self, project):
+        """읽을 폴더가 하나도 없으면 왜인지 알려 준다."""
+        if project["id"] != WORKSPACE:
+            if not os.path.isdir(project["canonical_path"]):
+                raise no_source("folder_missing")
+            return
+        live = self.projects()
+        if not live:
+            raise no_source("all_archived" if self.registry.load()["projects"] else "no_projects")
+        if not any(os.path.isdir(p["canonical_path"]) for p in live):
+            raise no_source("folder_missing")
 
     def run(self, project, kind, provider, prompt, meta, lockfile):
         error, warnings = None, []

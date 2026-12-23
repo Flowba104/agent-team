@@ -25,11 +25,16 @@ const starHTML = p => button("favorite", p.favorite ? "★" : "☆", { id: p.id,
 
 const failHTML = error => `<p class="form-error" role="alert">${esc(error)}</p><div class="row-actions">${button("reload", "다시 시도")}</div>`;
 
+// 빈 화면의 다음 행동. 누르면 추천 후보가 있는지 보고 추가 창을 연다
+const addButton = (key = "empty-add") => button("suggest-add", "프로젝트 추가", { key });
+
 /** 보관한 프로젝트의 팀 이름. 팀 목록에서 뺄 때 쓴다. 등록 목록을 읽지 못했으면 아무것도 빼지 않는다. */
 const archivedTeams = registry => new Set((registry?.projects || []).filter(p => p.archived_at).flatMap(p => p.teams || []));
 
-function listHTML(projects, archived) {
-  if (!projects.length) return `<p class="overview-empty">${archived ? "보관한 프로젝트가 없습니다." : "등록한 프로젝트가 없습니다. 프로젝트 추가에서 폴더를 등록하세요."}</p>`;
+function listHTML(projects, archived, hasArchived) {
+  if (!projects.length) return `<p class="overview-empty">${archived ? "보관한 프로젝트가 없습니다. 지금 할 일은 없습니다."
+    : hasArchived ? '등록한 프로젝트가 없습니다. 모두 보관함에 있습니다. <a href="#/archive">보관함 열기</a>'
+      : `등록한 프로젝트가 없습니다. 폴더를 등록하면 여기에 보입니다. ${addButton()}`}</p>`;
   return `<ul class="rows">${projects.map(p => `<li class="pick-row">${markHTML(p)}<span><a href="${href(p.id)}" data-key="open:${esc(p.id)}"><b>${esc(p.display_name)}</b></a><br><small>${stateText(p)}</small></span>
     <span class="row-actions">${archived ? button("restore", "꺼내기", { id: p.id, attrs: `aria-label="${esc(p.display_name)} 꺼내기"` })
       : starHTML(p) + button("archive", "보관", { id: p.id, attrs: `aria-label="${esc(p.display_name)} 보관"` })}</span></li>`).join("")}</ul>`;
@@ -109,17 +114,26 @@ function settingsHTML(registry, drafts, error) {
       <div class="row-actions"><button class="ui-action primary" data-key="save:${esc(p.id)}" aria-label="${esc(p.display_name)} 설정 저장">저장</button></div></form></li>`;
   }).join("");
   return `<section class="settings-section"><h2>프로젝트 설정</h2><p class="muted">모듈을 끄면 상세 화면과 홈의 확인 필요에서 빠지고 조회하지 않습니다. 팀이나 파일을 멈추거나 지우지 않습니다.</p>
-    ${error ? `<p class="form-error" role="alert">${esc(error)}</p>` : ""}${rows ? `<ul class="settings-config">${rows}</ul>` : '<p class="overview-empty">등록한 프로젝트가 없습니다.</p>'}</section>`;
+    ${error ? `<p class="form-error" role="alert">${esc(error)}</p>` : ""}${rows ? `<ul class="settings-config">${rows}</ul>` : `<p class="overview-empty">설정할 프로젝트가 없습니다. ${registry.projects.length
+      ? '<a href="#/archive">보관함 열기</a>' : addButton("settings-add")}</p>`}</section>`;
+}
+
+// 팀이 없어도 되는 프로젝트라 경고 색 없이 이유만 적는다
+function teamHTML(p) {
+  if (p.modules?.agent_team === false) return '<p class="overview-empty">Agent Team 모듈을 꺼 두었습니다. <a href="#/settings">설정에서 켜기</a></p>';
+  if (p.teams?.length) return `<ul class="rows">${p.teams.map(t => `<li class="pick-row"><a href="#/p/${encodeURIComponent(t)}">${esc(t)} 팀 열기</a></li>`).join("")}</ul>`;
+  if (p.exists === false) return '<p class="overview-empty">폴더가 없어 팀을 확인할 수 없습니다.</p>';
+  return `<p class="overview-empty">${p.mailbox ? "메일함은 있지만 연결되지 않았습니다. 같은 이름의 팀이 이미 있거나 서버를 --scan 없이 켠 경우입니다."
+    : "이 프로젝트에 연결된 팀이 없습니다. 이 폴더에서 <code>agt init</code>을 실행하면 자동으로 연결됩니다."}</p>`;
 }
 
 function detailHTML(p, info) {
-  const teams = (p.modules?.agent_team === false ? [] : p.teams || []).map(t => `<li class="pick-row"><a href="#/p/${encodeURIComponent(t)}">${esc(t)} 팀 열기</a></li>`).join("");
   return `<a class="crumb" href="#/projects" data-key="crumb"><i class="icon i-left" aria-hidden="true"></i>프로젝트</a><header class="page-head"><h1 tabindex="-1">${esc(p.display_name)}</h1><small>${p.archived_at ? "보관됨" : stateText(p)}</small></header>
     <code class="path-preview">${esc(p.canonical_path)}</code>
     ${p.exists === false ? '<p class="form-error">폴더를 찾을 수 없습니다. 옮기거나 지웠는지 확인하세요. 등록 정보는 그대로 있습니다.</p>' : ""}
     <p class="muted">최근 사용 ${timeText(p.last_opened_at)}</p>
     ${commonHTML(p, info)}
-    ${teams ? `<section class="home-section"><div class="section-title"><h2>연결된 에이전트 팀</h2></div><ul class="rows">${teams}</ul></section>` : ""}
+    <section class="home-section"><div class="section-title"><h2>연결된 에이전트 팀</h2></div>${teamHTML(p)}</section>
     <section class="home-section"><div class="section-title"><h2>표시 설정</h2></div>
       <form data-form="save" data-id="${esc(p.id)}">${input("display_name", "이름", 'maxlength="80" required')}
         <label class="field"><span>아이콘</span><select data-field="icon" data-key="field:icon">${Object.entries(ICONS).map(([k, [name]]) => `<option value="${k}">${name}</option>`).join("")}</select></label>
@@ -131,7 +145,7 @@ function rootsHTML(registry, error) {
   const rows = (registry?.scan_roots || []).map(r => `<li class="pick-row"><span></span><span><code>${esc(r.path)}</code><br><small>${!r.exists ? "폴더 없음" : r.confirmed ? "사용 중" : "서버 실행 옵션에서 가져옴 · 추천에만 사용"}</small></span>
     ${r.confirmed ? button("remove-root", "제거", { id: r.path, attrs: `aria-label="${esc(r.path)} 제거"` }) : button("add-root", "사용", { id: r.path, attrs: `aria-label="${esc(r.path)} 사용"` })}</li>`).join("");
   return `<p class="muted">이 경로 아래의 폴더만 고르거나 입력해서 등록할 수 있습니다. 제거해도 이미 등록한 프로젝트는 그대로입니다.</p>
-    ${rows ? `<ul class="rows">${rows}</ul>` : '<p class="overview-empty">탐색 경로가 없습니다.</p>'}
+    ${rows ? `<ul class="rows">${rows}</ul>` : '<p class="overview-empty">탐색 경로가 없습니다. 프로젝트를 모아 둔 폴더를 아래에 입력하세요.</p>'}
     <form data-form="root">${input("root", "추가할 폴더의 절대 경로", 'placeholder="~/projects" required')}
     ${error ? `<p class="form-error" role="alert">${esc(error)}</p>` : ""}
     <div class="add-footer"><button class="ui-action primary" data-key="root-submit">경로 추가</button></div></form>`;
@@ -168,7 +182,7 @@ function createHTML(registry, add) {
 function recommendHTML(add) {
   if (!add.candidates) return "";
   const missed = add.unreadable?.length ? `<p class="form-error">읽지 못한 탐색 경로: ${esc(add.unreadable.join(", "))}</p>` : "";
-  if (!add.candidates.length) return `${missed}<p class="overview-empty">새로 찾은 프로젝트가 없습니다.</p>`;
+  if (!add.candidates.length) return `${missed}<p class="overview-empty">새로 찾은 프로젝트가 없습니다. 다른 폴더에 있다면 ${button("mode", "탐색 경로 추가", { id: "roots", key: "no-found" })}</p>`;
   return `${missed}<ul class="rows">${add.candidates.map(c => `<li class="pick-row"><span></span><span><b>${esc(c.name)}</b><br><small>${esc(c.path)}</small></span>${button("register-found", "등록", { id: c.path, attrs: `aria-label="${esc(c.name)} 등록"` })}</li>`).join("")}</ul>`;
 }
 
@@ -260,7 +274,7 @@ function paintPage() {
   if (registry.error) return paint(box, `${head(title)}${failHTML(registry.error)}`, {});
   if (page.page !== "project") {
     const archived = page.page === "archive";
-    return paint(box, head(title) + alert + listHTML(registry.projects.filter(p => !!p.archived_at === archived), archived), {});
+    return paint(box, head(title) + alert + listHTML(registry.projects.filter(p => !!p.archived_at === archived), archived, registry.projects.some(p => p.archived_at)), {});
   }
   const p = registry.projects.find(x => x.id === page.id);
   if (!p) return paint(box, `${head(title)}<p class="overview-empty">등록된 프로젝트를 찾을 수 없습니다. <a href="#/projects">목록으로</a></p>`, {});
@@ -325,12 +339,13 @@ async function browse(mine, root, relative) {
 
 async function register(mine, path, candidate) {
   const { status, project } = await post("register", { path, candidate });
+  const linked = project.teams?.length ? ` 팀 ${project.teams.join(", ")}을(를) 연결했습니다.` : "";
   mine.done = { id: project.id, name: project.display_name,
-    text: { registered: "등록했습니다.", existing: "이미 등록된 폴더입니다.", archived: "보관함에 있는 폴더입니다. 열어서 꺼낼 수 있습니다." }[status] };
+    text: { registered: "등록했습니다.", existing: "이미 등록된 폴더입니다.", archived: "보관함에 있는 폴더입니다. 열어서 꺼낼 수 있습니다." }[status] + linked };
   changed();
 }
 
-function openAdd(from) {
+function openAdd(from, mode = "folder") {
   trigger = from;
   if (!dialog) {
     dialog = document.createElement("dialog");
@@ -344,8 +359,15 @@ function openAdd(from) {
     document.body.append(dialog);
   }
   if (!dialog.open) dialog.showModal();
-  setMode("folder");
-  dialog.querySelector('[data-key="mode:folder"]')?.focus();
+  setMode(mode);
+  dialog.querySelector(`[data-key="mode:${mode}"]`)?.focus();
+}
+
+/** 빈 화면에서 여는 추가 창. 추천할 후보가 있으면 추천 탭부터 보인다. */
+async function suggestAdd(from) {
+  let found = false;
+  try { found = (await get("/candidates")).candidates.length > 0; } catch { /* 창이 이유를 다시 보인다 */ }
+  openAdd(from, found ? "recommend" : "folder");
 }
 
 const inDialog = el => !!dialog?.contains(el);
@@ -381,6 +403,7 @@ async function edit(action, body) {
 }
 
 const DO = {
+  "suggest-add": el => suggestAdd(el),
   favorite: el => edit("update", { id: el.dataset.id, favorite: el.getAttribute("aria-pressed") !== "true" }),
   archive: el => edit("archive", { id: el.dataset.id }),
   restore: el => edit("restore", { id: el.dataset.id }),
@@ -438,7 +461,7 @@ const FORMS = {
 /** 확인 필요 요청을 읽음으로 남긴다. 실패하면 안 읽음으로 남을 뿐이라 원본을 여는 일을 막지 않는다. */
 const markSeen = (key, version) => post("seen", { key, version }).then(changed, () => {});
 
-const ProjectsView = { render, renderSettings, markOpened, settingsHTML, markSeen, openAdd, renderRoots, markHTML, listHTML, archivedTeams, detailHTML, dialogHTML };
+const ProjectsView = { render, renderSettings, markOpened, settingsHTML, markSeen, openAdd, suggestAdd, renderRoots, markHTML, listHTML, archivedTeams, detailHTML, dialogHTML };
 if (typeof module !== "undefined") module.exports = ProjectsView;
 else {
   globalThis.ProjectsView = ProjectsView;

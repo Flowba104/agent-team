@@ -539,23 +539,40 @@ def load_teams(repos, team):
     return teams
 
 
-def scan_teams(folders):
-    """폴더 아래 1~2단계 깊이의 프로젝트에 있는 메일함 -> [(repo, team, maildir)]"""
+def scan_teams(folders, repos=()):
+    """폴더 아래 1~2단계 깊이의 프로젝트와 repos 폴더 자체에 있는 메일함 -> [(repo, team, maildir)]"""
     found = {}
-    for folder in folders:
-        for pattern in ("*/.agent-mail", "*/.agent-mail-?*", "*/*/.agent-mail", "*/*/.agent-mail-?*"):
-            for d in sorted(folder.glob(pattern)):
-                if os.path.isdir(d):
-                    repo = d.parent.resolve()   # 링크로 들어와도 같은 팀으로 본다 (_resolve.sh 와 같은 규칙)
-                    found[repo / d.name] = (repo, d.name.removeprefix(".agent-mail-") if d.name != ".agent-mail" else repo.name, repo / d.name)
+    mail = (".agent-mail", ".agent-mail-?*")
+    places = [(f, f"{depth}{name}") for f in folders for depth in ("*/", "*/*/") for name in mail]
+    for folder, pattern in places + [(Path(r), name) for r in repos for name in mail]:
+        for d in sorted(folder.glob(pattern)):
+            if os.path.isdir(d):
+                repo = d.parent.resolve()   # 링크로 들어와도 같은 팀으로 본다 (_resolve.sh 와 같은 규칙)
+                found[repo / d.name] = (repo, d.name.removeprefix(".agent-mail-") if d.name != ".agent-mail" else repo.name, repo / d.name)
     return list(found.values())
 
 
-def refresh(teams, folders, fixed, clashes):
+REFRESH_LOCK = threading.Lock()   # 탐색 스레드와 등록 요청이 겹치지 않게
+
+
+def refresh(teams, folders, fixed, clashes, registry=None):
     """teams를 찾은 결과에 맞춘다. 그대로 있는 팀의 항목은 건드리지 않고, fixed(--repo로 준 팀)는 빼지 않는다."""
-    found = scan_teams(folders)
+    with REFRESH_LOCK:
+        _refresh(teams, folders, fixed, clashes, registry)
+
+
+def _refresh(teams, folders, fixed, clashes, registry):
+    repos, unread = [], False
+    if registry:
+        try:
+            repos = [p["canonical_path"] for p in registry.load()["projects"]]   # 보관한 것도. 알림을 놓치지 않게
+        except Exception as e:
+            unread = True
+            print(f"등록 정보를 읽지 못해 이미 연결한 팀은 그대로 둡니다: {e}", file=sys.stderr, flush=True)
+    found = scan_teams(folders, repos)
     maildirs = {t[2] for t in found}
-    for name in [n for n, t in teams.items() if n not in fixed and t[2] not in maildirs]:
+    # 등록 정보를 못 읽은 차례에는 메일함이 실제로 없어진 팀만 뺀다
+    for name in [n for n, t in teams.items() if n not in fixed and t[2] not in maildirs and not (unread and t[2].is_dir())]:
         print(f"팀 빠짐: {name} ({teams.pop(name)[2]})", flush=True)
     for t in found:
         if t[1] not in teams:

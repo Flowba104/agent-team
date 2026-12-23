@@ -612,6 +612,47 @@ async function remote({ page, base, url, overflow }) {
   async function go(query) { await page.evaluate(h => { location.hash = h; }, hash.replace("?agent=main", query)); }
 }
 
+// 처음 켠 상태: 빈 화면마다 이유와 다음 행동이 있고, 등록하면 팀이 연결된다
+async function empty(t) {
+  const { page, base, go, view, dialog, overflow } = t, width = page.viewportSize().width;
+  const ask = page.locator('dialog[aria-labelledby="ask-title"]');
+  const shot = async name => {
+    assert(await overflow() <= 0, `${name} 가로 넘침`);
+    if (process.env.CAPTURE) await page.screenshot({ path: path.join(process.env.CAPTURE, `${name}-${width}.png`), fullPage: true });
+  };
+  await go("#/home");
+  await page.locator("#home-attention").getByText("아직 볼 것이 없습니다").waitFor();
+  await settled(page);
+  await shot("empty-home");
+  await go("#/projects");
+  await view.getByRole("button", { name: "프로젝트 추가" }).waitFor();
+  await shot("empty-projects");
+  await go("#/usage");
+  await page.locator("#usage-view").getByText("codex login").waitFor();
+  await shot("empty-usage");
+
+  await go("#/home");
+  await page.locator(".topbar [data-explain]").click();
+  await ask.getByText("프로젝트를 먼저 등록하세요").waitFor();
+  assert.strictEqual(await ask.locator("select").count(), 0);
+  await shot("empty-briefing");
+  await ask.getByRole("button", { name: "프로젝트 추가" }).click();
+  await dialog.getByRole("button", { name: "가짜-팀 등록" }).click();   // 후보가 있으면 추천 탭으로 연다
+  await dialog.getByText("등록했습니다. 팀 가짜-팀을(를) 연결했습니다.").waitFor();
+  await page.keyboard.press("Escape");
+
+  // 팀이 없는 프로젝트
+  await go("#/projects");
+  await register(t, "가짜-날씨");
+  const plain = t.saved().projects.find(p => p.display_name === "가짜-날씨").id;
+  await go(`#/projects/${plain}`);
+  await view.getByText("이 프로젝트에 연결된 팀이 없습니다").waitFor();
+  await settled(page);
+  await shot("teamless-detail");
+  await page.locator("#projects-view [data-explain]").click();
+  await ask.getByText("연결된 팀이 없어 메일 없이 설명합니다").waitFor();
+}
+
 (async () => {
   const browser = await chromium.launch();
   const results = await Promise.allSettled([
@@ -622,6 +663,7 @@ async function remote({ page, base, url, overflow }) {
     ...[1440, 1024, 390].map(width => scenario(browser, "설명하기", width, briefing)),
     ...[1440, 1024, 390].map(width => scenario(browser, "원격 접속", width, remote, "remote")),
     ...[1440, 390].map(width => scenario(browser, "프로젝트 상세", width, detail)),
+    ...[1440, 390].map(width => scenario(browser, "빈 화면", width, empty, "empty")),
   ]);
   await browser.close();
   const failed = results.filter(r => r.status === "rejected");

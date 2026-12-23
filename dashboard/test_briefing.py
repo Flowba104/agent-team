@@ -295,6 +295,30 @@ class BriefingTests(unittest.TestCase):
         self.b.thread.join(10)
         self.assertNotIn(f'"project:{eid}"', self.claude.calls[-1][1])
 
+    def test_no_source_reasons(self):
+        def reason(target="workspace"):
+            with self.assertRaises(RegistryError) as caught:
+                self.b.start({"project": target, "type": "progress"})
+            self.assertEqual(caught.exception.status, 400)
+            return caught.exception.extra.get("reason")
+
+        with self.registry.edit() as data:
+            data["projects"] = []
+        self.assertEqual(reason(), "no_projects")
+        with self.registry.edit() as data:
+            gone = self.registry.add(data, self.tmp / "gone")["id"]
+        self.assertEqual(reason(), "folder_missing")
+        self.assertEqual(reason(gone), "folder_missing")
+        self.registry.archive({"id": gone})
+        self.assertEqual(reason(), "all_archived")
+        empty = self.tmp / "empty"
+        empty.mkdir()
+        with self.registry.edit() as data:
+            eid = self.registry.add(data, empty)["id"]
+        self.issues = {"issues": [], "error": None, "status": "no_repo"}
+        self.assertEqual(reason(eid), "no_sources")
+        self.assertEqual(self.claude.calls, [])
+
     def test_project_settings(self):
         codex = FakeProvider("codex")
         self.b = briefing_module.Briefing(self.root, self.registry, self.teams, providers=[self.claude, codex],

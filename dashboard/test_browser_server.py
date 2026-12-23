@@ -150,6 +150,15 @@ teams = {"가짜-팀": (team, "가짜-팀", mail, NoUsage())}
 briefing = Briefing(base / "knowledge", registry, teams, ttl=0,
                     providers=[FakeProvider("claude", "Claude Code", True), FakeProvider("codex", "Codex", False)],
                     issue_reader=lambda repo: {"issues": [], "error": None, "status": "no_repo"})
+# 두 번째 인자가 empty면 처음 켠 상태: 팀이 없고, 등록하면 그 폴더의 팀이 연결된다
+rescan = None
+if sys.argv[2:] == ["empty"]:
+    teams.clear()
+    agent_team.Usage = lambda *args: NoUsage()
+    rescan = lambda: agent_team.refresh(teams, [], set(), set(), registry)
+    limits.control_center_usage = lambda found: {"providers": [
+        provider("claude", "Claude Code", "pending", []), provider("codex", "Codex", "not_connected", []),
+        {**provider("antigravity", "Antigravity", "unavailable", []), "token_usage": {"status": "unverified", "entries": []}}]}
 # 두 번째 인자가 remote면 원격 모드. tmux는 가짜다: main은 빈 입력창, code1은 승인 대기
 access = None
 if sys.argv[2:] == ["remote"]:
@@ -161,6 +170,6 @@ if sys.argv[2:] == ["remote"]:
     server.capture = lambda session: screens[session].split("\n")
     server.tmux = lambda *args: "0" if args[0] == "display-message" else screens[args[-1].strip("=:")]
     (mail / "agents.conf").write_text("main:claude:opus\ncode1:claude:sonnet\n")
-srv = server.ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler(teams, NoIssues(), registry=registry, briefing=briefing, access=access))
+srv = server.ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler(teams, NoIssues(), registry=registry, briefing=briefing, access=access, rescan=rescan))
 print(srv.server_port, flush=True)
 srv.serve_forever()

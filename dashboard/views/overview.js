@@ -47,7 +47,10 @@ function reconcile(list, items, keyOf, htmlOf, emptyText) {
     if (!row) row = document.createElement("li");
     row.dataset.key = "__empty";
     row.className = "overview-empty";
-    row.textContent = emptyText;
+    if (row.dataset.html !== emptyText) {   // 링크와 버튼이 있다. 호출부는 정해진 문구만 넘긴다
+      row.innerHTML = emptyText;
+      row.dataset.html = emptyText;
+    }
     wanted.push(row);
     old.delete("__empty");
   }
@@ -55,7 +58,7 @@ function reconcile(list, items, keyOf, htmlOf, emptyText) {
   wanted.forEach((row, i) => {
     if (list.children[i] !== row) list.insertBefore(row, list.children[i] || null);
   });
-  if (focusedKey) [...list.children].find(row => row.dataset.key === focusedKey)?.querySelector("a")?.focus({ preventScroll: true });
+  if (focusedKey) [...list.children].find(row => row.dataset.key === focusedKey)?.querySelector("a, button")?.focus({ preventScroll: true });
 }
 
 const teamAPI = () => typeof module !== "undefined" ? require("./agent-team.js") : globalThis.AgentTeamView;
@@ -115,6 +118,23 @@ function pickProjects(registry) {
 const registeredHref = id => `#/projects/${encodeURIComponent(id)}`;
 const mark = p => globalThis.ProjectsView?.markHTML?.(p) ?? `<span class="project-mark" aria-hidden="true">${esc([...String(p.display_name)].slice(0, 2).join(""))}</span>`;
 
+const ADD = '<button type="button" class="ui-action" data-do="suggest-add" data-key="empty-add">프로젝트 추가</button>';
+
+/** 확인 필요가 0건인 이유. 볼 것이 없어서인지 정말 할 일이 없는지 나눈다. */
+function noAttention(data, registry) {
+  if (!registry?.projects || data.teams?.length) return "확인할 항목이 없습니다. 지금 할 일은 없습니다.";
+  if (!registry.projects.length) return `확인할 항목이 없습니다. 등록한 프로젝트와 연결된 팀이 없어 아직 볼 것이 없습니다. ${ADD}`;
+  return '확인할 항목이 없습니다. 연결된 팀이 없어 메일에서 올 항목이 없습니다. <a href="#/projects">프로젝트 보기</a>';
+}
+
+/** 즐겨찾기·최근 목록이 빈 이유와 다음 행동. */
+function noPicks(registry, none, todo) {
+  const all = registry.projects;
+  if (!all.length) return `등록한 프로젝트가 없어 ${none} ${ADD}`;
+  if (all.every(p => p.archived_at)) return `${none} 등록한 프로젝트가 모두 보관함에 있습니다. <a href="#/archive">보관함 열기</a>`;
+  return `${none} <a href="#/projects">${todo}</a>`;
+}
+
 function render(data, issueData, registry, conn) {
   const now = data?.now ? data.now * 1000 : Date.now();
   const status = (conn.state === "loading" ? "불러오는 중" : conn.state === "ok" ? `${new Date(now).toLocaleTimeString("ko-KR", { hour12: false })} 갱신` : conn.state === "lost" ? "서버 연결 끊김 · 다시 연결 중" : `서버 오류 · ${conn.msg || "응답 없음"}`);
@@ -143,16 +163,16 @@ function render(data, issueData, registry, conn) {
     x => `<div class="request-row"><div><div class="muted"><b>${esc(x.project)}</b> ${esc(x.who)} <span class="request-type">${x.type}</span> ${waited(x.time, now)}${isSeen(x) ? " · 읽음" : ""}</div>
       <p${isSeen(x) ? ' style="font-weight:400"' : ""}>${esc(x.title || x.reasons[0])}</p>${x.title ? `<small>${esc(x.reasons.join(" · "))}</small>` : ""}</div>
       <a class="ui-action" href="${esc(x.href)}"${x.external ? ' target="_blank" rel="noopener noreferrer"' : ""} aria-label="${esc(`${x.project} ${x.title || x.reasons[0]} ${x.action}`)}">${x.action}</a></div>`,
-    !data ? (conn.state === "loading" ? "불러오는 중" : "확인 목록을 읽지 못했습니다.") : !issueData ? "GitHub 확인 중" : warnings.length ? "일부 원본을 읽지 못해 남은 항목이 있는지 알 수 없습니다." : "확인할 항목이 없습니다.");
+    !data ? (conn.state === "loading" ? "불러오는 중" : "확인 목록을 읽지 못했습니다.") : !issueData ? "GitHub 확인 중" : warnings.length ? "일부 원본을 읽지 못해 남은 항목이 있는지 알 수 없습니다." : noAttention(data, registry));
 
   const { favorites, recent } = pickProjects(registry);
   const unread = !registry ? "불러오는 중" : registry.error ? "등록 목록을 읽지 못했습니다." : "";
   reconcile(document.getElementById("home-favorites"), favorites, p => p.id,
     p => `<a class="tile" href="${esc(registeredHref(p.id))}">${mark(p)}<span><b>${esc(p.display_name)}</b><small>${p.exists === false ? "폴더 없음" : p.teams?.length ? "에이전트 연결됨" : "로컬 프로젝트"}</small></span><span aria-label="즐겨찾기">★</span></a>`,
-    unread || "즐겨찾기한 프로젝트가 없습니다.");
+    unread || noPicks(registry, "즐겨찾기한 프로젝트가 없습니다.", "목록에서 ☆ 누르기"));
   reconcile(document.getElementById("home-recent"), recent, p => p.id,
     p => `<a class="pick-row" href="${esc(registeredHref(p.id))}">${mark(p)}<span><b>${esc(p.display_name)}</b>${p.favorite ? ' <span aria-label="즐겨찾기">★</span>' : ""}</span><small>${esc(new Date(toMs(p.last_opened_at)).toLocaleString("ko-KR", { month: "long", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }))}</small></a>`,
-    unread || "최근에 연 프로젝트가 없습니다.");
+    unread || noPicks(registry, "최근에 연 프로젝트가 없습니다.", "프로젝트 열기"));
 }
 
 const OverviewView = { projectHref, linkFor, issueRows, attentionRows, pickProjects, registeredHref, render };

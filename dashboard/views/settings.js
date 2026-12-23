@@ -17,7 +17,9 @@ function render(data, conn, registry) {
   const archived = globalThis.ProjectsView?.archivedTeams(registry);
   const projects = (data.projects || []).filter(p => !archived?.has(p.team));
   status.textContent = `${projects.length}개 팀`;
-  const html = projects.length ? projects.map(p => `<li><div><b>${esc(p.team)}</b><small>${esc(p.repo)}</small><small>${esc(p.maildir)}</small></div></li>`).join("") : '<li class="settings-empty">찾은 팀이 없습니다.</li>';
+  const empty = data.projects?.length ? '보관한 팀을 빼면 찾은 팀이 없습니다. <a href="#/archive">보관함 열기</a>'
+    : `찾은 팀이 없습니다. 팀 폴더가 있는 프로젝트를 등록하면 연결됩니다. <button type="button" class="ui-action" data-do="suggest-add" data-key="teams-add">프로젝트 추가</button>`;
+  const html = projects.length ? projects.map(p => `<li><div><b>${esc(p.team)}</b><small>${esc(p.repo)}</small><small>${esc(p.maildir)}</small></div></li>`).join("") : `<li class="settings-empty">${empty}</li>`;
   if (list.dataset.html !== html) {
     list.innerHTML = html;
     list.dataset.html = html;

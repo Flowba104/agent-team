@@ -47,6 +47,21 @@ const UsageView = (() => {
     }
   }
 
+  const LOGIN = { claude: "claude를 실행한 뒤 /login을 입력하세요.", codex: "codex login을 실행하세요.", antigravity: "agy를 실행해 로그인하세요." };
+
+  // 서버가 준 status와 retry_at으로만 말한다. 모르는 원인은 짐작하지 않는다
+  function nextStep(provider) {
+    const retry = timeLabel(provider.retry_at);
+    const wait = retry ? `${retry}까지 기다리면 다시 조회할 수 있습니다.` : "";
+    switch (provider.status) {
+      case "not_connected": return `계정이 연결되어 있지 않습니다. 터미널에서 ${LOGIN[provider.id] || "로그인 명령 확인 불가"}`;
+      case "backoff": return wait || "다시 조회할 시각은 확인 불가입니다.";
+      case "unavailable": return `원인 확인 불가. ${wait || "다시 조회할 시각도 확인 불가입니다."}`;
+      case "pending": return "팀이 연결된 프로젝트를 등록하면 조회합니다.";
+      default: return "";
+    }
+  }
+
   function windowRow(windowInfo, stale) {
     const row = el("li");
     row.append(el("strong", null, windowInfo.label));
@@ -120,6 +135,14 @@ const UsageView = (() => {
     const heading = el("div", "section-title");
     heading.append(el("h3", null, label));
     tile.append(heading, el("p", "muted", stateLabel(provider)));
+    const step = compact ? "" : nextStep(provider);   // 홈은 첫 줄의 상태만. 길어지면 확인 필요가 첫 화면에서 밀린다
+    if (step) tile.append(el("p", "muted", step));
+    if (!compact && provider.status === "pending") {
+      const add = el("button", "ui-action", "프로젝트 추가");
+      add.type = "button";
+      add.setAttribute("data-do", "suggest-add");
+      tile.append(add);
+    }
     // null은 기록을 읽지 못한 것이다. 0회로 적지 않는다
     if (!compact && calls !== undefined && (provider.id === "claude" || provider.id === "codex")) {
       const count = calls?.[provider.id];

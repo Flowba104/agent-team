@@ -27,7 +27,7 @@ async function getJSON(url, options) {
     if (response.status === 401) globalThis.toLogin?.();
     data = await response.json();
   } catch { throw new Error("서버에 연결하지 못했습니다."); }
-  if (!response.ok) throw new Error(data.error || "요청을 처리하지 못했습니다.");
+  if (!response.ok) throw Object.assign(new Error(data.error || "요청을 처리하지 못했습니다."), { data });
   return data;
 }
 
@@ -248,13 +248,42 @@ function openProof(el) {
 
 let ask = null, asker = null, form = null;
 
-function openAsk(from, target, projects) {
+// 왜 설명할 수 없는지에 따른 다음 행동. 나머지 이유는 서버 문구가 할 일까지 말한다
+function nextStep(reason) {
+  if (reason === "no_projects") return h("button", { type: "button", class: "ui-action primary", text: "프로젝트 추가",
+    onclick: () => { ask.close(); globalThis.ProjectsView?.suggestAdd(asker); } });
+  if (reason === "all_archived") return h("a", { class: "ui-action", href: "#/archive", text: "보관함 열기", onclick: () => ask.close() });
+  return null;
+}
+
+// 팀이 없어도 설명은 만든다. 끈 것과 없는 것은 다른 말로 알린다
+function teamNote(p) {
+  if (!p) return "";
+  if (p.modules?.agent_team === false) return "Agent Team 모듈을 꺼 두어 메일 없이 설명합니다.";
+  return p.teams?.length ? "" : "연결된 팀이 없어 메일 없이 설명합니다.";
+}
+
+/** total: 보관한 것까지 센 등록 수. 등록 목록을 읽지 못했으면 undefined */
+function openAsk(from, target, projects, total) {
   asker = from;
   if (!ask) {
     ask = h("dialog", { class: "add-dialog", "aria-labelledby": "ask-title" });
     ask.addEventListener("keydown", e => { if (e.key === "Escape") e.stopPropagation(); });
     ask.addEventListener("close", () => { form = null; if (document.activeElement === document.body) asker?.focus(); });
     document.body.append(ask);
+  }
+  const top = h("div", { class: "add-top" }, h("h2", { id: "ask-title", tabindex: "-1", text: "설명하기" }),
+    h("button", { type: "button", class: "ui-action icon-action", "aria-label": "설명하기 창 닫기", text: "✕", onclick: () => ask.close() }));
+  // 고를 것이 없으면 눌러 보기 전에 알린다
+  if (!projects.length && total !== undefined && (target === "workspace" || target === null)) {
+    form = null;
+    const reason = total ? "all_archived" : "no_projects";
+    const next = nextStep(reason);
+    ask.replaceChildren(top, h("p", { text: total ? "등록한 프로젝트가 모두 보관함에 있습니다. 보관함에서 꺼내면 설명할 수 있습니다."
+      : "설명할 프로젝트가 없습니다. 프로젝트를 먼저 등록하세요." }), h("div", { class: "add-footer" }, next));
+    if (!ask.open) ask.showModal();
+    next.focus();
+    return;
   }
   const mine = form = { type: route && shown ? route.type : "progress", error: "", providers: null, busy: false };
   const targets = [["workspace", "작업 공간 전체"], ...projects.map(p => [p.id, p.display_name])];
@@ -268,7 +297,14 @@ function openAsk(from, target, projects) {
     mine.status.textContent = "";
     showLimit(mine);
   });
-  mine.target.addEventListener("change", () => { if (!mine.picked) providers(mine); });
+  mine.note = h("p", { class: "muted", "data-ask": "team" });
+  const note = () => {
+    mine.note.textContent = teamNote(projects.find(p => p.id === mine.target.value));
+    mine.note.hidden = !mine.note.textContent;
+  };
+  note();
+  mine.target.addEventListener("change", () => { note(); mine.next.replaceChildren(); if (!mine.picked) providers(mine); });
+  mine.next = h("div", { class: "row-actions" });
   mine.status = h("p", { class: "form-error", role: "alert" });
   if (target === null) mine.status.textContent = "이 팀의 프로젝트는 등록되지 않아 대상을 작업 공간 전체로 두었습니다. 이 프로젝트만 보려면 먼저 등록하세요.";
   mine.start = h("button", { type: "submit", class: "ui-action primary", text: "시작" });
@@ -276,17 +312,16 @@ function openAsk(from, target, projects) {
     mine.type = id;
     for (const b of ask.querySelectorAll("[data-type]")) b.setAttribute("aria-pressed", String(b === e.currentTarget));
   } }));
-  ask.replaceChildren(
-    h("div", { class: "add-top" }, h("h2", { id: "ask-title", tabindex: "-1", text: "설명하기" }),
-      h("button", { type: "button", class: "ui-action icon-action", "aria-label": "설명하기 창 닫기", text: "✕", onclick: () => ask.close() })),
+  ask.replaceChildren(top,
     h("form", { onsubmit: e => { e.preventDefault(); submit(mine); } },
       h("label", { class: "field" }, h("span", { text: "대상" }), mine.target),
+      mine.note,
       h("p", { class: "brief-label", text: "설명 유형" }),
       h("ul", { class: "add-options", "aria-label": "설명 유형" }, ...types.map(b => h("li", {}, b))),
       h("label", { class: "field" }, h("span", { text: "Provider" }), mine.provider),
       mine.limit,
       h("p", { class: "muted", text: "AI를 최대 한 번 부릅니다. 바뀐 것이 없으면 부르지 않습니다." }),
-      mine.status, h("div", { class: "add-footer" }, mine.start)));
+      mine.status, mine.next, h("div", { class: "add-footer" }, mine.start)));
   if (!ask.open) ask.showModal();
   types.find(b => b.getAttribute("aria-pressed") === "true")?.focus();
   providers(mine);
@@ -326,6 +361,7 @@ async function submit(mine) {
   if (mine.busy) return;
   mine.busy = mine.start.disabled = true;
   mine.status.textContent = "";
+  mine.next.replaceChildren();
   const id = mine.target.value, key = href(id, mine.type);
   try {
     const out = await post({ project: id, type: mine.type, full: false, ...(mine.provider.disabled ? {} : { provider: mine.provider.value }) });
@@ -335,6 +371,8 @@ async function submit(mine) {
     if (location.hash === key) { actionError = ""; load(); } else location.hash = key;
   } catch (e) {
     mine.status.textContent = e.message;
+    const next = nextStep(e.data?.reason);
+    if (next) mine.next.replaceChildren(next);
     mine.busy = mine.start.disabled = false;
   }
 }

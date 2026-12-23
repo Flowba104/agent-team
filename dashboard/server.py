@@ -193,7 +193,7 @@ def project_info(found, teams, briefing, issue_cache, issues_read):
 
 
 def make_handler(live, issue_cache=None, repo_reader=None, issue_status_reader=None, registry=None, briefing=None,
-                 access=None):
+                 access=None, rescan=None):
     """live: {팀 이름: (repo, team, maildir, usage)}. --scan이면 실행 중에 바뀐다.
     access가 있으면 원격 모드: 모든 요청에 로그인 쿠키가 필요하고 메시지를 보낼 수 있다.
     registry가 없으면 등록 API를 끈다. 실제 설정 파일을 쓰는 것은 main()뿐이다."""
@@ -340,7 +340,19 @@ def make_handler(live, issue_cache=None, repo_reader=None, issue_status_reader=N
             body = self.post_body(raw)
             if action is None:
                 raise projects_module.RegistryError(404, "없는 동작입니다.")
-            return action(registry, body)
+            result = action(registry, body)
+            if result.get("status") in ("registered", "created", "existing", "archived"):
+                self.connect_teams(result["project"])
+            return result
+
+        def connect_teams(self, project):
+            """등록하자마자 팀을 연결한다. 실패해도 등록은 성공이고 다음 탐색이 다시 찾는다."""
+            if rescan:
+                try:
+                    rescan()
+                except Exception as e:
+                    print(f"프로젝트 찾기 실패: {e!r}", file=sys.stderr, flush=True)
+            project["teams"] = [name for name, team in dict(live).items() if str(Path(team[0]).resolve()) == project["canonical_path"]]
 
         def briefing_ready(self):
             self.local_only()
@@ -600,12 +612,14 @@ def main():
             access = Access(args.token_file or registry.path.parent / "access-token")
         except (OSError, ValueError) as e:
             sys.exit(f"원격 모드를 켜지 못했습니다: {e}")
+    # --repo로만 띄우면 팀 목록은 그대로다
+    scan = (teams, folders, set(teams), set(), registry) if folders else None
     srv = ThreadingHTTPServer((args.listen or args.host, args.port),
-                              make_handler(teams, registry=registry, briefing=briefing, access=access))
+                              make_handler(teams, registry=registry, briefing=briefing, access=access,
+                                           rescan=scan and (lambda: refresh(*scan))))
     for _, team, maildir, _ in teams.values():
         print(f"팀 {team} ({maildir})")
     if folders:
-        scan = (teams, folders, set(teams), set())
         refresh(*scan)
         threading.Thread(target=keep_scanning, args=scan, daemon=True).start()
     print(f"대시보드: http://localhost:{args.port}   (Ctrl-C로 종료)")

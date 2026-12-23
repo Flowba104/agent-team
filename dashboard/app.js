@@ -84,7 +84,12 @@ function syncTeams() {
   if (!wanted.length) {
     const row = document.createElement("li");
     row.className = "overview-empty";
-    row.textContent = conn.state === "loading" || (conn.state === "ok" && !registryData) ? "불러오는 중" : conn.state === "ok" ? "찾은 팀이 없습니다." : "팀 목록을 읽지 못했습니다.";
+    row.textContent = conn.state === "loading" || (conn.state === "ok" && !registryData) ? "불러오는 중" : conn.state === "ok" ? "찾은 팀이 없습니다. " : "팀 목록을 읽지 못했습니다.";
+    if (conn.state === "ok" && registryData) {
+      // 팀은 있는데 모두 보관한 것과 정말 없는 것은 할 일이 다르다
+      if (archived?.size && projectList.length) row.append(Object.assign(document.createElement("a"), { href: "#/archive", textContent: "보관함 보기" }));
+      else row.append("등록한 프로젝트 폴더에서 agt init을 실행하면 자동으로 연결됩니다.");
+    }
     wanted.push(row);
   }
   wanted.forEach((row, i) => {
@@ -461,7 +466,7 @@ if (typeof module !== "undefined") {
   document.addEventListener("click", e => {
     const el = e.target.closest("[data-explain]");
     if (!el) return;
-    const open = () => globalThis.BriefingView?.openAsk(el, explainTarget(), Overview.pickProjects(registryData).active);
+    const open = () => globalThis.BriefingView?.openAsk(el, explainTarget(), Overview.pickProjects(registryData).active, registryData?.projects?.length);
     if (registryData?.projects) return open();
     getJSON("/api/registry").catch(() => null).then(data => { if (data?.projects) registryData = data; open(); });
   });
