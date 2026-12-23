@@ -23,13 +23,13 @@ if __package__ and "." in __package__:
     from ..core.provider import ProviderError, providers as default_providers
     from ..core.session_log import mask
     from ..modules import agent_team, repo as repo_module
-    from ..modules.projects import RegistryError
+    from ..modules.projects import Registry, RegistryError
     from .validation import validate_report
 else:
     from core.provider import ProviderError, providers as default_providers
     from core.session_log import mask
     from modules import agent_team, repo as repo_module
-    from modules.projects import RegistryError
+    from modules.projects import Registry, RegistryError
     from reports.validation import validate_report
 
 WORKSPACE = "workspace"
@@ -245,7 +245,12 @@ def mail_basis(team):
                       digest([[(t["id"], t["missing"], t["work"]["state"]) for t in threads], mail_lines(team)])]}
 
 
+OFF_NOTES = {"agent_team": "Agent Team 모듈이 꺼져 있어 메일을 읽지 않았습니다", "repo": "Git·이슈 모듈이 꺼져 있어 이슈를 읽지 않았습니다"}
+
+
 def issue_basis(issues):
+    if issues.get("status") == "off":
+        return "off"
     if issues.get("error"):
         return None
     return {str(i["number"]): [i["state"], digest(i.get("title")), digest(i.get("body"))] for i in issues.get("issues", [])}
@@ -458,13 +463,20 @@ class Briefing:
             self.cache[(kind, repo)] = (time.monotonic() + self.ttl, value)
         return value
 
+    def default_provider(self, project):
+        chosen = project.get("default_provider")
+        return chosen if isinstance(chosen, str) and chosen in self.providers else "claude"
+
     def sources(self, project):
         repo = project["canonical_path"]
+        off = [m for m, on in Registry.modules(project).items() if not on]   # 끈 모듈의 원본은 읽지 않는다
         if not os.path.isdir(repo):
             return {"git": {"ok": False, "repo": False, "root": None, "branch": None, "head": None, "files": {}, "dirty": {}},
-                    "issues": {"issues": [], "error": "폴더를 읽지 못했습니다"}, "team": None, "repo": repo}
-        return {"git": git_state(repo), "issues": self.cached("issues", repo, self.issue_reader),
-                "team": self.team_of(repo), "repo": repo}
+                    "issues": {"issues": [], "error": "폴더를 읽지 못했습니다"}, "team": None, "repo": repo, "off": off}
+        issues = ({"issues": [], "error": OFF_NOTES["repo"], "status": "off"} if "repo" in off
+                  else self.cached("issues", repo, self.issue_reader))
+        return {"git": git_state(repo), "issues": issues, "team": None if "agent_team" in off else self.team_of(repo),
+                "repo": repo, "off": off}
 
     def basis(self, src):
         g = src["git"]
@@ -496,6 +508,9 @@ class Briefing:
             return "unknown", ["git 저장소를 읽지 못했습니다"], False
         now = self.basis(src)
         stale, unknown, rewrite = [], [], False
+        # 모듈을 새로 껐으면 이전 글에 그 원본 내용이 있을 수 있어 이어 쓰지 않는다
+        if ("agent_team" in src["off"] and old.get("mail")) or ("repo" in src["off"] and old.get("issues") != "off"):
+            rewrite = True
         if old.get("files") is None:
             stale.append("분석 때 읽지 못한 저장소를 이제 읽을 수 있습니다")
         if old.get("head") != now["head"]:
@@ -530,6 +545,7 @@ class Briefing:
     def check_workspace(self, summaries, stored):
         old = stored["basis"].get("projects", {})
         stale, unknown = [], []
+        rewrite = any(set(s["off"]) - set(old[pid].get("off", [])) for pid, s in summaries.items() if pid in old)
         for pid in set(old) | set(summaries):
             name = summaries[pid]["name"] if pid in summaries else pid
             if pid not in old or pid not in summaries:
@@ -540,7 +556,7 @@ class Briefing:
                 else:
                     stale.append(f"바뀐 프로젝트: {name}")
         if stale:
-            return "stale", stale + unknown, False
+            return "stale", stale + unknown, rewrite
         return ("unknown", unknown, False) if unknown else ("fresh", [], False)
 
     def states(self, project, names):
@@ -580,13 +596,15 @@ class Briefing:
                 last = mask(log[0].replace("\t", " ")) if log else "확인 불가"
                 lines += ["최근 커밋:", *[f"- {c}" for c in commits]]
             open_issues = None
-            if issues.get("error"):
+            if "repo" in src["off"]:
+                open_issues = "꺼 둠"
+            elif issues.get("error"):
                 unread.append("이슈")
             elif issues.get("status") == "connected":
                 titles = [mask(i["title"]) for i in issues["issues"] if i["state"] == "OPEN"]
                 open_issues = len(titles)
                 lines += ["열린 이슈:", *[f"- {t}" for t in titles[:20]]]
-            waiting = None
+            waiting = "꺼 둠" if "agent_team" in src["off"] else None
             mail = src["team"] and read_mail(src["team"])
             if src["team"] and mail is None:
                 unread.append("메일")
@@ -596,12 +614,15 @@ class Briefing:
                 lines += ["답장 대기:", *[f"- {t}" for t in titles[:10]]]
             for section in ("overview", "progress"):
                 stored, _ = self.load_section(p["id"], section)
+                if stored and (("agent_team" in src["off"] and stored["basis"].get("mail"))
+                               or ("repo" in src["off"] and stored["basis"].get("issues") != "off")):
+                    stored = None
                 first = stored and next((b.get("lead") or b.get("md") for b in stored["blocks"]
                                          if b.get("lead") or b.get("md")), None)
                 if first:
                     lines.append(f"{SECTIONS[section]} 요약: {re.split(r'(?<=다[.])', first)[0][:200]}")
             body = "\n".join(lines)
-            out[p["id"]] = {"name": p["display_name"], "text": body, "hash": digest(body), "unread": unread,
+            out[p["id"]] = {"name": p["display_name"], "text": body, "hash": digest(body), "unread": unread, "off": src["off"],
                             "row": {"name": mask(p["display_name"]), "last_commit": last,
                                     "open_issues": "확인 불가" if open_issues is None else open_issues,
                                     "waiting": "확인 불가" if waiting is None else waiting}}
@@ -659,8 +680,9 @@ class Briefing:
             if pid in changed and share > 100:
                 text = s["text"][:share]
                 prompt.add(f"project:{pid}", text, source=text, title=s["name"])
-        basis = {"projects": {pid: {"hash": s["hash"], "unread": s["unread"]} for pid, s in summaries.items()}}
-        return prompt, {t: {"basis": basis, "inputs": {}, "notes": []} for t in targets}
+        basis = {"projects": {pid: {"hash": s["hash"], "unread": s["unread"], "off": s["off"]} for pid, s in summaries.items()}}
+        notes = [f"{s['name']}: {OFF_NOTES[m]}" for s in summaries.values() for m in s["off"]]
+        return prompt, {t: {"basis": basis, "inputs": {}, "notes": notes} for t in targets}
 
     def build_project(self, src, targets, states, full):
         repo, g, team = src["repo"], src["git"], src["team"]
@@ -687,6 +709,13 @@ class Briefing:
         report = agent_team.report_snapshot(team_info, {"commits": self.commit_reader(repo), "issues": src["issues"]})
         useful = {k: v for k, v in report["datasets"].items()   # 메일·일정 통계는 진행 상황을 설명할 때만 쓴다
                   if k == "key_metrics" or MAIL_SECTIONS & set(targets) or (k == "issue_status" and ISSUE_SECTIONS & set(targets))}
+        if "agent_team" in src["off"]:   # 읽지 않은 메일을 0통으로 보이지 않는다
+            useful = {k: v for k, v in useful.items() if k in ("key_metrics", "issue_status")}
+            if "key_metrics" in useful:
+                values = {k: v for k, v in useful["key_metrics"]["values"].items() if k != "total_mail_count"}
+                useful["key_metrics"] = {**useful["key_metrics"], "values": values}
+        if "repo" in src["off"]:
+            useful.pop("issue_status", None)
         add_datasets(prompt, cap_datasets(useful))
 
         if ISSUE_SECTIONS & set(targets):
@@ -783,11 +812,12 @@ class Briefing:
                 if ref.startswith("file:"):
                     return ref[5:] in g["files"] and ref[5:] not in moved
                 if ref.startswith("issue:#"):
-                    return (basis["issues"] or {}).get(ref[7:]) == (old.get("issues") or {}).get(ref[7:], ())
+                    now, then = basis["issues"], old.get("issues")
+                    return isinstance(now, dict) and isinstance(then, dict) and now.get(ref[7:]) == then.get(ref[7:], ())
                 return ref.startswith("commit:")
             self.carry(prompt, stored, valid)
 
-        notes = []
+        notes = [OFF_NOTES[m] for m in src["off"]]
         if excluded:
             counts = {}
             for why in excluded.values():
@@ -807,9 +837,11 @@ class Briefing:
             raise RegistryError(400, "없는 설명 유형입니다.")
         if not isinstance(full, bool):
             raise RegistryError(400, "full은 true 또는 false여야 합니다.")
-        provider = self.providers.get(body.get("provider") or "claude")
-        if provider is None or not provider.available():
-            raise RegistryError(400, "사용할 수 없는 Provider입니다.")
+        chosen = body.get("provider")
+        provider = self.providers.get(chosen or self.default_provider(project))
+        if provider is None or not provider.available():   # 다른 것으로 몰래 바꾸지 않는다
+            raise RegistryError(400, "사용할 수 없는 Provider입니다." if chosen else
+                                "기본 Provider를 쓸 수 없습니다. 설명하기에서 다른 Provider를 고르세요.")
         if not self.lock.acquire(blocking=False):
             raise RegistryError(409, "다른 설명을 만드는 중입니다.")
         lockfile, started = None, False
@@ -973,7 +1005,7 @@ class Briefing:
         else:
             doc = self.document(project, kind)
         return {**doc, "types": [{"id": k, "label": v[0]} for k, v in TYPES.items()],
-                "providers": [{"id": p.id, "label": p.label, "available": p.available(), "default": p.id == "claude"}
+                "providers": [{"id": p.id, "label": p.label, "available": p.available(), "default": p.id == self.default_provider(project)}
                               for p in self.providers.values()],
                 "reports": self.reports(project["id"]), "job": self.job}
 

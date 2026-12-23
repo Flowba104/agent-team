@@ -373,6 +373,22 @@ async function briefing(t) {
 
   // 프로젝트 상세에서는 그 프로젝트가 기본 대상이다
   await go(`#/projects/${id}`);
+  // 기본 Provider를 쓸 수 없으면 몰래 바꾸지 않고 고르게 한다. 직접 고른 뒤에는 대상을 바꿔도 그대로다
+  const conf = path.join(base, "conf/projects.json"), kept = fs.readFileSync(conf, "utf8");
+  const changed = JSON.parse(kept);
+  changed.schema_version = 2;
+  changed.projects[0].default_provider = "codex";
+  fs.writeFileSync(conf, JSON.stringify(changed));
+  await page.locator("#projects-view [data-explain]").click();
+  await ask.getByText("기본 Provider를 쓸 수 없습니다").waitFor();
+  assert(await ask.getByRole("button", { name: "시작" }).isDisabled());
+  await ask.locator("[data-ask=target]").selectOption("workspace");
+  await ask.locator("[data-ask=provider]").selectOption("claude");
+  await ask.locator("[data-ask=target]").selectOption(id);
+  assert.strictEqual(await ask.locator("[data-ask=provider]").inputValue(), "claude");
+  assert(await ask.getByRole("button", { name: "시작" }).isEnabled());
+  await page.keyboard.press("Escape");
+  fs.writeFileSync(conf, kept);
   await page.locator("#projects-view [data-explain]").click();
   assert.strictEqual(await ask.locator("[data-ask=target]").inputValue(), id);
   await start();
@@ -465,7 +481,11 @@ async function briefing(t) {
 // 상세 화면의 공통/전용 구분과 프로젝트별 설정
 async function detail({ page, base, go, view, overflow }) {
   const width = page.viewportSize().width;
-  const shot = async name => { if (process.env.CAPTURE) await page.screenshot({ path: path.join(process.env.CAPTURE, `${name}-${width}.png`), fullPage: true }); };
+  const shot = async name => {
+    if (!process.env.CAPTURE) return;
+    await page.evaluate(() => scrollTo(0, 0));   // 스크롤한 채 전체를 찍으면 건너뛰기 링크가 본문 위에 찍힌다
+    await page.screenshot({ path: path.join(process.env.CAPTURE, `${name}-${width}.png`), fullPage: true });
+  };
   const conf = path.join(base, "conf/projects.json");
   const original = JSON.stringify({ schema_version: 1, scan_roots: [], projects: [
     { id: "aaaaaaaaaaaa", display_name: "혼자 하는 일", canonical_path: fs.realpathSync(path.join(base, "work/가짜-서점")) },
@@ -481,6 +501,7 @@ async function detail({ page, base, go, view, overflow }) {
   await section("이슈").getByText("확인 불가 · 원격이 없습니다").waitFor();
   await section("브리핑").getByText("아직 없음").waitFor();
   await section("상태").getByText("커밋").waitFor();
+  assert.strictEqual(await view.locator("a.crumb").getAttribute("href"), "#/projects");
   assert(await tabs.isHidden() && await page.locator("#detail").isHidden());
   assert(await overflow() <= 0, "공통 화면 가로 넘침");
 

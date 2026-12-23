@@ -238,7 +238,7 @@ function loadIssues() {
 function loadRegistry() {
   const mine = ++registryTurn;
   return registryReady = getJSON("/api/registry").catch(() => null).then(data => {
-    if (mine !== registryTurn) return;
+    if (mine !== registryTurn) return registryReady;   // 더 새 요청이 있으면 그것까지 기다린다
     // 실패하면 예전 값을 버려 오류 화면이 되고, 그동안 화면에서 쓰기를 할 수 없다
     registryData = data?.projects ? data : { error: data?.error || "서버 연결 끊김" };
     if (route.page !== "project") { render(); renderSearch(); }
@@ -276,7 +276,7 @@ async function tick() {
   }
 
   if (current.page === "project") {
-    if (!registryData) await registryReady;   // 끈 모듈은 조회하지 않는다
+    await registryReady;   // 끈 모듈은 조회하지 않는다. 화면을 옮긴 직후에는 새 등록 정보를 기다린다
     if (mine !== turn || hash !== location.hash) return;
     if (agentTeamOff()) {
       render();

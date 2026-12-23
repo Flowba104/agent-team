@@ -91,8 +91,8 @@ const SECTIONS = [["상태", null, stateHTML], ["확인 필요", null, attention
 function commonHTML(p, info) {
   if (!info) return '<p class="overview-empty">불러오는 중</p>';
   if (info.error) return `<p>${unknown(esc(info.error))}</p>`;
-  return SECTIONS.filter(([, module]) => !module || p.modules?.[module] !== false).map(([name, , html]) =>
-    `<section class="home-section"><div class="section-title"><h2>${name}</h2></div>${html(p, info)}</section>`).join("");
+  return `<div class="common">${SECTIONS.filter(([, module]) => !module || p.modules?.[module] !== false).map(([name, , html]) =>
+    `<section class="home-section"><div class="section-title"><h2>${name}</h2></div>${html(p, info)}</section>`).join("")}</div>`;
 }
 
 function settingsHTML(registry, drafts, error) {
@@ -113,8 +113,8 @@ function settingsHTML(registry, drafts, error) {
 }
 
 function detailHTML(p, info) {
-  const teams = (p.teams || []).map(t => `<li class="pick-row"><a href="#/p/${encodeURIComponent(t)}">${esc(t)} 팀 열기</a></li>`).join("");
-  return `<header class="page-head"><h1 tabindex="-1">${esc(p.display_name)}</h1><small>${p.archived_at ? "보관됨" : stateText(p)}</small></header>
+  const teams = (p.modules?.agent_team === false ? [] : p.teams || []).map(t => `<li class="pick-row"><a href="#/p/${encodeURIComponent(t)}">${esc(t)} 팀 열기</a></li>`).join("");
+  return `<a class="crumb" href="#/projects" data-key="crumb"><i class="icon i-left" aria-hidden="true"></i>프로젝트</a><header class="page-head"><h1 tabindex="-1">${esc(p.display_name)}</h1><small>${p.archived_at ? "보관됨" : stateText(p)}</small></header>
     <code class="path-preview">${esc(p.canonical_path)}</code>
     ${p.exists === false ? '<p class="form-error">폴더를 찾을 수 없습니다. 옮기거나 지웠는지 확인하세요. 등록 정보는 그대로 있습니다.</p>' : ""}
     <p class="muted">최근 사용 ${timeText(p.last_opened_at)}</p>
@@ -192,7 +192,7 @@ let dialog = null, trigger = null, add = null;
 function paint(container, html, values) {
   if (container.painted !== html) {
     const active = container.contains(document.activeElement) ? document.activeElement : null;
-    const key = active?.dataset.key, caret = active?.tagName === "INPUT" ? [active.selectionStart, active.selectionEnd] : null;
+    const key = active?.dataset.key, caret = active?.selectionStart != null ? [active.selectionStart, active.selectionEnd] : null;
     container.innerHTML = html;
     container.painted = html;
     if (active) {

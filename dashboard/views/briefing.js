@@ -262,7 +262,13 @@ function openAsk(from, target, projects) {
   mine.target.value = targets.some(t => t[0] === target) ? target : "workspace";
   mine.provider = h("select", { "data-ask": "provider", disabled: true }, h("option", { value: "claude", text: "Claude Code" }));
   mine.limit = h("p", { class: "muted", role: "status" });
-  mine.provider.addEventListener("change", () => showLimit(mine));
+  mine.provider.addEventListener("change", () => {
+    mine.picked = true;   // 직접 고른 뒤에는 대상을 바꿔도 그대로 둔다
+    mine.start.disabled = !mine.provider.value;
+    mine.status.textContent = "";
+    showLimit(mine);
+  });
+  mine.target.addEventListener("change", () => { if (!mine.picked) providers(mine); });
   mine.status = h("p", { class: "form-error", role: "alert" });
   if (target === null) mine.status.textContent = "이 팀의 프로젝트는 등록되지 않아 대상을 작업 공간 전체로 두었습니다. 이 프로젝트만 보려면 먼저 등록하세요.";
   mine.start = h("button", { type: "submit", class: "ui-action primary", text: "시작" });
@@ -293,17 +299,26 @@ function showLimit(mine) {
 }
 
 async function providers(mine) {
+  const target = mine.target.value;
+  const late = () => form !== mine || mine.target.value !== target || mine.picked;
+  mine.start.disabled = true;   // 이 대상의 기본값을 알기 전에는 보내지 않는다
   try {
-    const data = await getJSON(`/api/briefing?project=${encodeURIComponent(mine.target.value)}&type=${mine.type}`);
-    if (form !== mine) return;
+    const data = await getJSON(`/api/briefing?project=${encodeURIComponent(target)}&type=${mine.type}`);
+    if (late()) return;
     mine.provider.replaceChildren(...data.providers.map(p => h("option", { value: p.id, disabled: !p.available,
       text: `${p.label}${p.id === "codex" ? " · 주간 한도를 함께 씀" : ""}${p.available ? "" : " · 사용할 수 없음"}` })));
-    mine.provider.value = (data.providers.find(p => p.default && p.available) || data.providers.find(p => p.available))?.id || "";
+    const usual = data.providers.find(p => p.default && p.available);
+    const none = !data.providers.some(p => p.available);
+    if (!usual) mine.provider.prepend(h("option", { value: "", text: "Provider를 고르세요" }));
+    mine.provider.value = usual?.id || "";
     mine.provider.disabled = false;
+    mine.start.disabled = !usual;
+    mine.status.textContent = usual ? "" : none ? "사용할 수 있는 Provider가 없습니다." : "기본 Provider를 쓸 수 없습니다. 다른 Provider를 고르세요.";
     showLimit(mine);
-    if (!mine.provider.value) { mine.status.textContent = "사용할 수 있는 Provider가 없습니다."; mine.start.disabled = true; }
   } catch (e) {
-    if (form === mine) mine.status.textContent = e.message;
+    if (late()) return;
+    mine.status.textContent = e.message;
+    mine.start.disabled = false;   // provider 없이 보내면 서버가 기본값을 쓴다
   }
 }
 
@@ -313,7 +328,7 @@ async function submit(mine) {
   mine.status.textContent = "";
   const id = mine.target.value, key = href(id, mine.type);
   try {
-    const out = await post({ project: id, type: mine.type, full: false, provider: mine.provider.value || "claude" });
+    const out = await post({ project: id, type: mine.type, full: false, ...(mine.provider.disabled ? {} : { provider: mine.provider.value }) });
     if (form !== mine) return;
     notice = out.status === "fresh" ? { key, text: freshText(out.reasons) } : null;
     ask.close();

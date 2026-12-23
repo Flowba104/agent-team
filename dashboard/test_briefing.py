@@ -295,6 +295,46 @@ class BriefingTests(unittest.TestCase):
         self.b.thread.join(10)
         self.assertNotIn(f'"project:{eid}"', self.claude.calls[-1][1])
 
+    def test_project_settings(self):
+        codex = FakeProvider("codex")
+        self.b = briefing_module.Briefing(self.root, self.registry, self.teams, providers=[self.claude, codex],
+                                          issue_reader=lambda repo: self.issues, ttl=0)
+        self.add_mail("## MSG-0001\nFrom: main\nTo: code1\nTime: 2026-01-02 08:00\n\n제목: 비밀스런 메일 제목\n\n본문\n\n---\n")
+        default = lambda: [p["id"] for p in self.b.get(self.pid, "progress")["providers"] if p["default"]]
+        self.assertEqual(default(), ["claude"])
+        with self.registry.edit() as data:
+            data["projects"][0]["default_provider"] = "codex"
+        self.assertEqual(default(), ["codex"])
+        self.start()
+        self.assertEqual((len(codex.calls), len(self.claude.calls)), (1, 0))
+        self.assertIn("비밀스런 메일 제목", codex.calls[0][1])
+        codex.available = lambda: False
+        with self.assertRaisesRegex(RegistryError, "기본 Provider를 쓸 수 없습니다"):
+            self.start(full=True)
+        self.assertEqual(len(self.claude.calls), 0)
+
+        with self.registry.edit() as data:
+            data["projects"][0].update(default_provider="unknown", enabled_modules=[])
+        read = []
+        self.b.issue_reader = lambda repo: read.append(repo)
+        self.assertEqual(default(), ["claude"])
+        self.assertEqual(set(self.states().values()), {"stale"})
+        self.start()
+        sent = self.claude.calls[0][1]
+        for hidden in ("비밀스런 메일 제목", "검색 기능 추가", "이전:", "total_mail_count", "msg_counts"):
+            self.assertNotIn(hidden, sent)
+        self.assertEqual(read, [])
+        notes = " ".join(self.b.get(self.pid, "progress")["sections"][0]["notes"])
+        self.assertIn("메일을 읽지 않았습니다", notes)
+        self.assertIn("이슈를 읽지 않았습니다", notes)
+        self.assertEqual(set(self.states().values()), {"fresh"})
+        self.b.start({"project": "workspace", "type": "progress"})
+        self.b.thread.join(10)
+        sent = self.claude.calls[-1][1]
+        self.assertNotIn("비밀스런 메일 제목", sent)
+        self.assertNotIn("검색 기능 추가", sent)
+        self.assertEqual(read, [])
+
     def test_keeps_twenty_reports(self):
         for _ in range(22):
             self.start(full=True)
