@@ -136,12 +136,13 @@ function copyByHand(text) {
 
 async function copyBrief(url) {
   const say = (text, bad) => {
-    const el = box.querySelector(".brief-copy");
-    if (!el) return;
+    // 성공은 본문을 밀지 않게 버튼 줄에, 길 수 있는 실패 이유는 그 아래에
+    const done = box.querySelector(".brief-copy"), fail = box.querySelector(".brief-copy-fail");
+    if (!done) return;
     clearTimeout(copyTimer);
-    el.textContent = text;
-    el.className = `brief-copy ${bad ? "form-error" : "notice"}`;
-    if (!bad) copyTimer = setTimeout(() => { el.textContent = ""; el.className = "brief-copy"; }, 4000);
+    done.textContent = bad ? "" : text;
+    fail.textContent = bad ? text : "";
+    if (!bad) copyTimer = setTimeout(() => { done.textContent = ""; }, 4000);
   };
   const text = fetch(url, { cache: "no-store" }).then(async r => {
     if (r.status === 401) globalThis.toLogin?.();
@@ -200,18 +201,23 @@ function paint() {
   const action = (text, key, fn, cls = "") => h("button", { type: "button", class: `ui-action ${cls}`, "data-key": key, text, onclick: fn, disabled: job.running });
   const query = new URLSearchParams({ project: route.id, type: route.type, ...(old ? { report: route.report } : {}) });
   const openAll = open => () => box.querySelectorAll(".sec").forEach(s => { s.open = open; });
+  const empty = job.running && mine && !doc.sections.some(s => s.blocks.length);   // 펼치거나 내보낼 것이 아직 없다
+  const workspace = doc.project.id === "workspace";
   const header = h("header", { class: "brief-head" },
+    h("a", { class: "crumb", href: workspace ? "#/home" : `#/projects/${encodeURIComponent(doc.project.id)}` },
+      h("i", { class: "icon i-left", "aria-hidden": "true" }), workspace ? "홈" : doc.project.name),
     h("h1", { tabindex: "-1", text: `${doc.project.name} · 브리핑` }),
     h("p", { class: "brief-meta" }, h("span", { text: `설명 유형: ${label(route.type)}` }), h("span", { text: `마지막 갱신: ${timeText(doc.updated_at)}` }), h("span", { text: head })),
     old ? h("p", { class: "notice" }, "이전 브리핑을 보고 있습니다. 지금 상태와 다를 수 있습니다. ", h("a", { href: href(route.id, route.type), text: "최신 브리핑 보기" })) : null,
     h("div", { class: "row-actions" },
       old ? null : action("바뀐 부분만 다시 분석", "partial", () => analyze(false), doc.sections.some(s => ["stale", "missing"].includes(s.state)) ? "primary" : ""),
       old ? null : action("전체 재분석", "full", () => analyze(true), "brief-full"),
-      h("button", { type: "button", class: "ui-action", text: "모두 펼치기", onclick: openAll(true) }),
-      h("button", { type: "button", class: "ui-action", text: "모두 접기", onclick: openAll(false) }),
-      h("a", { class: "ui-action", href: `/api/briefing/markdown?${query}`, download: "", text: "Markdown 내보내기" }),
-      h("button", { type: "button", class: "ui-action", "data-key": "copy", text: "복사하기", onclick: () => copyBrief(`/api/briefing/markdown?${query}&form=copy`) })),
-    h("p", { class: "brief-copy", role: "status" }),
+      empty ? null : h("button", { type: "button", class: "ui-action", text: "모두 펼치기", onclick: openAll(true) }),
+      empty ? null : h("button", { type: "button", class: "ui-action", text: "모두 접기", onclick: openAll(false) }),
+      empty ? null : h("a", { class: "ui-action", href: `/api/briefing/markdown?${query}`, download: "", text: "Markdown 내보내기" }),
+      empty ? null : h("button", { type: "button", class: "ui-action", "data-key": "copy", text: "복사하기", onclick: () => copyBrief(`/api/briefing/markdown?${query}&form=copy`) }),
+      h("span", { class: "brief-copy", role: "status" })),
+    h("p", { class: "brief-copy-fail form-error", role: "status" }),
     h("p", { class: "brief-job", role: "status" }),
     notice?.key === shown ? h("p", { class: "notice", role: "status", text: notice.text }) : null,
     actionError ? h("p", { class: "form-error", role: "alert", text: actionError }) : null,
@@ -362,7 +368,7 @@ function openAsk(from, target, projects, total) {
       mine.note,
       h("p", { class: "brief-label", text: "설명 유형" }),
       h("ul", { class: "add-options", "aria-label": "설명 유형" }, ...types.map(b => h("li", {}, b))),
-      h("label", { class: "field" }, h("span", { text: "Provider" }), mine.provider),
+      h("label", { class: "field" }, h("span", { text: "AI 도구" }), mine.provider),
       mine.limit,
       h("p", { class: "muted", text: "AI를 최대 한 번 부릅니다. 바뀐 것이 없으면 부르지 않습니다." }),
       mine.status, mine.next, h("div", { class: "add-footer" }, mine.start)));
@@ -388,11 +394,11 @@ async function providers(mine) {
       text: `${p.label}${p.id === "codex" ? " · 주간 한도를 함께 씀" : ""}${p.available ? "" : " · 사용할 수 없음"}` })));
     const usual = data.providers.find(p => p.default && p.available);
     const none = !data.providers.some(p => p.available);
-    if (!usual) mine.provider.prepend(h("option", { value: "", text: "Provider를 고르세요" }));
+    if (!usual) mine.provider.prepend(h("option", { value: "", text: "AI 도구를 고르세요" }));
     mine.provider.value = usual?.id || "";
     mine.provider.disabled = false;
     mine.start.disabled = !usual;
-    mine.status.textContent = usual ? "" : none ? "사용할 수 있는 Provider가 없습니다." : "기본 Provider를 쓸 수 없습니다. 다른 Provider를 고르세요.";
+    mine.status.textContent = usual ? "" : none ? "사용할 수 있는 AI 도구가 없습니다." : "기본 AI 도구를 쓸 수 없습니다. 다른 AI 도구를 고르세요.";
     showLimit(mine);
   } catch (e) {
     if (late()) return;

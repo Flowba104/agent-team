@@ -107,7 +107,7 @@ function settingsHTML(registry, drafts, error) {
     const names = PROVIDERS[provider] === undefined ? { ...PROVIDERS, [provider]: `${provider} (확인 불가)` } : PROVIDERS;
     const extra = (p.enabled_modules || []).filter(m => !MODULES[m]);
     return `<li><form data-form="settings" data-id="${esc(p.id)}"><h3>${esc(p.display_name)}</h3>
-      <label class="field"><span>기본 Provider</span><select data-setting="default_provider" data-key="provider:${esc(p.id)}">${Object.entries(names).map(([k, v]) =>
+      <label class="field"><span>기본 AI 도구</span><select data-setting="default_provider" data-key="provider:${esc(p.id)}">${Object.entries(names).map(([k, v]) =>
         `<option value="${esc(k)}"${k === provider ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></label>
       <fieldset><legend>모듈</legend>${Object.entries(MODULES).map(([k, v]) =>
         `<label><input type="checkbox" data-setting="${k}" data-key="${k}:${esc(p.id)}"${(d[k] ?? p.modules?.[k] !== false) ? " checked" : ""}> ${v}</label>`).join("")}</fieldset>
@@ -164,12 +164,12 @@ function folderHTML(registry, add) {
   const at = add.listing;
   if (!at && add.busy) return "";   // 읽는 중에 보였다가 교체되면 그 사이의 선택이 사라진다
   const rows = !at ? "" : at.folders.map(f => `<li style="display:flex">${button("pick", `${esc(f.name)}${f.project_id ? ` <small>${f.archived ? "보관됨" : "등록됨"}</small>` : ""}`, { id: f.path, cls: "", attrs: `aria-pressed="${add.values.path === f.path}"` })}
-    ${button("enter", "열기", { id: f.relative, cls: "", attrs: `style="width:auto;flex:none" aria-label="${esc(f.name)} 안의 폴더 보기"` })}</li>`).join("");
+    ${button("enter", "안쪽 보기", { id: f.relative, cls: "", attrs: `style="width:auto;flex:none;white-space:nowrap" aria-label="${esc(f.name)} 안쪽 보기"` })}</li>`).join("");
   return `${roots.length > 1 ? `<label class="field"><span>탐색 경로</span><select data-field="at" data-key="field:at">${roots.map(r => `<option value="${esc(r.path)}">${esc(r.path)}</option>`).join("")}</select></label>` : ""}
     ${at ? `<code class="path-preview">${esc(at.path)}</code>${at.parent === null ? "" : `<div class="row-actions">${button("enter", "상위 폴더", { id: at.parent, key: "up" })}</div>`}
       ${rows ? `<ul class="folder-list">${rows}</ul>` : '<p class="overview-empty">이 안에 폴더가 없습니다.</p>'}${at.truncated ? '<p class="muted">폴더가 많아 일부만 보입니다. 나머지는 경로를 직접 입력하세요.</p>' : ""}` : ""}
     <form data-form="register">${input("path", "선택한 폴더 또는 절대 경로 직접 입력", "required")}
-    <div class="add-footer">${button("close", "취소")}<button class="ui-action primary" data-key="submit">폴더 등록</button></div></form>`;
+    <div class="add-footer">${button("close", add.done ? "닫기" : "취소")}<button class="ui-action primary" data-key="submit">폴더 등록</button></div></form>`;
 }
 
 function createHTML(registry, add) {
@@ -177,7 +177,7 @@ function createHTML(registry, add) {
     <div class="add-footer">${button("back", "뒤로")}${button("create", add.half ? "등록 다시 시도" : "이 위치에 만들기", { cls: "ui-action primary" })}</div>`;
   return `<p class="muted"><code>${esc(registry.create_root)}</code> 바로 아래에 빈 폴더를 만듭니다.</p>
     <form data-form="preview">${input("name", "폴더 이름", 'maxlength="80" required')}${input("display_name", "표시 이름 (비우면 폴더 이름)", 'maxlength="80"')}
-    <div class="add-footer">${button("close", "취소")}<button class="ui-action primary" data-key="submit">최종 경로 확인</button></div></form>`;
+    <div class="add-footer">${button("close", add.done ? "닫기" : "취소")}<button class="ui-action primary" data-key="submit">최종 경로 확인</button></div></form>`;
 }
 
 function recommendHTML(add) {
@@ -437,6 +437,7 @@ const DO = {
 const FORMS = {
   register: () => run(async mine => {
     await register(mine, mine.values.path);
+    mine.values.path = "";   // 방금 등록한 폴더를 다시 누르지 않게
     if (mine.values.at) await browse(mine, mine.values.at, mine.listing?.relative || "");
   }),
   preview: () => run(async mine => {

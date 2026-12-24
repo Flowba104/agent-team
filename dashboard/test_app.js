@@ -192,6 +192,13 @@ assert.strictEqual(new Set(checks.map(x => x.key)).size, 4);
 assert.ok(checks.every(x => x.version));
 assert.match(checks[1].href, /thread=MSG-0001/);
 
+// 팀 화면도 닫히지 않은 확인 요청을 세고, 내용과 메일로 가는 버튼을 보인다
+const Team = require("./views/agent-team.js");
+const waiting = { ...d, needs_attn: [], tmux_ok: true, checks: [check("MSG-0002", "<b>화면")], thread_counts: { open: 0 }, usage: {}, threads: [] };
+assert.match(Team.statsHTML(waiting), /직접 확인 필요<\/small><b>1건/);
+assert.match(Team.alertsHTML(waiting), /직접 확인 필요: &lt;b&gt;화면 <button class="link" data-act="thread" data-id="MSG-0001">메일 보기/);
+assert.match(Team.projectHTML({ team: "t", repo: "/r", needs_attn: 1, checks: 2 }), /직접 확인 3건/);
+
 // 답하기 버튼은 보낼 수 있을 때만, 검색은 보낸이·받는이·제목·요약에서만, 겹친 업무는 알림 한 줄
 const asked = mail("MSG-0009", "main", ["code1"], { display_title: "장바구니", body: "본문낱말" });
 const base = { ...d, context: {}, threads: [asked], agents: [agent("main", "claude"), agent("code1", "claude")] };

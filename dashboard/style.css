@@ -76,7 +76,7 @@ body.stale main { opacity: .6; }
 .search-results { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; right: 0; max-height: 60vh; overflow-y: auto; border-color: var(--border); background: var(--raised); }
 .ui-action { display: inline-flex; min-height: 44px; align-items: center; justify-content: center; gap: 7px; flex: none; padding: 0 12px; border: 1px solid transparent; border-radius: 8px; background: var(--raised); color: var(--accent); font-size: 13px; font-weight: 650; text-decoration: none; white-space: nowrap; }
 .ui-action.primary { background: var(--primary); color: var(--background); }
-.ui-action:disabled { cursor: default; color: var(--muted); background: none; }
+.ui-action:disabled { cursor: default; color: var(--muted); background: none; border-color: var(--border); }
 /* 패널 배경이 버튼 기본색과 같아 버튼이 글자로만 보인다 */
 .panel .ui-action:not(.primary) { background: var(--surface); }
 .ui-action[data-do="remove"] { color: var(--bad); }
@@ -115,7 +115,7 @@ a.tile small { display: block; }
 .project-mark, .detail-head .symbol { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 8px; background: var(--raised); color: var(--accent); font-size: 13px; font-weight: 750; }
 .request-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 10px 0; }
 .request-row .muted { font-size: 12px; }
-.request-row p { font-weight: 650; }
+.request-row p { font-weight: 650; word-break: keep-all; }
 .request-type { padding: 1px 6px; border-radius: 4px; background: color-mix(in srgb, var(--surface), var(--wait) 18%); color: var(--wait); font-weight: 650; }
 .overview-empty { padding: 14px 0; color: var(--muted); font-size: 13px; }
 /* 빈 화면의 버튼은 문구 아래 줄에 */
@@ -492,13 +492,15 @@ button.item:hover { background: var(--project-gray-end); }
 /* 설명하기 브리핑 (design-ref/phase2-briefing-mockup.html) */
 #briefing-page { max-width: 1180px; overflow-wrap: anywhere; }
 .brief-head { display: grid; gap: 8px; margin-bottom: 14px; }
+.brief-head .crumb { justify-self: start; }
+span.brief-copy { align-self: center; font-size: 13px; color: var(--muted); }
 .brief-head h1 { font-size: 27px; line-height: 1.3; letter-spacing: -.04em; }
 .brief-meta { display: flex; flex-wrap: wrap; gap: 4px 18px; color: var(--muted); font-size: 13px; }
 .brief-head > .form-error { margin: 0; padding: 10px 12px; border: 1px solid currentColor; border-radius: 8px; background: color-mix(in srgb, var(--surface), currentColor 12%); font-weight: 650; }
 .brief-full { margin-right: 16px; }
 .brief-label { margin: 10px 0 6px; }
 .dropped { margin-left: 8px; padding: 2px 8px; border: 1px solid var(--wait); border-radius: 8px; color: var(--wait); }
-.brief-job:empty, .brief-copy:empty { display: none; }
+.brief-job:empty, .brief-copy:empty, .brief-copy-fail:empty { display: none; }
 .brief-job { color: var(--wait); font-weight: 650; }
 .brief-warnings { margin: 0; padding-left: 18px; color: var(--wait); font-size: 13px; }
 .brief-wrap { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 24px; align-items: start; }

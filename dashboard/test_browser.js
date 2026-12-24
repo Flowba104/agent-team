@@ -56,8 +56,14 @@ async function register({ page, base, dialog }, folder) {
   await dialog.getByRole("button", { name: /work 제거$/ }).waitFor();
   await dialog.getByRole("button", { name: "기존 프로젝트 폴더 선택" }).click();
   await dialog.getByRole("button", { name: folder, exact: true }).click();
+  // 좁은 화면에서도 "안쪽 보기"는 한 줄이고 창이 가로로 넘치지 않는다
+  assert(await dialog.evaluate(x => x.scrollWidth <= x.clientWidth && [...x.querySelectorAll('[data-do="enter"]')].every(b => b.getBoundingClientRect().height <= 60)));
   await dialog.getByRole("button", { name: "폴더 등록" }).click();
   await dialog.getByText("등록했습니다.").waitFor();
+  assert.strictEqual(await dialog.locator("[data-field=path]").inputValue(), "");
+  assert.strictEqual(await dialog.locator('[data-do="pick"][aria-pressed="true"]').count(), 0);
+  assert.strictEqual(await dialog.getByRole("button", { name: "취소" }).count(), 0);
+  await dialog.getByRole("button", { name: "닫기", exact: true }).waitFor();
   await page.keyboard.press("Escape");
 }
 
@@ -105,7 +111,7 @@ async function manage(t) {
   await t.dialog.getByRole("link", { name: "가짜-팀 열기" }).click();
   await page.waitForURL(/#\/p\//);   // 팀이 있으면 상세는 팀 화면부터
   await page.locator("#detail .detail-head h1", { hasText: "가짜-팀" }).waitFor();
-  await page.locator("#project-tabs").getByRole("link", { name: "공통" }).click();
+  await page.locator("#project-tabs").getByRole("link", { name: "프로젝트 정보" }).click();
   await view.getByText("에이전트 연결됨").waitFor();
 
   // 보관한 프로젝트의 팀은 설정, 실행 중인 팀, 추천에서 빠지고 보관함에만 남는다. 꺼내면 제자리로 돌아온다
@@ -322,6 +328,7 @@ async function pages({ page, go, overflow, focused }) {
   await go("#/home");
   await page.locator("#home-usage .tile").first().waitFor();   // 사용량이 나온 뒤라야 확인 필요의 자리가 정해진다
   await page.locator("#home-attention .request-row").first().waitFor();
+  assert(await page.locator("#home-attention .request-row p").evaluateAll(xs => xs.every(x => x.scrollWidth <= x.clientWidth)), "확인 필요 제목이 잘렸다");
   assert.doesNotMatch(await page.locator("#home").innerText(), /GitHub|미연결 *:/);   // 저장소가 없으면 아무 말도 하지 않는다
   assert.strictEqual(await page.locator("#overview-warnings li").count(), 0);
   // 끝난 요청의 낡은 알림은 빼고, 전달되지 않은 답장과 열린 요청만 남는다
@@ -366,21 +373,25 @@ async function briefing(t) {
   await page.locator(".topbar [data-explain]").click();
   await start();
   await view.getByText("설명을 만드는 중").waitFor();
+  assert.strictEqual(await view.getByRole("button", { name: /모두 (펼치기|접기)|복사하기/ }).count() + await view.getByRole("link", { name: "Markdown 내보내기" }).count(), 0);
+  assert.notStrictEqual(await view.getByRole("button", { name: "전체 재분석" }).evaluate(x => getComputedStyle(x).borderTopColor), "rgba(0, 0, 0, 0)");
   await view.getByText("가짜 설명 1번").first().waitFor();
+  await view.getByRole("button", { name: "복사하기" }).waitFor();
   assert.match(page.url(), /#\/briefing\/workspace\?type=progress$/);
+  assert.deepStrictEqual(await view.locator(".brief-head a.crumb").evaluate(x => [x.textContent, x.getAttribute("href")]), ["홈", "#/home"]);
   assert.strictEqual(await sections.count(), 2);
   assert.strictEqual(calls().length, 1);
 
   // 프로젝트 상세에서는 그 프로젝트가 기본 대상이다
   await go(`#/projects/${id}`);
-  // 기본 Provider를 쓸 수 없으면 몰래 바꾸지 않고 고르게 한다. 직접 고른 뒤에는 대상을 바꿔도 그대로다
+  // 기본 AI 도구를 쓸 수 없으면 몰래 바꾸지 않고 고르게 한다. 직접 고른 뒤에는 대상을 바꿔도 그대로다
   const conf = path.join(base, "conf/projects.json"), kept = fs.readFileSync(conf, "utf8");
   const changed = JSON.parse(kept);
   changed.schema_version = 2;
   changed.projects[0].default_provider = "codex";
   fs.writeFileSync(conf, JSON.stringify(changed));
   await page.locator("#projects-view [data-explain]").click();
-  await ask.getByText("기본 Provider를 쓸 수 없습니다").waitFor();
+  await ask.getByText("기본 AI 도구를 쓸 수 없습니다").waitFor();
   assert(await ask.getByRole("button", { name: "시작" }).isDisabled());
   await ask.locator("[data-ask=target]").selectOption("workspace");
   await ask.locator("[data-ask=provider]").selectOption("claude");
@@ -400,6 +411,8 @@ async function briefing(t) {
   assert.doesNotMatch(await view.innerText(), /onerror/);
   assert.match(await view.innerText(), /버린 블록 \d+개/);
   assert.match(await view.locator(".brief-meta").innerText(), /현재 진행 상황[\s\S]*fake-main/);
+  assert.strictEqual(await view.locator(".brief-head a.crumb").getAttribute("href"), `#/projects/${id}`);
+  assert.strictEqual(await view.locator(".brief-head a.crumb").innerText(), "가짜-서점");
   await view.locator(".dg-svg").first().waitFor();
   await view.locator(".rb-chart canvas").first().waitFor();
   assert(await overflow() <= 0, "브리핑 가로 넘침");
@@ -412,6 +425,7 @@ async function briefing(t) {
   assert.strictEqual(calls().length, 2);
 
   // 근거 창: 인용을 표시하고, 닫으면 누른 칩으로 초점이 돌아간다
+  for (const text of await view.locator(".sec .chip").allInnerTexts()) assert.doesNotMatch(text, /^(file|commit|issue):/);
   const chip = view.locator(".sec .chip").first();
   await chip.focus();
   await page.keyboard.press("Enter");
@@ -471,8 +485,11 @@ async function briefing(t) {
   // 복사하기: 이전 브리핑이 글로 복사된다. clipboard가 없으면 textarea로 복사한다
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   const copy = view.getByRole("button", { name: "복사하기" }), done = view.getByRole("status").getByText("복사했습니다");
+  const top = () => view.locator(".brief-wrap").evaluate(x => x.getBoundingClientRect().top + scrollY);
+  const before = await top();
   await copy.click();
   await done.waitFor();
+  assert.strictEqual(await top(), before, "복사 알림이 본문을 밀었다");
   const copied = await page.evaluate(() => navigator.clipboard.readText());
   assert.match(copied, /Control Center에서 생성[\s\S]*## 진행 상황[\s\S]*가짜 설명 2번[\s\S]*책 목록 → 장바구니 \(담기\)/);
   assert(await overflow() <= 0, "복사 버튼 가로 넘침");
@@ -492,7 +509,13 @@ async function briefing(t) {
   await page.locator(".detail-title [data-explain]").click();
   assert.strictEqual(await ask.locator("[data-ask=target]").inputValue(), "workspace");
   await page.keyboard.press("Escape");
+  // 방금(60초 안에) 읽었어도 화면에 들어오면 다시 읽는다
   await go("#/usage");
+  await page.locator("#usage-view .tile").first().waitFor();
+  await go("#/home");
+  const again = page.waitForRequest(r => r.url().endsWith("/api/usage"), { timeout: 3000 });
+  await page.evaluate(() => { location.hash = "#/usage"; });
+  await again;
   await page.locator("#usage-view").getByText("설명하기로 쓴 호출 · 오늘 4회 · 최근 7일 4회(실패 1회)").waitFor();
   assert.strictEqual(calls().length, 4);
 }
@@ -530,7 +553,7 @@ async function detail({ page, base, go, view, overflow }) {
   await tabs.getByRole("link", { name: "Agent Team" }).and(page.locator("[aria-current=page]")).waitFor();
   assert(await overflow() <= 0, "팀 화면 가로 넘침");
   await shot("project-team");
-  await tabs.getByRole("link", { name: "공통" }).click();
+  await tabs.getByRole("link", { name: "프로젝트 정보" }).click();
   await section("확인 필요").getByText("열린 요청").first().waitFor();
   await section("Git").getByText("확인 불가 · git 저장소가 아닙니다").waitFor();
   await shot("project-common");
@@ -674,6 +697,10 @@ async function extras({ page, base, url, go, overflow }) {
   await shot("check-home");
   await check.getByRole("link").click();
   assert.match(page.url(), /thread=MSG-0001/);
+  await page.locator("#alerts").getByText("직접 확인 필요: 휴대폰에서 검색 상자 보기").waitFor();
+  await page.locator("#alerts").getByRole("button", { name: "메일 보기" }).waitFor();
+  assert.match(await page.locator('#stats [data-id="attn"]').innerText(), /1건[\s\S]*휴대폰에서 검색 상자 보기/);
+  assert.strictEqual(await page.locator('#view [data-act="filter"][data-id="attn"]').innerText(), "직접 확인 1");
   await page.locator("#panel").getByText("확인 요청: 휴대폰에서 검색 상자 보기").first().waitFor();
   fs.writeFileSync(path.join(box, "inbox.md"), fs.readFileSync(path.join(box, "inbox.md"), "utf8").replace(/## MSG-0005[\s\S]*$/, ""));
   await go("#/home");
@@ -774,6 +801,7 @@ async function empty(t) {
   await page.locator("#home-attention").getByText("아직 볼 것이 없습니다").waitFor();
   await settled(page);
   await shot("empty-home");
+  for (const list of ["#home-favorites", "#home-recent"]) await page.locator(list).getByRole("button", { name: "프로젝트 추가" }).waitFor();
   // 빈 화면의 버튼은 실제로 추가 창을 연다
   await page.locator("#home-attention").getByRole("button", { name: "프로젝트 추가" }).click();
   await dialog.waitFor();
@@ -816,7 +844,7 @@ async function empty(t) {
   await go("#/projects");
   await page.click("#add-project");
   await dialog.getByRole("button", { name: "기존 프로젝트 폴더 선택" }).click();
-  await dialog.getByRole("button", { name: "다른곳 안의 폴더 보기" }).click();
+  await dialog.getByRole("button", { name: "다른곳 안쪽 보기" }).click();
   await dialog.getByRole("button", { name: "가짜-팀", exact: true }).click();
   await dialog.getByRole("button", { name: "폴더 등록" }).click();
   await dialog.getByText("등록했습니다.").waitFor();

@@ -149,7 +149,7 @@ function renderTabs() {
   const bar = $("project-tabs");
   bar.hidden = !teams.length;
   const links = teams.length ? [...teams.map(t => [teams.length > 1 ? `Agent Team · ${t}` : "Agent Team", Overview.projectHref(t), route.team === t]),
-    ["공통", `#/project/${encodeURIComponent(p.id)}?tab=common`, route.page === "registered"]] : [];
+    ["프로젝트 정보", `#/project/${encodeURIComponent(p.id)}?tab=common`, route.page === "registered"]] : [];
   const key = JSON.stringify(links);
   if (bar.painted === key) return;
   bar.painted = key;
@@ -336,6 +336,7 @@ function navigate(event) {
   ui.filter = "all";
   ui.query = "";
   if (typeof document !== "undefined" && $("mail-query")) $("mail-query").value = "";
+  if (route.page === "usage") usageRequestedAt = 0;   // 방금 쓴 호출이 보이게. 한도는 서버가 5분 캐시한다
   ui.panel = route.thread ? { kind: "thread", id: route.thread } : route.agent ? { kind: "agent", id: route.agent } : null;
   $("search-input").value = "";
   $("search-results").hidden = true;

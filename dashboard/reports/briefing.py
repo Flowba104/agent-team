@@ -851,8 +851,8 @@ class Briefing:
         chosen = body.get("provider")
         provider = self.providers.get(chosen or self.default_provider(project))
         if provider is None or not provider.available():   # 다른 것으로 몰래 바꾸지 않는다
-            raise RegistryError(400, "사용할 수 없는 Provider입니다." if chosen else
-                                "기본 Provider를 쓸 수 없습니다. 설명하기에서 다른 Provider를 고르세요.")
+            raise RegistryError(400, "사용할 수 없는 AI 도구입니다." if chosen else
+                                "기본 AI 도구를 쓸 수 없습니다. 설명하기에서 다른 AI 도구를 고르세요.")
         if not self.lock.acquire(blocking=False):
             raise RegistryError(409, "다른 설명을 만드는 중입니다.")
         lockfile, started = None, False

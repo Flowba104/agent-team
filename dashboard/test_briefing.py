@@ -333,7 +333,7 @@ class BriefingTests(unittest.TestCase):
         self.assertEqual((len(codex.calls), len(self.claude.calls)), (1, 0))
         self.assertIn("비밀스런 메일 제목", codex.calls[0][1])
         codex.available = lambda: False
-        with self.assertRaisesRegex(RegistryError, "기본 Provider를 쓸 수 없습니다"):
+        with self.assertRaisesRegex(RegistryError, "기본 AI 도구를 쓸 수 없습니다"):
             self.start(full=True)
         self.assertEqual(len(self.claude.calls), 0)
 

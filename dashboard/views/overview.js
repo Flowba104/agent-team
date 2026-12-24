@@ -135,7 +135,7 @@ const ADD = '<button type="button" class="ui-action" data-do="suggest-add" data-
 
 /** 확인 필요가 0건인 이유. 볼 것이 없어서인지 정말 할 일이 없는지 나눈다. */
 function noAttention(data, registry) {
-  if (registry?.projects && !registry.projects.length) {   // 등록 0개인 홈의 추가 버튼은 여기 하나다
+  if (registry?.projects && !registry.projects.length) {
     return `확인할 항목이 없습니다. ${data.teams?.length ? "등록한 프로젝트가 없습니다." : "등록한 프로젝트와 연결된 팀이 없어 아직 볼 것이 없습니다."} ${ADD}`;
   }
   if (!registry?.projects || data.teams?.length) return "확인할 항목이 없습니다. 지금 할 일은 없습니다.";
@@ -145,7 +145,7 @@ function noAttention(data, registry) {
 /** 즐겨찾기·최근 목록이 빈 이유와 다음 행동. */
 function noPicks(registry, none, todo) {
   const all = registry.projects;
-  if (!all.length) return `등록한 프로젝트가 없어 ${none}`;
+  if (!all.length) return `등록한 프로젝트가 없어 ${none} ${ADD}`;
   if (all.every(p => p.archived_at)) return `${none} 등록한 프로젝트가 모두 보관함에 있습니다. <a href="#/archive">보관함 열기</a>`;
   return `${none} <a href="#/projects">${todo}</a>`;
 }

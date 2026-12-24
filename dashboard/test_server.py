@@ -1213,6 +1213,9 @@ def check_lines():
         (box / "inbox.md").write_text(first)
         team = (Path(tmp), "t", box)
         card = agent_team.overview(team)
+        state = agent_team.snapshot(tmp, "t", box, NoUsageStub())
+        assert state["checks"] == card["checks"] and state["needs_attn"] == []
+        assert agent_team.project((tmp, "t", box, NoUsageStub()))["checks"] == 3
         assert [(x["thread"], x["id"], x["from"]) for x in card["checks"]] == [("MSG-0001", "MSG-0002", "code1")] + [("MSG-0001", "MSG-0003", "code1")] * 2
         assert secret not in card["checks"][0]["text"] and card["checks"][2]["text"] == "색"
         threads = {t["id"]: t for t in agent_team.build_threads(agent_team.parse_inbox(first), ["main", "code1"])}

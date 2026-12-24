@@ -526,6 +526,9 @@ def snapshot(repo, team, maildir, usage, thread_id=None, with_activity=False):
         shown.extend(t for t in same if t not in shown)
         duplicates.append({"issue": number, "threads": [{"id": t["id"], "title": short_title(t)} for t in same]})
 
+    checks = check_requests(threads)
+    asked = {x["thread"] for x in checks}
+    shown.extend([t for t in threads if t["id"] in asked and t not in shown])
     for t in shown:   # 다 쓴 뒤 내보내기 직전에
         for m in (t, *t["replies"]):
             hide(m)
@@ -539,6 +542,7 @@ def snapshot(repo, team, maildir, usage, thread_id=None, with_activity=False):
         "context": parse_context(mask(read(maildir / "context.md"), prose=True)),
         "relay": [mask(line, prose=True) for line in relay_text.splitlines()[-60:]],
         "needs_attn": needs_attn,
+        "checks": checks,
         "handoff": handoff[:2] if len(handoff) >= 2 else None,
         "usage": u,
     }
@@ -616,7 +620,7 @@ def project(team):
         return {**out, "error": repr(e)}
     states = [a["state"] for a in s["agents"]]
     return {**out, "agents": len(states), "busy": states.count("busy"), "limited": states.count("limit"),
-            "open": s["thread_counts"]["open"], "needs_attn": len(s["needs_attn"])}
+            "open": s["thread_counts"]["open"], "needs_attn": len(s["needs_attn"]), "checks": len(s["checks"])}
 
 
 def load_teams(repos, team):

@@ -307,7 +307,7 @@ class Registry:
                 provider = body["default_provider"]
                 if provider != project.get("default_provider"):
                     if provider is not None and provider not in PROVIDERS:
-                        raise RegistryError(400, f"기본 Provider는 {', '.join(PROVIDERS)} 또는 지정 안 함이어야 합니다.")
+                        raise RegistryError(400, f"기본 AI 도구는 {', '.join(PROVIDERS)} 또는 지정 안 함이어야 합니다.")
                     project.pop("default_provider", None)
                     if provider:
                         project["default_provider"] = provider

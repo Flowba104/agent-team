@@ -175,7 +175,7 @@ const UsageView = (() => {
     }
 
     if (!compact && typeof provider.plan === "string" && provider.plan) {
-      tile.append(el("p", "muted", `계정 계획 · ${provider.plan}`));
+      tile.append(el("p", "muted", `요금제 · ${provider.plan}`));
     }
 
     const windows = Array.isArray(provider.windows) ? provider.windows.filter(value => value && typeof value.label === "string"

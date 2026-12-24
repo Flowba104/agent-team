@@ -407,15 +407,18 @@ const Report = (() => {
     return x;
   };
 
+  // 근거의 화면 이름. 브리핑 복사본(briefing.py ref_text)과 같다
+  const refName = r => r.replace(/^commit:(.{7}).*/, "커밋 $1").replace(/^issue:/, "이슈 ").replace(/^file:/, "");
+
   // 근거 칩. 누르면 app.js가 오른쪽 패널에 그 메일을 연다
   function chips(refs, q = {}) {
     const box = h("span", "chips");
     for (const r of refs) {
-      const c = h("button", "chip", r.replace(/^(commit:.{7}).+/, "$1"));
+      const c = h("button", "chip", refName(r));
       c.type = "button";
       c.dataset.act = "mail";
       c.dataset.id = r;
-      c.title = q[r] ? `“${q[r]}”` : `${r} 열기`;
+      c.title = q[r] ? `“${q[r]}”` : `${refName(r)} 열기`;
       box.append(" ", c);
     }
     return box;
@@ -578,13 +581,13 @@ const Report = (() => {
       s("path", { d: "M0 0L10 5L0 10z" }, m);
     }
     const link = (g, refs, label) => {
-      s("title", null, g).textContent = refs.length ? `${label} · ${refs.join(", ")}` : label;
+      s("title", null, g).textContent = refs.length ? `${label} · ${refs.map(refName).join(", ")}` : label;
       if (!refs.length) return;
       g.dataset.act = "mail";
       g.dataset.id = refs[0];
       g.setAttribute("tabindex", "0");
       g.setAttribute("role", "button");
-      g.setAttribute("aria-label", `${label}, 근거 ${refs[0]} 열기`);
+      g.setAttribute("aria-label", `${label}, 근거 ${refName(refs[0])} 열기`);
       g.classList.add("hit");
     };
     for (const g of L.groups) {
