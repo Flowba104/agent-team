@@ -378,7 +378,7 @@ def make_handler(live, issue_cache=None, repo_reader=None, issue_status_reader=N
             if path == "/api/briefing":
                 return briefing.get(*args)
             if path == "/api/briefing/markdown":
-                return briefing.markdown(*args)
+                return briefing.markdown(*args, form=query.get("form", [None])[0])
             raise projects_module.RegistryError(404, "없는 주소입니다.")
 
         def do_POST(self):
@@ -450,8 +450,8 @@ def make_handler(live, issue_cache=None, repo_reader=None, issue_status_reader=N
                     return self.send_json(e.status, {"error": str(e)})
                 except OSError as e:
                     return self.send_json(500, {"error": f"파일을 읽지 못했습니다: {type(e).__name__}"})
-                return self.send(200, body, "text/markdown; charset=utf-8",
-                                 {"Content-Disposition": f'attachment; filename="briefing-{query["type"][0]}.md"'})
+                download = {"Content-Disposition": f'attachment; filename="briefing-{query["type"][0]}.md"'}
+                return self.send(200, body, "text/markdown; charset=utf-8", None if "form" in query else download)
             if path == "/api/briefing" or path.startswith("/api/briefing/"):
                 return self.registry_call(lambda: self.briefing_get(path, query))
             if path == "/api/usage":

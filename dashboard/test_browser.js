@@ -468,6 +468,25 @@ async function briefing(t) {
   assert.match(await markdown.text(), /## 진행 상황[\s\S]*가짜 설명 2번/);
   assert(await overflow() <= 0, "이전 브리핑 가로 넘침");
 
+  // 복사하기: 이전 브리핑이 글로 복사된다. clipboard가 없으면 textarea로 복사한다
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  const copy = view.getByRole("button", { name: "복사하기" }), done = view.getByRole("status").getByText("복사했습니다");
+  await copy.click();
+  await done.waitFor();
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  assert.match(copied, /Control Center에서 생성[\s\S]*## 진행 상황[\s\S]*가짜 설명 2번[\s\S]*책 목록 → 장바구니 \(담기\)/);
+  assert(await overflow() <= 0, "복사 버튼 가로 넘침");
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+    document.addEventListener("copy", () => { window.byHand = document.activeElement.value; });
+    document.querySelector(".brief-copy").textContent = "";
+  });
+  await copy.click();
+  await done.waitFor();
+  assert.strictEqual(await page.evaluate(() => window.byHand), copied);
+  assert.strictEqual(await page.locator("textarea[aria-hidden]").count(), 0);
+  await page.evaluate(() => { delete navigator.clipboard; });
+
   // 팀 화면 제목 옆 버튼. 등록하지 않은 팀은 작업 공간이 기본이다
   await go("#/p/가짜-팀");
   await page.locator(".detail-title [data-explain]").click();

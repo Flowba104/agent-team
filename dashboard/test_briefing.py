@@ -359,6 +359,83 @@ class BriefingTests(unittest.TestCase):
         self.assertNotIn("검색 기능 추가", sent)
         self.assertEqual(read, [])
 
+    def test_copy_text(self):
+        datasets = {"c": {"kind": "series", "labels": ["월", "화", "수"],
+                          "series": [{"name": "커밋", "unit": "건", "data": [2, 5, None]}, {"name": "메일", "data": [None, None, None]}]},
+                    "t": {"kind": "events", "items": [{"ts": "2026-01-01T23:30+00:00", "actor": "main", "label": "시작"}, {"ts": None, "actor": None, "label": "끝"}]},
+                    "p": {"kind": "table", "columns": [{"key": "n", "label": "이름"}], "rows": [{"n": "가"}]},
+                    "g": {"kind": "graph", "nodes": [{"id": "a", "label": "main"}, {"id": "b", "label": "code1"}],
+                          "edges": [{"from": "a", "to": "b", "label": "2건", "refs": ["MSG-0001"]}]}}
+        ref = ["MSG-0123", "commit:abc1234def", "file:README.md", "project:p1", "MSG-0123"]
+        blocks = [
+            {"type": "summary", "lead": "요지", "points": [{"text": "점", "refs": ["issue:#7"]}], "refs": ref},
+            {"type": "text", "md": f"본문 token={SECRET}", "refs": []},
+            {"type": "alert", "text": "주의", "refs": ["mail:MSG-0002"]},
+            {"type": "task_list", "items": [{"text": "할 것", "status": "todo", "owner": "", "refs": ["MSG-0004"]}], "refs": []},
+            {"type": "table", "data_ref": "p", "refs": []},
+            {"type": "bar_chart", "data_ref": "c", "caption": "활동", "refs": []},
+            {"type": "line_chart", "data_ref": "c", "series": ["커밋"], "refs": []},
+            {"type": "timeline", "data_ref": "t", "refs": []},
+            {"type": "dependency_graph", "data_ref": "g", "refs": []},
+            {"type": "diagram", "nodes": [{"id": "x", "label": "목록", "refs": ["MSG-0009"]}, {"id": "y", "label": "바구니"}],
+             "edges": [{"from": "x", "to": "y", "label": "담기"}], "refs": []}]
+        section = {"title": "진행 상황", "state": "stale", "reasons": ["파일이 바뀜"], "blocks": blocks, "datasets": datasets,
+                   "evidence": [{"ref": "project:p1", "title": "가짜 앱"}]}
+        missing = {"title": "할 일", "state": "missing", "reasons": [], "blocks": [], "datasets": {}, "evidence": []}
+        doc = {"project": {"name": "가짜 앱"}, "sections": [section, missing], "updated_at": 0}
+        with mock.patch.object(self.b, "get", return_value=doc):
+            text = self.b.markdown(self.pid, "progress", form="copy")
+        for part in ("가짜 앱 · 기준 시각 확인 불가 · 설명 유형: 현재 진행 상황 · Control Center에서 생성", "> 오래됨: 파일이 바뀜",
+                     "요지 (근거: MSG-0123, 커밋 abc1234, README.md, 가짜 앱)", "- 점 (근거: 이슈 #7)", "> 주의\n(근거: MSG-0002)",
+                     "- [ ] 할 것 (할 일) (근거: MSG-0004)", "| 가 |",
+                     "- 커밋: 합계 7건 (확인 불가 1개 제외), 최대 5건 (화), 마지막 확인 불가 (수)", "- 메일: 확인 불가",
+                     "| 2026-01-02 08:30 | main | 시작 |", "| 확인 불가 | - | 끝 |", "- main → code1 (2건) (근거: MSG-0001)",
+                     "- 목록 → 바구니 (담기)\n(근거: MSG-0009)", "## 할 일\n\n아직 없음"):
+            self.assertIn(part, text)
+        self.assertNotIn(SECRET, text)
+        doc["updated_at"] = 1
+        with mock.patch.object(self.b, "get", return_value=doc):
+            self.assertIn("기준 시각 1970-01-01 09:00 KST", self.b.markdown(self.pid, "progress", form="copy"))
+        with self.assertRaises(RegistryError):
+            self.b.markdown(self.pid, "progress", form="x")
+        # 이전 브리핑은 저장된 그때의 내용이 복사된다
+        self.start()
+        report = self.b.reports(self.pid)[0]["id"]
+        self.write("PROGRESS.md", "바뀐 내용입니다. 검색도 끝났습니다.\n")
+        self.assertNotIn("오래됨", self.b.markdown(self.pid, "progress", report, form="copy"))
+        self.assertIn("오래됨", self.b.markdown(self.pid, "progress", form="copy"))
+
+    def test_export_rows_match_screen(self):
+        events = [{"ts": f"2026-01-{1 + i // 40:02d}T{i % 24:02d}:00+09:00", "actor": "main" if i % 2 else "code1",
+                   "target": "code2" if i % 3 == 0 else None, "type": "reply" if i % 5 else "commit", "label": f"e{i}", "ref": None}
+                  for i in range(70)]
+        rows = [{"n": f"r{i}", "who": "main" if i % 2 else "code1"} for i in range(30)]
+        datasets = {"t": {"kind": "events", "items": events},
+                    "p": {"kind": "table", "columns": [{"key": "n", "label": "이름"}, {"key": "who", "label": "담당"}], "rows": rows},
+                    "c": {"kind": "series", "labels": ["월"], "series": [{"name": "커밋", "data": [1]}]}}
+        blocks = [{"type": "table", "id": "a", "data_ref": "p"},
+                  {"type": "table", "id": "b", "data_ref": "p", "filter": {"actor": "main"}, "top": 4, "columns": []},
+                  {"type": "table", "id": "c", "data_ref": "p", "filter": {"actor": "gone"}, "top": 2, "columns": ["who"]},
+                  {"type": "timeline", "id": "d", "data_ref": "t", "top": 3},
+                  {"type": "timeline", "id": "e", "data_ref": "t", "filter": {"actor": "code2"}},
+                  {"type": "timeline", "id": "f", "data_ref": "t", "filter": {"type": "commit", "since": "2026-01-02T00:00"}},
+                  {"type": "bar_chart", "id": "g", "data_ref": "c", "series": ["없는 이름"]}]
+        agents = ["main", "code1", "code2"]
+        screen = subprocess.run(["node", "-e", """
+global.Md = require('./render.js'); const R = require('./report.js');
+const { blocks, ctx } = JSON.parse(require('fs').readFileSync(0));
+console.log(JSON.stringify(blocks.map(raw => { const b = R.prepare(raw, ctx);
+  return b.rows ? b.rows.map(r => r.cells) : b.items ? b.items.map(e => e.label) : b.series.map(s => s.name); })));"""],
+                                cwd=Path(__file__).resolve().parent, check=True, capture_output=True, text=True,
+                                input=json.dumps({"blocks": blocks, "ctx": {"datasets": datasets, "agents": agents, "mails": {}, "sources": True}})).stdout
+        for block, seen in zip(blocks, json.loads(screen)):
+            lines = briefing_module.block_markdown(block, datasets, agents)
+            if block["type"] == "bar_chart":
+                self.assertEqual(lines[0], f"| 항목 | {' | '.join(seen)} |", block["id"])
+                continue
+            cells = [[x.strip() for x in line.strip("|").split("|")] for line in lines[2:]]
+            self.assertEqual(cells if block["type"] == "table" else [c[2] for c in cells], seen, block["id"])
+
     def test_keeps_twenty_reports(self):
         for _ in range(22):
             self.start(full=True)
@@ -401,6 +478,9 @@ class BriefingTests(unittest.TestCase):
                                      "reports", "job", "agents"})
         status, text, headers = call(f"briefing/markdown?project={self.pid}&type=progress")
         self.assertEqual((status, headers["Content-Disposition"]), (200, 'attachment; filename="briefing-progress.md"'))
+        status, text, headers = call(f"briefing/markdown?project={self.pid}&type=progress&form=copy")
+        self.assertEqual((status, headers["Content-Disposition"]), (200, None))
+        self.assertIn("Control Center에서 생성", text)
         self.assertEqual(json.loads(call("usage")[1])["briefing_calls"]["claude"]["today"], 1)
 
 
@@ -436,19 +516,6 @@ class ProviderTests(unittest.TestCase):
         with self.fake_cli("sys.exit(1)", "codex"), self.assertRaises(provider_module.ProviderError):
             provider_module.Provider("codex", "X").run("s", "p")
 
-    def test_errors(self):
-        cases = (("print(json.dumps({'is_error': True, 'subtype': 'success', 'result': 'Please run /login'}))", "로그인"),
-                 ("print(json.dumps({'is_error': True, 'result': 'rate limit reached token=abc123def456'}))", "한도"),
-                 ("print('not json')", "응답 형식"), ("time.sleep(30)", "시간 초과"))
-        for script, expected in cases:
-            with self.fake_cli(script), self.assertRaises(provider_module.ProviderError) as caught:
-                provider_module.Provider("claude", "C", timeout=1).run("s", "p")
-            self.assertIn(expected, str(caught.exception))
-            self.assertNotIn("abc123def456", str(caught.exception))
-
-
-if __name__ == "__main__":
-    unittest.main()
     def test_antigravity(self):
         """긴 글은 stdin으로만 넘기고, 도구는 모두 막고, API 키와 AI 크레딧은 쓰지 않는다."""
         script = ("line = sys.stdin.read()\n"
@@ -471,3 +538,16 @@ if __name__ == "__main__":
                 provider_module.Provider("antigravity", "A").run("s", "p")
             self.assertIn(expected, str(caught.exception))
 
+    def test_errors(self):
+        cases = (("print(json.dumps({'is_error': True, 'subtype': 'success', 'result': 'Please run /login'}))", "로그인"),
+                 ("print(json.dumps({'is_error': True, 'result': 'rate limit reached token=abc123def456'}))", "한도"),
+                 ("print('not json')", "응답 형식"), ("time.sleep(30)", "시간 초과"))
+        for script, expected in cases:
+            with self.fake_cli(script), self.assertRaises(provider_module.ProviderError) as caught:
+                provider_module.Provider("claude", "C", timeout=1).run("s", "p")
+            self.assertIn(expected, str(caught.exception))
+            self.assertNotIn("abc123def456", str(caught.exception))
+
+
+if __name__ == "__main__":
+    unittest.main()

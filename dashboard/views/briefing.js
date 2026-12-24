@@ -43,6 +43,7 @@ const freshText = reasons => `바뀐 것이 없어 AI를 부르지 않았습니�
 // ── 문서 화면 ────────────────────────────────────────────────────────────
 
 let box = null, route = null, shown = "", doc = null, turn = 0, timer = null, pending = false;
+let copyTimer = null;
 let closedSections = new Set(), notice = null, actionError = "";
 
 function show(container, next) {
@@ -120,6 +121,45 @@ function values(block) {
         ...block.series.map(s => h("td", { class: "num", text: s.data[i] ?? "확인 불가" })))))))));
 }
 
+// 원격 접속은 http라 navigator.clipboard가 없을 수 있다
+function copyByHand(text) {
+  const area = h("textarea", { readonly: true, "aria-hidden": "true" }), back = document.activeElement;
+  area.value = text;
+  area.style.cssText = "position:fixed;top:0;opacity:0";
+  document.body.append(area);
+  area.select();
+  const ok = document.execCommand("copy");
+  area.remove();
+  back?.focus({ preventScroll: true });
+  if (!ok) throw new Error("이 브라우저가 클립보드 쓰기를 허용하지 않습니다. Markdown 내보내기를 쓰세요.");
+}
+
+async function copyBrief(url) {
+  const say = (text, bad) => {
+    const el = box.querySelector(".brief-copy");
+    if (!el) return;
+    clearTimeout(copyTimer);
+    el.textContent = text;
+    el.className = `brief-copy ${bad ? "form-error" : "notice"}`;
+    if (!bad) copyTimer = setTimeout(() => { el.textContent = ""; el.className = "brief-copy"; }, 4000);
+  };
+  const text = fetch(url, { cache: "no-store" }).then(async r => {
+    if (r.status === 401) globalThis.toLogin?.();
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "브리핑을 받아 오지 못했습니다.");
+    return r.text();
+  }, () => { throw new Error("서버에 연결하지 못했습니다."); });
+  try {
+    try {
+      // Safari는 누른 뒤에 받아 오면 막으므로, 받기 전에 Promise째 넘긴다
+      await navigator.clipboard.write([new ClipboardItem({ "text/plain": text.then(t => new Blob([t], { type: "text/plain" })) })]);
+    } catch {
+      const value = await text;
+      try { await navigator.clipboard.writeText(value); } catch { copyByHand(value); }
+    }
+    say("복사했습니다");
+  } catch (e) { say(`복사하지 못했습니다. ${e.message}`, true); }
+}
+
 function sectionEl(section, draws) {
   const dropped = section.rejected.length;
   const el = h("details", { class: `sec ${section.state}`, id: `sec-${section.id}`, "data-id": section.id, open: !closedSections.has(section.id) },
@@ -169,7 +209,9 @@ function paint() {
       old ? null : action("전체 재분석", "full", () => analyze(true), "brief-full"),
       h("button", { type: "button", class: "ui-action", text: "모두 펼치기", onclick: openAll(true) }),
       h("button", { type: "button", class: "ui-action", text: "모두 접기", onclick: openAll(false) }),
-      h("a", { class: "ui-action", href: `/api/briefing/markdown?${query}`, download: "", text: "Markdown 내보내기" })),
+      h("a", { class: "ui-action", href: `/api/briefing/markdown?${query}`, download: "", text: "Markdown 내보내기" }),
+      h("button", { type: "button", class: "ui-action", "data-key": "copy", text: "복사하기", onclick: () => copyBrief(`/api/briefing/markdown?${query}&form=copy`) })),
+    h("p", { class: "brief-copy", role: "status" }),
     h("p", { class: "brief-job", role: "status" }),
     notice?.key === shown ? h("p", { class: "notice", role: "status", text: notice.text }) : null,
     actionError ? h("p", { class: "form-error", role: "alert", text: actionError }) : null,

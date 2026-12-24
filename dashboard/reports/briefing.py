@@ -15,7 +15,7 @@ import subprocess
 import tempfile
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from itertools import zip_longest
 from pathlib import Path
 
@@ -33,6 +33,7 @@ else:
     from reports.validation import validate_report
 
 WORKSPACE = "workspace"
+KST = timezone(timedelta(hours=9))
 SECTIONS = {"overview": "개요", "progress": "진행 상황", "features": "기능", "architecture": "구조",
             "decisions": "결정", "todo": "할 일", "usage": "사용법", "changes": "변경 사항"}
 TYPES = {"progress": ("현재 진행 상황", ("progress", "todo")),
@@ -1032,8 +1033,12 @@ class Briefing:
                               for p in self.providers.values()],
                 "reports": self.reports(project["id"]), "job": self.job}
 
-    def markdown(self, project_id, kind, report=None):
+    def markdown(self, project_id, kind, report=None, form=None):
+        if form not in (None, "copy"):
+            raise RegistryError(400, "없는 내보내기 형식입니다.")
         doc = self.get(project_id, kind, report)
+        if form:
+            return mask(copy_text(doc, TYPES[kind][0]), prose=True)
         label = TYPES[kind][0]
         out = [f"# {doc['project']['name']} · {label}", ""]
         head = doc["basis"].get("head")
@@ -1044,7 +1049,7 @@ class Briefing:
             if not section["blocks"]:
                 out += ["아직 없음", ""]
             for block in section["blocks"]:
-                out += [*block_markdown(block, section["datasets"]), ""]
+                out += [*block_markdown(block, section["datasets"], doc.get("agents", [])), ""]
         return "\n".join(out)
 
 
@@ -1055,7 +1060,120 @@ def table(headers, rows):
             *["| " + " | ".join(map(cell, row)) + " |" for row in rows]]
 
 
-def block_markdown(block, datasets):
+def kst(value):
+    """epoch나 ISO 시각 -> KST 날짜. 읽지 못하면 "확인 불가"."""
+    try:
+        when = datetime.fromisoformat(value) if isinstance(value, str) else datetime.fromtimestamp(value, KST)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return "확인 불가"
+    return (when.astimezone(KST) if when.tzinfo else when).strftime("%Y-%m-%d %H:%M")
+
+
+def ref_text(refs, titles):
+    """근거 칩의 이름을 글로. 중복은 한 번만."""
+    names = []
+    for ref in refs:
+        kind, _, rest = ref.partition(":")
+        names.append(f"커밋 {rest[:7]}" if kind == "commit" else f"이슈 {rest}" if kind == "issue"
+                     else rest if kind in ("file", "mail") else titles.get(ref, ref) if kind == "project" else ref)
+    return f" (근거: {', '.join(dict.fromkeys(names))})" if names else ""
+
+
+def chart_lines(block, data):
+    """차트는 표 대신 핵심 수치를 글로. 모르는 값은 세지 않고 그렇다고 적는다."""
+    labels, out = data.get("labels", []), []
+    for s in chart_series(block, data):
+        unit, values = s.get("unit") or "", s["data"][:len(labels)]
+        show = lambda v: "확인 불가" if v is None else f"{round(v, 2):g}{unit}" if isinstance(v, float) else f"{v}{unit}"
+        known = [(v, name) for v, name in zip(values, labels) if v is not None]
+        if not known:
+            out.append(f"- {s['name']}: 확인 불가")
+            continue
+        top = max(known, key=lambda x: x[0])
+        missing = len(values) - len(known)
+        out.append(f"- {s['name']}: 합계 {show(sum(v for v, _ in known))}"
+                   + (f" (확인 불가 {missing}개 제외)" if missing else "")
+                   + f", 최대 {show(top[0])} ({top[1]}), 마지막 {show(values[-1])} ({labels[len(values) - 1]})")
+    return out or ["- 확인 불가"]
+
+
+def copy_block(block, datasets, titles, agents):
+    """붙여 넣어 읽는 판: 차트와 구조도는 글로, 근거는 문장 뒤에."""
+    kind = block["type"]
+    title = [f"**{block['caption']}**", ""] if block.get("caption") else []
+    data = datasets.get(block.get("data_ref"), {})
+    refs, shown = block.get("refs", []), []
+
+    def cite(found):
+        shown.extend(found)
+        return ref_text(found, titles)
+
+    if kind == "summary":
+        points = [f"- {p['text']}{cite(p.get('refs', []))}" for p in block["points"]]
+        own = [r for r in refs if r not in shown]
+        return title + [block["lead"] + cite(own), "", *points]
+    if kind == "task_list":
+        lines = [line + cite(i.get("refs", [])) for line, i in zip(block_markdown({**block, "caption": ""}, datasets), block["items"])]
+    elif kind in ("bar_chart", "line_chart"):
+        lines = chart_lines(block, data)
+    elif kind in ("diagram", "dependency_graph"):
+        graph = block if kind == "diagram" else data
+        labels = {n["id"]: n["label"] for n in graph.get("nodes", [])}
+        edges = graph.get("edges", [])
+        linked = {e[k] for e in edges for k in ("from", "to")}
+        lines = [f"- {labels.get(e['from'], e['from'])} → {labels.get(e['to'], e['to'])}"
+                 + (f" ({e['label']})" if e.get("label") else "") + cite(e.get("refs", [])) for e in edges]
+        lines += [f"- {n['label']}{cite(n.get('refs', []))}" for n in graph.get("nodes", []) if n["id"] not in linked]
+        refs = [*refs, *(r for n in graph.get("nodes", []) for r in n.get("refs", []))]
+    else:
+        lines = block_markdown({**block, "caption": ""}, datasets, agents, kst)
+    rest = [r for r in refs if r not in shown]
+    return title + lines + ([ref_text(rest, titles).strip()] if rest else [])
+
+
+def copy_text(doc, label):
+    out = [f"{doc['project']['name']} · 기준 시각 {kst(doc.get('updated_at')) + ' KST' if doc.get('updated_at') else '확인 불가'}"
+           f" · 설명 유형: {label} · Control Center에서 생성", ""]
+    for section in doc["sections"]:
+        out += [f"## {section['title']}", ""]
+        note = {"stale": "오래됨", "unknown": "확인하지 못함"}.get(section["state"])
+        if note:
+            why = " · ".join(section.get("reasons", []))
+            out += [f"> {note}{': ' + why if why else ''}" + (" (아래 내용은 이전 분석입니다)" if section["blocks"] else ""), ""]
+        if not section["blocks"]:
+            out += ["아직 없음", ""]
+        titles = {e["ref"]: e["title"] for e in section.get("evidence", [])}
+        for block in section["blocks"]:
+            out += [*copy_block(block, section["datasets"], titles, doc.get("agents", [])), ""]
+    return "\n".join(out)
+
+
+def shown_rows(block, data, agents):
+    """화면(report.js)과 같은 행: actor 필터 뒤 top개. 지금 팀에 없는 actor 필터는 화면처럼 무시한다."""
+    rows = data.get("rows", [])
+    actor = (block.get("filter") or {}).get("actor")
+    if actor in agents:
+        rows = [r for r in rows if actor in r.values()]
+    return rows[:min(max(block.get("top", 20), 1), 20)]
+
+
+def shown_events(block, data, agents):
+    """화면과 같은 이벤트. 화면은 timeline의 top을 쓰지 않고 최근 60건을 보인다."""
+    f = block.get("filter") or {}
+    actor = f.get("actor") if f.get("actor") in agents else None
+    return [e for e in data.get("items", [])
+            if (not actor or actor in (e.get("actor"), e.get("target")))
+            and (not f.get("type") or e.get("type") == f["type"])
+            and (not f.get("since") or (e.get("ts") or "") >= f["since"])][-60:]
+
+
+def chart_series(block, data):
+    """화면처럼, 고른 이름이 하나도 없으면 전체를 보인다."""
+    series = data.get("series", [])
+    return [s for s in series if s["name"] in block.get("series", [])] or series
+
+
+def block_markdown(block, datasets, agents=(), when=lambda ts: ts):
     kind = block["type"]
     title = [f"**{block['caption']}**", ""] if block.get("caption") else []
     data = datasets.get(block.get("data_ref"), {})
@@ -1070,16 +1188,16 @@ def block_markdown(block, datasets):
         return title + [f"- [{'x' if i['status'] == 'done' else ' '}] {i['text']} ({names[i['status']]}"
                         + (f", {i['owner']}" if i["owner"] else "") + ")" for i in block["items"]]
     if kind == "table":
-        columns = [c for c in data.get("columns", []) if c["key"] in block.get("columns", [c["key"]])]
-        rows = data.get("rows", [])[:block.get("top")]
+        columns = [c for c in data.get("columns", []) if c["key"] in block.get("columns", [])] or data.get("columns", [])
+        rows = shown_rows(block, data, agents)
         return title + table([c["label"] for c in columns], [[r.get(c["key"]) for c in columns] for r in rows])
     if kind in ("bar_chart", "line_chart"):
-        series = [s for s in data.get("series", []) if s["name"] in block.get("series", [s["name"]])]
+        series = chart_series(block, data)
         return title + table(["항목", *[s["name"] for s in series]],
                              [[name, *[s["data"][n] for s in series]] for n, name in enumerate(data.get("labels", []))])
     if kind == "timeline":
-        return title + table(["시각", "누가", "내용"], [[i.get("ts"), i.get("actor") or "-", i.get("label")]
-                                                        for i in data.get("items", [])[-block.get("top", 60):]])
+        return title + table(["시각", "누가", "내용"], [[when(i.get("ts")), i.get("actor") or "-", i.get("label")]
+                                                        for i in shown_events(block, data, agents)])
     graph = block if kind == "diagram" else data
     labels = {n["id"]: n["label"] for n in graph.get("nodes", [])}
     edges = graph.get("edges", [])
