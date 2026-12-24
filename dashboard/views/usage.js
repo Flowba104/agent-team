@@ -169,7 +169,7 @@ const UsageView = (() => {
       tile.append(add);
     }
     // null은 기록을 읽지 못한 것이다. 0회로 적지 않는다
-    if (!compact && calls !== undefined && (provider.id === "claude" || provider.id === "codex")) {
+    if (!compact && calls !== undefined && ["claude", "codex", "antigravity"].includes(provider.id)) {
       const count = calls?.[provider.id];
       tile.append(el("p", "muted", `설명하기로 쓴 호출 · ${count ? `오늘 ${integer.format(count.today)}회 · 최근 7일 ${integer.format(count.week)}회(실패 ${integer.format(count.failed_week)}회)` : "확인 불가"}`));
     }

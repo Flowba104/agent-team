@@ -20,7 +20,7 @@ else:
     from modules.agent_team import scan_teams
 
 ICONS = ("folder", "terminal", "globe", "flask", "blocks", "bot")
-PROVIDERS = ("claude", "codex")
+PROVIDERS = ("claude", "codex", "antigravity")
 MODULES = ("agent_team", "repo")
 CONFIRM_SEC = 5 * 60    # 새 폴더 확인 화면이 유효한 시간
 MAX_SEEN = 500          # 읽음 표시를 남길 요청 수. 넘으면 오래된 것부터 지운다

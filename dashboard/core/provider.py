@@ -20,6 +20,12 @@ ENV_KEYS = {"PATH", "HOME", "USER", "LOGNAME", "LANG", "TMPDIR", "CLAUDE_CONFIG_
             "CODEX_HOME", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy"}
 
 
+COMMANDS = {"antigravity": "agy"}   # 나머지는 id가 곧 명령이다
+# agy에는 도구를 빼는 옵션이 없다. 차단 규칙은 어떤 모드의 허용보다 먼저다. AI 크레딧은 구독 한도를 넘긴 뒤의 추가 과금이다
+AGY_SETTINGS = {"permissions": {"deny": [f"{tool}(*)" for tool in ("read_file", "write_file", "command", "read_url", "execute_url", "download_url", "mcp", "unsandboxed")]},
+                "agentMode": "", "useG1Credits": False}   # agentMode가 없으면 스스로 승인하는 auto로 돌 수 있다
+
+
 class ProviderError(Exception):
     """화면에 그대로 보여도 되는 한국어 이유."""
 
@@ -46,12 +52,15 @@ class Provider:
         self.id, self.label, self.timeout = id, label, timeout
 
     def available(self):
-        return shutil.which(self.id) is not None
+        return shutil.which(COMMANDS.get(self.id, self.id)) is not None
 
     def argv(self, system, out):
         if self.id == "claude":   # --bare는 API 키 과금으로 바뀌고 --json-schema는 안에서 다시 시도한다
             return ["claude", "-p", "--output-format", "json", "--restricted", "--safe-mode", "--strict-mcp-config",
                     "--tools", "", "--no-session-persistence", "--model", "sonnet", "--system-prompt", system]
+        if self.id == "antigravity":
+            return ["agy", "--input-format", "stream-json", "--output-format", "stream-json", "--sandbox", "--no-server",
+                    "--disable-slash-commands", "--settings", json.dumps(AGY_SETTINGS)]
         return ["codex", "exec", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config", "-s", "read-only",
                 "--disable", "shell_tool", "--disable", "unified_exec", "--disable", "apps", "--disable", "plugins",
                 "--disable", "hooks", "-c", 'web_search="disabled"', "-o", out, "-"]
@@ -60,7 +69,9 @@ class Provider:
         """모델이 쓴 글. 실패하면 ProviderError."""
         with tempfile.TemporaryDirectory() as cwd, tempfile.TemporaryDirectory() as outdir:
             out = str(Path(outdir) / "out.txt")
-            text = prompt if self.id == "claude" else f"{system}\n\n{prompt}"   # codex에는 지시문 옵션이 없다
+            text = prompt if self.id == "claude" else f"{system}\n\n{prompt}"   # codex와 agy에는 지시문 옵션이 없다
+            if self.id == "antigravity":   # 인자 하나는 128KB까지라 긴 입력은 stdin의 JSON 한 줄로만 넘길 수 있다
+                text = json.dumps({"event": "user", "message": {"content": text}}) + "\n"
             try:
                 proc = subprocess.Popen(self.argv(system, out), cwd=cwd, env=child_env(), start_new_session=True,
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -86,6 +97,15 @@ class Provider:
                 raise ProviderError(reason(stderr or stdout) if code else "응답 형식 오류")
             if failed or code:
                 raise ProviderError(reason(str(result or stderr)))
+        elif self.id == "antigravity":
+            try:
+                events = [json.loads(line) for line in stdout.splitlines() if line.strip()]
+                data = next(e["result"] for e in reversed(events) if e["event"] == "result")
+                failed, result = data["status"] != "SUCCESS", data.get("response")
+            except (ValueError, KeyError, TypeError, StopIteration):
+                raise ProviderError(reason(stderr or stdout) if code else "응답 형식 오류")
+            if failed or code:
+                raise ProviderError(reason(str(data.get("error") or stderr)))
         else:
             if code:
                 raise ProviderError(reason(stderr))
@@ -99,4 +119,4 @@ class Provider:
 
 
 def providers():
-    return [Provider("claude", "Claude Code"), Provider("codex", "Codex")]
+    return [Provider("claude", "Claude Code"), Provider("codex", "Codex"), Provider("antigravity", "Antigravity")]

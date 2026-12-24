@@ -1,4 +1,4 @@
-"""python3 dashboard/test_briefing.py  (실제 claude, codex, gh를 부르지 않는다)"""
+"""python3 dashboard/test_briefing.py  (실제 claude, codex, agy, gh를 부르지 않는다)"""
 
 import json
 import os
@@ -449,3 +449,25 @@ class ProviderTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+    def test_antigravity(self):
+        """긴 글은 stdin으로만 넘기고, 도구는 모두 막고, API 키와 AI 크레딧은 쓰지 않는다."""
+        script = ("line = sys.stdin.read()\n"
+                  "print(json.dumps({'event': 'init', 'init': {}}))\n"
+                  "print(json.dumps({'event': 'result', 'result': {'status': 'SUCCESS', 'response': json.dumps("
+                  "[sys.argv[1:], sorted(os.environ), json.loads(line)])}}))")
+        with self.fake_cli(script, "agy"), mock.patch.dict(os.environ, {"GEMINI_API_KEY": "x", "AGY_ADC_AUTH": "1"}):
+            agy = provider_module.Provider("antigravity", "A")
+            self.assertTrue(agy.available())
+            argv, env, sent = json.loads(agy.run("지시문", "가" * 60_000))
+        self.assertEqual(sent, {"event": "user", "message": {"content": "지시문\n\n" + "가" * 60_000}})
+        self.assertNotIn("--dangerously-skip-permissions", argv)
+        settings = json.loads(argv[argv.index("--settings") + 1])
+        self.assertLessEqual({"write_file(*)", "command(*)", "read_file(*)", "mcp(*)"}, set(settings["permissions"]["deny"]))
+        self.assertEqual((settings["agentMode"], settings["useG1Credits"]), ("", False))
+        self.assertFalse({"GEMINI_API_KEY", "AGY_ADC_AUTH"} & set(env))
+        for script, expected in (("print(json.dumps({'event': 'result', 'result': {'status': 'ERROR', 'error': 'quota reached'}}))", "한도"),
+                                 ("print(json.dumps({'event': 'init'}))", "응답 형식"), ("sys.exit('authentication required')", "로그인")):
+            with self.fake_cli(script, "agy"), self.assertRaises(provider_module.ProviderError) as caught:
+                provider_module.Provider("antigravity", "A").run("s", "p")
+            self.assertIn(expected, str(caught.exception))
+

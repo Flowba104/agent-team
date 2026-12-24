@@ -41,7 +41,7 @@ function listHTML(projects, archived, hasArchived) {
       : starHTML(p) + button("archive", "보관", { id: p.id, attrs: `aria-label="${esc(p.display_name)} 보관"` })}</span></li>`).join("")}</ul>`;
 }
 
-const PROVIDERS = { "": "지정 안 함 (Claude Code로 동작)", claude: "Claude Code", codex: "Codex" };
+const PROVIDERS = { "": "지정 안 함 (Claude Code로 동작)", claude: "Claude Code", codex: "Codex", antigravity: "Antigravity" };
 const MODULES = { agent_team: "Agent Team", repo: "Git·이슈" };
 const external = (url, text, key) => url ? `<a href="${esc(url)}" data-key="${esc(key)}" target="_blank" rel="noopener noreferrer">${text}</a>` : text;
 const facts = rows => `<span class="facts-list">${rows.map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join("")}</span>`;
