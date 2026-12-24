@@ -192,6 +192,19 @@ for name, value, hint in (
     target["text"] = old
 assert send({**message, "to": "code1"})[0] == 409   # 세션이 없다
 assert not ran
+# send가 실패하거나 늦으면 보냈다고 하지 않는다
+for outcome, hint in ((subprocess.CompletedProcess([], 1, "MSG-0001\n", ""), "종료 코드 1"),
+                      (subprocess.CompletedProcess([], 0, "번호 없음\n", ""), "종료 코드 0"),
+                      (subprocess.TimeoutExpired("agt", 15), "15초 안에")):
+    def failing(argv, **kw):
+        if argv[0] != str(server.AGENT_TEAM):
+            return real_run(argv, **kw)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+    server.subprocess.run = failing
+    status, got = send()
+    assert status == 500 and hint in got["error"], (status, got)
 server.subprocess.run = real_run
 
 # 임시 메일함에 실제 agent-team send: 가짜 메일을 붙이지 못하고 정확히 한 통

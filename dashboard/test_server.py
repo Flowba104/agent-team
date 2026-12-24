@@ -1187,11 +1187,15 @@ def team_extras():
         assert agent_team.overview(team)["blocked"] == []
         done = agent_team.build_threads(agent_team.parse_inbox((box / "inbox.md").read_text()))
         assert agent_team.duplicate_work(done) == []
+        # 취소·대체해도 겹침에서 빠진다
+        for word in ("취소", "대체"):
+            (box / "inbox.md").write_text(first + mail(6, "main", "code1", f"{word}: MSG-0001", "10:00"))
+            changed = agent_team.build_threads(agent_team.parse_inbox((box / "inbox.md").read_text()), ["main", "code1"])
+            assert agent_team.duplicate_work(changed) == [], word
 
 
 team_extras()
 
-print("ok")
 
 def check_lines():
     def mail(i, sender, to, head, reply=None):
@@ -1220,3 +1224,4 @@ def check_lines():
 
 check_lines()
 
+print("ok")

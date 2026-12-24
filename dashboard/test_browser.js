@@ -574,6 +574,11 @@ async function remote({ page, base, url, overflow }) {
   assert(await page.locator("#token").evaluate(x => x === document.activeElement && parseFloat(getComputedStyle(x).fontSize) >= 16));
   assert(await overflow() <= 0, "로그인 가로 넘침");
   await shot("login");
+  await page.route("**/api/login", r => r.abort());
+  await login("x".repeat(43));
+  await page.getByText("서버에 연결하지 못했습니다.").waitFor();
+  assert(await page.getByRole("button", { name: "로그인" }).isEnabled());
+  await page.unroute("**/api/login");
   await login("x".repeat(43));
   await page.getByText("토큰이 맞지 않습니다.").waitFor();
   const token = fs.readFileSync(path.join(base, "conf/access-token"), "utf8").trim();
@@ -611,9 +616,22 @@ async function remote({ page, base, url, overflow }) {
   await go("?agent=main");
   await box.getByRole("heading", { name: "main" }).waitFor();
   assert.strictEqual(await area.inputValue(), "테스트를 돌려 주세요\n결과는 메일로");
+  // 연결이 끊기면 쓴 글을 남긴다
+  await page.route("**/api/message", r => r.abort());
+  await send.click();
+  await box.getByText("서버에 연결하지 못했습니다. 보내졌는지").waitFor();
+  assert.deepStrictEqual([await area.inputValue(), await send.isEnabled(), mails()], ["테스트를 돌려 주세요\n결과는 메일로", true, 0]);
+  await page.unroute("**/api/message");
+
+  // 보내는 중에 다시 누르거나 Ctrl+Enter를 눌러도 한 번만 보낸다
+  let posts = 0;
+  await page.route("**/api/message", async r => { posts++; await new Promise(ok => setTimeout(ok, 500)); await r.continue(); });
+  await send.evaluate(x => { x.click(); x.click(); x.form.requestSubmit(); });
   await area.press("Control+Enter");
   const link = box.getByRole("button", { name: /MSG-\d+ 보냄/ });
   await link.waitFor();
+  assert.strictEqual(posts, 1);
+  await page.unroute("**/api/message");
   assert.strictEqual(await area.inputValue(), "");
   assert.strictEqual(mails(), 1);
   await shot("sent");
@@ -632,7 +650,7 @@ async function remote({ page, base, url, overflow }) {
 }
 
 // 막힌 업무 → 스레드 → 답할 곳, 메일 검색, 겹친 업무, 관련 이슈와 관련 업무
-async function extras({ page, base, url, overflow }) {
+async function extras({ page, base, url, go, overflow }) {
   const width = page.viewportSize().width, box = path.join(base, "scanned/가짜-팀/.agent-mail");
   const shot = async name => {
     assert(await overflow() <= 0, `${name} 가로 넘침`);
@@ -650,6 +668,16 @@ async function extras({ page, base, url, overflow }) {
   await row.getByText("검색 만들기").waitFor();
   await shot("blocked-home");
 
+  fs.appendFileSync(path.join(box, "inbox.md"), mail("MSG-0005", "code1", "main", "업무: 막힘\n확인 요청: 휴대폰에서 검색 상자 보기", "09:40", "Reply-To: MSG-0001\n"));
+  const check = page.locator("#home-attention .request-row").filter({ hasText: "직접 확인" });
+  await check.getByText("휴대폰에서 검색 상자 보기").waitFor();
+  await shot("check-home");
+  await check.getByRole("link").click();
+  assert.match(page.url(), /thread=MSG-0001/);
+  await page.locator("#panel").getByText("확인 요청: 휴대폰에서 검색 상자 보기").first().waitFor();
+  fs.writeFileSync(path.join(box, "inbox.md"), fs.readFileSync(path.join(box, "inbox.md"), "utf8").replace(/## MSG-0005[\s\S]*$/, ""));
+  await go("#/home");
+
   await row.getByRole("link").click();
   const panel = page.locator("#panel"), reply = panel.getByRole("button", { name: "code1에게 메시지 보내기" });
   await reply.waitFor();
@@ -662,6 +690,12 @@ async function extras({ page, base, url, overflow }) {
   await panel.getByText("#7", { exact: true }).waitFor();
   await panel.getByRole("button", { name: "관련 업무(추정): 검색 만들기" }).first().waitFor();
   await panel.getByRole("button", { name: "상세 패널 닫기" }).click();
+
+  // 겹친 업무 하나를 취소하면 경고가 사라진다
+  const before = fs.readFileSync(path.join(box, "inbox.md"), "utf8");
+  fs.appendFileSync(path.join(box, "inbox.md"), mail("MSG-0009", "main", "code1", "취소: MSG-0003", "09:50"));
+  await page.locator("#alerts").getByText("함께 열려 있습니다").waitFor({ state: "detached" });
+  fs.writeFileSync(path.join(box, "inbox.md"), before);
 
   const search = page.getByRole("searchbox", { name: "메일 검색" }), threads = page.locator("#view .thread");
   await search.click();
@@ -687,16 +721,6 @@ async function tidy(t) {
   };
   await go("#/projects");
   await register(t, "가짜-서점");
-  fs.appendFileSync(path.join(box, "inbox.md"), mail("MSG-0005", "code1", "main", "업무: 막힘\n확인 요청: 휴대폰에서 검색 상자 보기", "09:40", "Reply-To: MSG-0001\n"));
-  const check = page.locator("#home-attention .request-row").filter({ hasText: "직접 확인" });
-  await check.getByText("휴대폰에서 검색 상자 보기").waitFor();
-  await shot("check-home");
-  await check.getByRole("link").click();
-  assert.match(page.url(), /thread=MSG-0001/);
-  await page.locator("#panel").getByText("확인 요청: 휴대폰에서 검색 상자 보기").first().waitFor();
-  fs.writeFileSync(path.join(box, "inbox.md"), fs.readFileSync(path.join(box, "inbox.md"), "utf8").replace(/## MSG-0005[\s\S]*$/, ""));
-  await go("#/home");
-
   await register(t, "가짜-날씨");
   if (width < 500) {
     assert((await page.locator(".topbar").boundingBox()).height <= 100, "상단이 두 줄을 넘는다");
@@ -750,8 +774,14 @@ async function empty(t) {
   await page.locator("#home-attention").getByText("아직 볼 것이 없습니다").waitFor();
   await settled(page);
   await shot("empty-home");
+  // 빈 화면의 버튼은 실제로 추가 창을 연다
+  await page.locator("#home-attention").getByRole("button", { name: "프로젝트 추가" }).click();
+  await dialog.waitFor();
+  await page.keyboard.press("Escape");
   await go("#/projects");
-  await view.getByRole("button", { name: "프로젝트 추가" }).waitFor();
+  await view.getByRole("button", { name: "프로젝트 추가" }).click();
+  await dialog.waitFor();
+  await page.keyboard.press("Escape");
   await shot("empty-projects");
   await go("#/usage");
   await page.locator("#usage-view").getByText("codex login").waitFor();
@@ -773,6 +803,28 @@ async function empty(t) {
   const plain = t.saved().projects.find(p => p.display_name === "가짜-날씨").id;
   await go(`#/projects/${plain}`);
   await view.getByText("이 프로젝트에 연결된 팀이 없습니다").waitFor();
+
+  // 등록해서 연결한 팀은 홈과 상세에 바로 보인다
+  await go("#/home");
+  await page.locator("#home-attention .request-row").filter({ hasText: "가짜-팀" }).first().waitFor();
+  const linked = t.saved().projects.find(p => p.display_name === "가짜-팀").id;
+  await go(`#/projects/${linked}`);
+  await page.locator("#agents").getByText("code1").first().waitFor();
+
+  // 같은 이름의 팀이 이미 있으면 연결했다고 하지 않고 이유를 알린다
+  fs.mkdirSync(path.join(base, "work/다른곳/가짜-팀/.agent-mail"), { recursive: true });
+  await go("#/projects");
+  await page.click("#add-project");
+  await dialog.getByRole("button", { name: "기존 프로젝트 폴더 선택" }).click();
+  await dialog.getByRole("button", { name: "다른곳 안의 폴더 보기" }).click();
+  await dialog.getByRole("button", { name: "가짜-팀", exact: true }).click();
+  await dialog.getByRole("button", { name: "폴더 등록" }).click();
+  await dialog.getByText("등록했습니다.").waitFor();
+  assert.doesNotMatch(await dialog.innerText(), /연결했습니다/);
+  await page.keyboard.press("Escape");
+  const clash = t.saved().projects.find(p => p.canonical_path.includes("다른곳")).id;
+  await go(`#/projects/${clash}`);
+  await view.getByText("메일함은 있지만 연결되지 않았습니다").waitFor();
   await settled(page);
   await shot("teamless-detail");
   await page.locator("#projects-view [data-explain]").click();
