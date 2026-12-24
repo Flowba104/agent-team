@@ -184,6 +184,14 @@ const merged = Overview.attentionRows({ blocked: [stuck("MSG-0002")], threads: [
   attention: [{ team: "t", id: "MSG-0001", thread: "MSG-0001", text: "MSG-0001: depth=4" }] });
 assert.deepStrictEqual(merged.map(x => x.type), ["업무 막힘"]);
 
+// 직접 확인은 요청마다 한 행이고 막힘·알림과 합치지 않는다
+const check = (id, text) => ({ team: "t", thread: "MSG-0001", id, from: "code1", time: "2026-01-02 09:00", text });
+const checks = Overview.attentionRows({ blocked: [stuck("MSG-0002")], checks: [check("MSG-0002", "화면 보기"), check("MSG-0003", "휴대폰 보기"), check("MSG-0003", "색 보기")] });
+assert.deepStrictEqual(checks.map(x => [x.type, x.title]), [["업무 막힘", "막힌 일"], ["직접 확인", "화면 보기"], ["직접 확인", "휴대폰 보기"], ["직접 확인", "색 보기"]]);
+assert.strictEqual(new Set(checks.map(x => x.key)).size, 4);
+assert.ok(checks.every(x => x.version));
+assert.match(checks[1].href, /thread=MSG-0001/);
+
 // 답하기 버튼은 보낼 수 있을 때만, 검색은 보낸이·받는이·제목·요약에서만, 겹친 업무는 알림 한 줄
 const asked = mail("MSG-0009", "main", ["code1"], { display_title: "장바구니", body: "본문낱말" });
 const base = { ...d, context: {}, threads: [asked], agents: [agent("main", "claude"), agent("code1", "claude")] };

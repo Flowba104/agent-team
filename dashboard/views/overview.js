@@ -101,6 +101,12 @@ function attentionRows(data, issueData) {
     rows.set(key, { key, version, project: x.team, who: x.owner, type: "업무 막힘", title: x.title, reasons: [],
       time: x.time, href: linkFor({ kind: "attention", team: x.team, id: x.thread, thread: x.thread }), action: "검토하기" });
   }
+  // 에이전트가 사용자에게 직접 보라고 한 것. 요청마다 한 행이고 같은 스레드의 다른 행과 합치지 않는다
+  for (const x of data?.checks || []) {
+    const key = `${x.team}:check:${x.id}:${digest(x.text)}`;
+    rows.set(key, { key, version: digest(`${x.time} ${x.text}`), project: x.team, who: x.from, type: "직접 확인", title: x.text, reasons: [],
+      time: x.time, href: linkFor({ kind: "attention", team: x.team, id: x.id, thread: x.thread }), action: "검토하기" });
+  }
   // 입력 대기는 매번 같은 문구라 새 대기를 구분할 수 없다. 읽음으로 숨지 않게 version을 두지 않는다
   for (const a of data?.agents || []) {
     const key = `${a.team}:agent:${a.name}`;

@@ -50,7 +50,7 @@ MSG_RE = re.compile(r"^## (MSG-\d+)\s*$")
 FIELD_RE = re.compile(r"^([A-Za-z-]+):\s*(.*)$")
 RELAY_RE = re.compile(r"^\[([^\]]+)\] (MSG-\d+):? (.*)$")
 ATTN_RE = re.compile(r"^(MSG-\d+):\s*(.*)$")
-HEAD_RE = re.compile(r"^(제목|요약|대체|취소|담당 변경|업무|이슈|답장):(.*)$")
+HEAD_RE = re.compile(r"^(제목|요약|대체|취소|담당 변경|업무|이슈|답장|확인 요청):(.*)$")
 CHANGED = {"대체": "대체됨", "취소": "취소됨", "담당 변경": "담당 변경됨"}
 NOTICE = "watchdog"   # 이 이름으로 온 메일은 안내라 답할 업무가 아니다. 보낸 이가 `답장: 불필요`라고 쓴 메일도 같다
 DROPPED = {*CHANGED.values(), "안내"}   # 답장이 없어도 기다리지 않는 메일
@@ -174,7 +174,7 @@ def work_states(msgs, agents=()):
     for m in msgs:
         for key, value in m.get("directives", []):
             reason = None
-            if key == "이슈":   # 업무를 묶는 열쇠일 뿐 상태를 바꾸지 않는다
+            if key in ("이슈", "확인 요청"):   # 상태를 바꾸지 않는 줄
                 continue
             if key == "답장":
                 if m["reply_to"]:
@@ -278,6 +278,26 @@ def blocked_work(threads):
             last = max(said, key=lambda r: int(r["id"][4:]))
             out.append({"thread": t["id"], "id": t["id"], "reply": last["id"], "title": short_title(t),
                         "owner": last["from"], "time": last["time"]})
+    return out
+
+
+def check_requests(threads):
+    """사용자가 직접 볼 `확인 요청:` 줄. `끝`은 같은 스레드의 앞선 요청을 모두 닫는다. 업무가 완료여도 남는다."""
+    out = []
+    for t in threads:
+        if t["work"]["state"] in CHANGED.values():
+            continue
+        found = []
+        for m in sorted([t, *t["replies"]], key=lambda m: int(m["id"][4:])):
+            for key, value in m.get("directives", []):
+                if key != "확인 요청":
+                    continue
+                if value == "끝":
+                    found = []
+                else:
+                    found.append({"thread": t["id"], "id": m["id"], "from": m["from"], "time": m["time"],
+                                  "text": mask(value, prose=True)})
+        out += found
     return out
 
 
@@ -529,7 +549,7 @@ def overview(team_info):
     repo, team, maildir = team_info[:3]
     # read()는 못 읽은 파일을 빈 글로 바꾼다. 그대로 두면 읽지 못한 팀이 "확인할 항목 없음"으로 보인다
     if not maildir.is_dir() or any((maildir / f).exists() and not os.access(maildir / f, os.R_OK) for f in ("inbox.md", "NEEDS_ATTN")):
-        return {"team": team, "repo": str(repo), "error": "메일함을 읽지 못했습니다", "attention": [], "blocked": [], "threads": [], "agents": []}
+        return {"team": team, "repo": str(repo), "error": "메일함을 읽지 못했습니다", "attention": [], "blocked": [], "checks": [], "threads": [], "agents": []}
     msgs = parse_inbox(read(maildir / "inbox.md"))
     agents = parse_agents(read(maildir / "agents.conf"))
     threads = build_threads(msgs, [a["name"] for a in agents])
@@ -559,7 +579,7 @@ def overview(team_info):
         if state != "waiting" or label != "직접 확인 필요":
             continue
         human.append({"name": a["name"], "cli": a["cli"], "label": label})
-    return {"team": team, "repo": str(repo), "attention": attention, "blocked": blocked_work(threads),
+    return {"team": team, "repo": str(repo), "attention": attention, "blocked": blocked_work(threads), "checks": check_requests(threads),
             "threads": open_threads, "agents": human}
 
 

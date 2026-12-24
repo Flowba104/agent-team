@@ -668,6 +668,16 @@ async function tidy(t) {
   };
   await go("#/projects");
   await register(t, "가짜-서점");
+  fs.appendFileSync(path.join(box, "inbox.md"), mail("MSG-0005", "code1", "main", "업무: 막힘\n확인 요청: 휴대폰에서 검색 상자 보기", "09:40", "Reply-To: MSG-0001\n"));
+  const check = page.locator("#home-attention .request-row").filter({ hasText: "직접 확인" });
+  await check.getByText("휴대폰에서 검색 상자 보기").waitFor();
+  await shot("check-home");
+  await check.getByRole("link").click();
+  assert.match(page.url(), /thread=MSG-0001/);
+  await page.locator("#panel").getByText("확인 요청: 휴대폰에서 검색 상자 보기").first().waitFor();
+  fs.writeFileSync(path.join(box, "inbox.md"), fs.readFileSync(path.join(box, "inbox.md"), "utf8").replace(/## MSG-0005[\s\S]*$/, ""));
+  await go("#/home");
+
   await register(t, "가짜-날씨");
   if (width < 500) {
     assert((await page.locator(".topbar").boundingBox()).height <= 100, "상단이 두 줄을 넘는다");

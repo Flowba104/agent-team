@@ -1192,3 +1192,31 @@ def team_extras():
 team_extras()
 
 print("ok")
+
+def check_lines():
+    def mail(i, sender, to, head, reply=None):
+        return (f"## MSG-{i:04d}\nFrom: {sender}\nTo: {to}\n" + (f"Reply-To: MSG-{reply:04d}\n" if reply else "")
+                + f"Subject: s{i}\nTime: 2026-01-02 08:{i:02d}\n\n{head}\n\n본문\n\n---\n")
+
+    secret = "ghp_" + "A1b2C3d4" * 4
+    with tempfile.TemporaryDirectory() as tmp:
+        box = Path(tmp) / ".agent-mail"
+        box.mkdir()
+        (box / "agents.conf").write_text("main:claude:o\ncode1:claude:s\n")
+        first = (mail(1, "main", "code1", "일") + mail(2, "code1", "main", f"업무: 완료\n확인 요청: 홈 화면 {secret}", 1)
+                 + mail(3, "code1", "main", "확인 요청: 휴대폰에서 버튼\n확인 요청: 색", 1)
+                 + mail(4, "main", "code1", "확인 요청: 버려진 것") + mail(5, "main", "code1", "취소: MSG-0004"))
+        (box / "inbox.md").write_text(first)
+        team = (Path(tmp), "t", box)
+        card = agent_team.overview(team)
+        assert [(x["thread"], x["id"], x["from"]) for x in card["checks"]] == [("MSG-0001", "MSG-0002", "code1")] + [("MSG-0001", "MSG-0003", "code1")] * 2
+        assert secret not in card["checks"][0]["text"] and card["checks"][2]["text"] == "색"
+        threads = {t["id"]: t for t in agent_team.build_threads(agent_team.parse_inbox(first), ["main", "code1"])}
+        assert threads["MSG-0001"]["work"]["state"] == "완료"   # 확인 요청 줄은 상태를 바꾸지 않는다
+        assert not any(r["ignored"] for r in threads["MSG-0001"]["replies"])
+        (box / "inbox.md").write_text(first + mail(6, "main", "code1", "확인 요청: 끝", 3) + mail(7, "code1", "main", "확인 요청: 새 것", 1))
+        assert [x["id"] for x in agent_team.overview(team)["checks"]] == ["MSG-0007"]
+
+
+check_lines()
+
