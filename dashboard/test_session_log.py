@@ -202,12 +202,37 @@ def check_quiet(tmp):
         session_log.agy_log = real
 
 
+def check_receipts(tmp):
+    """알림 받음과 읽음의 근거. claude, codex, antigravity 형식마다."""
+    note = "[MAIL] 사용자로부터 새 메일 도착 (MSG-0007). .agent-mail/inbox.md 확인하세요."
+    asked = lambda ago, content: {"type": "user", "timestamp": stamp(ago), "message": {"content": content}}
+    cases = {
+        "claude": [asked(50, note), result(40, 1, "    12\t## MSG-0007\n    13\tFrom: 사용자"), result(30, 2, "12:## MSG-0008"),
+                   {"type": "attachment", "timestamp": stamp(20), "attachment": {"type": "queued_command", "prompt": note.replace("0007", "0009")}}],
+        "codex": [codex(50, "user_message", message=note), codex(40, "function_call_output", "response_item", call_id="a", output="4468:## MSG-0007\n4469-From: 사용자"),
+                  ran(30, "grep MSG inbox.md", output="12:## MSG-0008"), codex(20, "message", "response_item", role="user", content=[{"type": "input_text", "text": note.replace("0007", "0009")}])],
+        "antigravity": [{"step_index": 0, "type": "USER_INPUT", "status": "DONE", "created_at": stamp(50), "content": note},
+                        {"step_index": 2, "type": "GENERIC", "status": "DONE", "created_at": stamp(40), "content": "Command output:\nMSG-0007\r\n## MSG-0007\r\nFrom: 사용자\r\n"},
+                        {"step_index": 3, "type": "USER_INPUT", "status": "DONE", "created_at": stamp(20), "content": note.replace("0007", "0009")}],
+    }
+    for cli, rows in cases.items():
+        path = tmp / f"receipts-{cli}.jsonl"
+        write(path, *rows, how="w")
+        log = session_log.Log(path, cli)
+        log.refresh()
+        got = [(log.first("notified", mid, NOW - 60), log.first("read", mid, NOW - 60)) for mid in ("MSG-0007", "MSG-0008", "MSG-0009")]
+        assert got == [(NOW - 50, NOW - 40), (None, None), (NOW - 20, None)], (cli, got)
+        # 메일 시각보다 앞선 기록은 번호를 다시 쓴 것이라 쓰지 않는다
+        assert log.first("read", "MSG-0007", NOW - 39) is None
+
+
 def check():
     check_mask()
     check_kind()
     with tempfile.TemporaryDirectory() as tmp:
         check_logs(Path(tmp).resolve())
         check_quiet(Path(tmp).resolve())
+        check_receipts(Path(tmp).resolve())
 
 
 if __name__ == "__main__":

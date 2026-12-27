@@ -559,6 +559,32 @@ dialog.proof mark { background: var(--wait); color: var(--background); }
 .login code { display: block; margin-top: 6px; font-size: 12px; overflow-x: auto; white-space: nowrap; }
 .panel.folded .panel-foot { display: none; }
 
+/* 보낸 메시지의 단계 */
+.stages { display: flex; flex-wrap: wrap; gap: 0 8px; margin-top: 4px; font-size: 13px; color: var(--muted); }
+.stages > span + span::before { content: "→"; margin-right: 8px; }
+.sent-row { display: grid; min-height: 44px; padding: 8px 0; color: var(--text); text-decoration: none; }
+.compose-last:empty { display: none; }
+.compose-last { min-width: 0; overflow-wrap: anywhere; }
+.agent .need > span { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 1000px) {
+  /* 키보드가 올라온 낮은 화면에서도 글칸과 보내기가 남게 머리를 줄인다 */
+  .panel:not(.folded) .panel-head { max-height: calc(var(--vvh, 100dvh) * .3); overflow-y: auto; }
+}
+
+/* 폰: 누르는 것은 44px, 입력 글자는 16px(iOS 확대 방지) */
+@media (max-width: 760px) {
+  input, select, textarea, .search-box input, .mail-search input, .field :is(input, select) { font-size: 16px; }
+  .close, .link, .crumb, .section-title > a, .filters button, .tabs button, .more, button.item { min-height: 44px; }
+  .close, .link, .section-title > a, .filters button { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; }
+  .mail-search input, .project-tabs a { min-height: 44px; }
+  .panel .sec > summary { padding: 12px 0; min-height: 44px; }
+  /* 폰은 확인할 일과 답장을 보러 여는 때가 많다. 사용량을 그 아래로 */
+  #home:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr); }
+  #home > .home-section { order: 2; margin-top: 24px; }
+  #home > :is([aria-labelledby="attention-title"], #home-sent-section) { order: 0; }
+  #home > [aria-labelledby="usage-title"] { order: 1; }
+}
+
 /* 프로젝트 상세 탭과 프로젝트별 설정 */
 .project-tabs { display: flex; gap: 4px; padding: 12px 28px 0; overflow-x: auto; }
 .project-tabs[hidden], #module-off[hidden] { display: none; }

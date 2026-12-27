@@ -91,6 +91,37 @@ def agy_screen(lines):
     return "idle" if idle else None
 
 
+def screen_block(cli, state, screen):
+    """글을 넣으면 안 되는 화면: "approval" / "typed" / "unknown", 넣어도 되면 None. screen은 색이 든 화면 글."""
+    if state == "waiting":   # 보낼 메일 없이 부른 agent_state의 waiting은 승인 창뿐이다
+        return "approval"
+    seen = composer(cli, screen)
+    return None if seen == "empty" else seen
+
+
+BLOCK_TEXT = {"approval": "승인을 기다리는 창이 떠 있습니다", "unknown": "빈 입력창이 보이지 않습니다. 선택 창일 수 있습니다",
+              "typed": "입력창에 쓰던 글이 남아 있습니다"}
+
+
+def input_block(cli, state, label, sess_act, lines, screen, now):
+    """화면에 보일 막힘 {kind, text} 또는 None. screen은 색이 든 화면을 읽어 주는 함수다(필요할 때만 읽는다).
+
+    입력창이 안 보이는 것은 일하는 중에도 흔하므로, 조용하고 작업 중 표시가 없을 때만 막혔다고 본다.
+    """
+    if sess_act is None:
+        return None
+    if state == "waiting" and label == "직접 확인 필요":
+        kind = "approval"
+    else:
+        if now - sess_act < ACTIVE_SEC or WORK_RE.search("\n".join(lines[-6:])) or cli == "antigravity" and agy_screen(lines) == "busy":
+            return None
+        text = screen() if lines else None
+        if not text:
+            return {"kind": "unknown", "text": "화면을 읽지 못해 확인 불가"}
+        kind = screen_block(cli, "idle", text)
+    return {"kind": kind, "text": BLOCK_TEXT[kind]} if kind else None
+
+
 # ── 입력창 ───────────────────────────────────────────────────────────────────
 
 SGR_RE = re.compile(r"\x1b\[([0-9;:]*)m")

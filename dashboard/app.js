@@ -132,7 +132,7 @@ function renderConnection() {
   const seen = projectData?.now || overviewData?.now;
   const suffix = seen ? ` · ${new Date(seen * 1000).toLocaleTimeString("ko-KR", { hour12: false })} 값 표시 중` : "";
   const text = conn.state === "loading" ? "불러오는 중" : conn.state === "ok" ? `연결됨${suffix}`
-    : conn.state === "lost" ? `서버 연결 끊김, 다시 연결 중${suffix}` : `서버 오류: ${conn.msg}${suffix}`;
+    : conn.state === "lost" ? `서버 연결 끊김, 다시 연결 중${suffix} · 계속되면 SSH에서 bash dashboard/boot.sh` : `서버 오류: ${conn.msg}${suffix}`;
   const el = $("conn"), dot = document.createElement("span");
   dot.className = "dot";
   el.className = `conn ${conn.state}`;
@@ -436,6 +436,12 @@ const ACTIONS = {
   },
   agent: id => toggle("agent", id),
   close: closePanel,
+  copy: async text => {
+    try { await navigator.clipboard.writeText(text); ui.copied = "복사했습니다"; }
+    catch { ui.copied = "복사하지 못했습니다. 글을 길게 눌러 고르세요"; }
+    render();
+    setTimeout(() => { ui.copied = ""; render(); }, 3000);
+  },
 };
 
 if (typeof module !== "undefined") {
@@ -470,6 +476,7 @@ if (typeof module !== "undefined") {
   };
   window.visualViewport?.addEventListener("resize", fit);
   window.visualViewport?.addEventListener("scroll", fit);
+  if (window.visualViewport) fit();   // 키보드가 이미 올라온 채로 열어도 맞게
   document.addEventListener("click", e => {
     const el = e.target.closest("[data-explain]");
     if (!el) return;

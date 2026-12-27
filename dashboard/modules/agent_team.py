@@ -11,17 +11,19 @@ import time
 from pathlib import Path
 
 if __package__ and "." in __package__:
-    from ..core.activity import ACTIVE_SEC, BUSY_RE, TAIL_LINES, WORK_RE, agent_state, agy_screen, codex_approval
+    from ..core.activity import ACTIVE_SEC, BUSY_RE, TAIL_LINES, WORK_RE, agent_state, agy_screen, codex_approval, input_block
     from ..core.limits import Usage
     from ..core.session_log import SHOW, SessionLogs, event, mask
 else:
-    from core.activity import ACTIVE_SEC, BUSY_RE, TAIL_LINES, WORK_RE, agent_state, agy_screen, codex_approval
+    from core.activity import ACTIVE_SEC, BUSY_RE, TAIL_LINES, WORK_RE, agent_state, agy_screen, codex_approval, input_block
     from core.limits import Usage
     from core.session_log import SHOW, SessionLogs, event, mask
 
 HERE = Path(__file__).resolve().parent.parent
 
 SCAN_SEC = 10           # --scan 폴더를 다시 찾는 간격
+SENDER = "사용자"        # 화면에서 보낸 메일의 보낸 이
+SENT_SHOW = 5
 # ── 경로 결정 (_resolve.sh 와 같은 규칙) ──────────────────────────────────────
 
 def find_repo(start):
@@ -435,6 +437,15 @@ def capture(session):
     return lines[-TAIL_LINES:]
 
 
+def capture_styled(session):
+    return tmux("capture-pane", "-p", "-e", "-t", f"={session}:")
+
+
+def blocked_input(agent, session, state, label, act, lines, now):
+    found = input_block(agent["cli"], state, label, act, lines, lambda: capture_styled(session), now)
+    return found and {**found, "session": session}
+
+
 # ── 상태 조립 ────────────────────────────────────────────────────────────────
 
 SESSION_LOGS = SessionLogs()
@@ -460,6 +471,33 @@ def hide(message):
         if message.get(key):
             message[key] = mask(message[key], prose=True)
     return message
+
+
+def sent_messages(repo, team, maildir, usage, threads, agents, delivery, sessions):
+    """사용자가 보낸 최근 메일이 어디까지 갔는지. 근거가 없는 단계는 "unknown"이며 안 읽음으로 추정하지 않는다."""
+    mine = sorted((t for t in threads if t["from"] == SENDER), key=lambda t: int(t["id"][4:]), reverse=True)[:SENT_SHOW]
+    out = []
+    for t in mine:
+        replies = [r for r in t["replies"] if r["from"] in t["to"]]
+        reply = min(replies, key=lambda r: int(r["id"][4:]), default=None)
+        since = epoch(t["time"])
+        read = {"state": "replied", "at": None} if reply else {"state": "unknown", "at": None}
+        if not reply and since is not None:
+            receipts = []
+            for agent in (a for a in agents if a["name"] in t["to"]):
+                session = f"{team}/{agent['name']}"
+                receipts.append(SESSION_LOGS.receipt(repo, getattr(usage, "mod", None), agent,
+                                                     session if session in sessions else None, t["id"], since))
+            # 받는 이가 여럿이면 모두에게 근거가 있는 단계만 말한다
+            if receipts and len(receipts) == len(t["to"]):
+                if all(r for _, r in receipts):
+                    read = {"state": "read", "at": max(r for _, r in receipts)}
+                elif all(n or r for n, r in receipts):
+                    read = {"state": "notified", "at": None}
+        out.append({"thread": t["id"], "id": t["id"], "to": t["to"], "title": short_title(t), "time": t["time"],
+                    "delivery": {"delivered": True, "notify_failed": any(x["state"] in ("failed", "unknown") for x in delivery.get(t["id"], []))},
+                    "read": read, "reply": {"time": reply["time"]} if reply else None})
+    return out
 
 
 def snapshot(repo, team, maildir, usage, thread_id=None, with_activity=False):
@@ -489,6 +527,9 @@ def snapshot(repo, team, maildir, usage, thread_id=None, with_activity=False):
     u = usage.get()
     limits = u.get("limits", {}) if isinstance(u, dict) else {}
 
+    sent = sent_messages(repo, team, maildir, usage, threads, agents, delivery, sessions)
+    shown.extend(t for t in threads if t["id"] in {x["id"] for x in sent} and t not in shown)
+
     handoff = read(maildir / "handoff").split()
     lead = (lead_data(maildir) or {}).get("lead")
     out_agents = []
@@ -507,6 +548,7 @@ def snapshot(repo, team, maildir, usage, thread_id=None, with_activity=False):
             "is_lead": None if lead is None else a["name"] == lead, "wait_reason": wait_reason(state, label, working_on),
             "last_output": act, "tail": [mask(line) for line in lines], "pending": pending,
             "delegated": working_on,
+            "input_block": blocked_input(a, sess, state, label, act, lines, now),
             "tokens": (u.get("tokens") or {}).get(a["name"]) if isinstance(u, dict) else None,
             **({"activity": activity(repo, maildir, usage, a, state, label, act, msgs, sess)} if with_activity else {}),
         })
@@ -543,6 +585,7 @@ def snapshot(repo, team, maildir, usage, thread_id=None, with_activity=False):
         "relay": [mask(line, prose=True) for line in relay_text.splitlines()[-60:]],
         "needs_attn": needs_attn,
         "checks": checks,
+        "sent": sent,
         "handoff": handoff[:2] if len(handoff) >= 2 else None,
         "usage": u,
     }
@@ -553,7 +596,7 @@ def overview(team_info):
     repo, team, maildir = team_info[:3]
     # read()는 못 읽은 파일을 빈 글로 바꾼다. 그대로 두면 읽지 못한 팀이 "확인할 항목 없음"으로 보인다
     if not maildir.is_dir() or any((maildir / f).exists() and not os.access(maildir / f, os.R_OK) for f in ("inbox.md", "NEEDS_ATTN")):
-        return {"team": team, "repo": str(repo), "error": "메일함을 읽지 못했습니다", "attention": [], "blocked": [], "checks": [], "threads": [], "agents": []}
+        return {"team": team, "repo": str(repo), "error": "메일함을 읽지 못했습니다", "attention": [], "blocked": [], "checks": [], "threads": [], "agents": [], "sent": []}
     msgs = parse_inbox(read(maildir / "inbox.md"))
     agents = parse_agents(read(maildir / "agents.conf"))
     threads = build_threads(msgs, [a["name"] for a in agents])
@@ -580,11 +623,16 @@ def overview(team_info):
         lines = capture(sess) if act is not None else []
         pending = [{"id": t["id"], "subject": t["subject"]} for t in threads if a["name"] in t["missing"] and waiting(t)]
         state, label = agent_state(a, act, lines, pending, {}, now)
-        if state != "waiting" or label != "직접 확인 필요":
+        block = blocked_input(a, sess, state, label, act, lines, now)
+        if not block or block["kind"] == "typed":
             continue
-        human.append({"name": a["name"], "cli": a["cli"], "label": label})
+        human.append({"name": a["name"], "cli": a["cli"], "label": label if block["kind"] == "approval" else block["text"],
+                      "session": sess, "input_block": block})
+    usage = team_info[3] if len(team_info) > 3 else None   # Usage.get()은 부르지 않는다
+    delivery = parse_relay(read(maildir / "relay.log"))
     return {"team": team, "repo": str(repo), "attention": attention, "blocked": blocked_work(threads), "checks": check_requests(threads),
-            "threads": open_threads, "agents": human}
+            "threads": open_threads, "agents": human,
+            "sent": sent_messages(repo, team, maildir, usage, threads, agents, delivery, sessions)}
 
 
 def report_snapshot(team_info, repo_sources=None, now=None):

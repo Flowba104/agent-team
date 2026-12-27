@@ -184,6 +184,16 @@ function activityText(a, now) {
 }
 const activityLine = (a, now) => a.activity ? `<span class="agent-task"><small>활동</small><span class="clip${/^(승인 대기|정체 의심)$/.test(a.activity.now.text) ? " b-attn" : ""}">${esc(activityText(a, now))}</span></span>` : "";
 
+// 보낸 메시지의 단계. 홈, 스레드 패널, 에이전트 패널이 같이 쓴다. 근거가 없으면 "확인 불가"다
+function stagesHTML(s, now) {
+  const hm = t => new Date(t * 1000).toLocaleTimeString("ko-KR", { hour12: false, hour: "2-digit", minute: "2-digit" });
+  const read = s.read.state === "replied" ? "읽음(답장으로 확인)" : s.read.state === "read" ? `읽음 ${hm(s.read.at)}`
+    : s.read.state === "notified" ? "알림 받음 · 읽음 확인 불가" : "읽음 확인 불가";
+  return `<span class="stages"><span>전달됨${s.delivery.notify_failed ? ' · <span class="b-attn">터미널 알림 실패</span>' : ""}</span><span>${read}</span><span>${s.reply ? `답장 옴 ${esc(shortTime(s.reply.time, now))}` : "답장 전"}</span></span>`;
+}
+
+const attach = session => `tmux attach -t "=${session}"`;
+
 // style을 주면 그래프 위에 놓는 작은 카드
 function agentHTML(d, a, style) {
   const on = ui.panel?.kind === "agent" && ui.panel.id === a.name, stuck = blocked(d, a.name).length;
@@ -191,11 +201,12 @@ function agentHTML(d, a, style) {
   const lead = a.is_lead ? '<span class="agent-lead">팀장</span>' : "";
   const job = a.state === "busy" && a.pending.length === 1 && a.pending[0].work !== "막힘" ? "현재 업무" : "배정된 업무";   // 여럿이면 어느 것을 하는지 알 수 없다
   const need = stuck ? `<span class="need">${icon("info")}직접 확인 필요${stuck > 1 ? ` ${stuck}건` : ""}</span>` : "";
+  const block = a.input_block ? `<span class="need">${icon("info")}<span>SSH로 들어가 직접 눌러야 함 · tmux 세션 ${esc(a.input_block.session)}</span></span>` : "";
   const wait = a.wait_reason && !a.activity?.now.text.startsWith(a.wait_reason) ? a.wait_reason : "";   // 활동 줄에 이미 적힌 사유는 되풀이하지 않는다
   return `<button class="agent ${on ? "selected" : ""}" data-act="agent" data-id="${esc(a.name)}" aria-pressed="${on}" style="${style || ""}">
     <span class="agent-top"><strong class="clip">${esc(a.name)}</strong>${lead}${style ? "" : model}<span class="state s-${a.state}"><i class="dot"></i>${esc(a.label)}</span></span>
-    ${style ? `${model}${need}` : `<span class="agent-task"><small>${job}</small><span class="clip">${a.pending.length ? esc(title(a.pending[0])) : "없음"}</span>${a.pending.length > 1 ? `<small>외 ${a.pending.length - 1}건</small>` : ""}</span>${activityLine(a, d.now)}${wait || need ? `
-    <span class="agent-foot">${wait ? `<span class="agent-wait clip"><small>대기 사유</small> ${esc(wait)}</span>` : ""}${need}</span>` : ""}`}</button>`;
+    ${style ? `${model}${need}${block}` : `<span class="agent-task"><small>${job}</small><span class="clip">${a.pending.length ? esc(title(a.pending[0])) : "없음"}</span>${a.pending.length > 1 ? `<small>외 ${a.pending.length - 1}건</small>` : ""}</span>${activityLine(a, d.now)}${wait || need ? `
+    <span class="agent-foot">${wait ? `<span class="agent-wait clip"><small>대기 사유</small> ${esc(wait)}</span>` : ""}${need}</span>` : ""}${block}`}</button>`;
 }
 
 function threadRow(d, t) {
@@ -342,7 +353,8 @@ function replyButtons(d, t) {
 
 function threadParts(d, t) {
   const ms = messages(t), latest = ms.reduce((a, b) => num(b) > num(a) ? b : a);
-  return { head: `${headLine(title(t))}<div class="line meta">${ms.length > 1 ? "" : `<span class="route">${route(t)}</span><small>${esc(t.time)}</small>`}${badges(t)}<span class="${workClass(t)}">업무 상태: ${esc(t.work?.state || "미확인")}</span>${t.missing.length ? `<small>${esc(t.missing.join(", "))}의 답장 ${dropped(t) ? "없음" : "대기"}</small>` : ""}</div>
+  const mine = (d.sent || []).find(s => s.id === t.id);
+  return { head: `${headLine(title(t))}${mine ? stagesHTML(mine, d.now) : ""}<div class="line meta">${ms.length > 1 ? "" : `<span class="route">${route(t)}</span><small>${esc(t.time)}</small>`}${badges(t)}<span class="${workClass(t)}">업무 상태: ${esc(t.work?.state || "미확인")}</span>${t.missing.length ? `<small>${esc(t.missing.join(", "))}의 답장 ${dropped(t) ? "없음" : "대기"}</small>` : ""}</div>
       ${links(d, t)}${replyButtons(d, t)}
       ${t.display_summary ? `<p class="gist">${esc(t.display_summary)}</p>` : ""}`,
     sections: [...ms.map(m => msgSection(m, m === latest || problems(m).length > 0, { alone: ms.length === 1, head: m === t })), ...rejected(ms), details(d, ms)], flagged: true };
@@ -393,7 +405,9 @@ function agentParts(d, a) {
     ...(a.wait_reason ? [["대기 사유", a.wait_reason]] : [])];
 
   const issues = issueLinks(d, mine.map(x => x.m));
+  const block = a.input_block;
   return { head: headLine(a.name, `<span class="state s-${a.state}"><i class="dot"></i>${esc(a.label)}</span>`), sections: [
+    ...(block ? [fixed("block", `<p class="b-attn">${esc(block.text)}</p><p>SSH로 들어가 직접 눌러야 함 · tmux 세션 <b>${esc(block.session)}</b></p><pre class="term">${esc(attach(block.session))}</pre><button class="ui-action" data-act="copy" data-id="${esc(attach(block.session))}">${esc(ui.copied || "명령 복사")}</button>`, "창에 막힘")] : []),
     fixed("role", `<span class="facts-list">${role.map(([k, v]) => `<span>${k}</span><span>${esc(v)}</span>`).join("")}</span>`, "역할"),
     folded("duties", "주요 책임", a.duties ? `<div class="msg-body">${esc(a.duties)}</div>` : nothing("미확인"), { body: a.duties }),
     ...(stuck.length ? [fixed("stuck", stuck.join(""), "직접 확인 필요")] : []),
@@ -497,6 +511,7 @@ function putSections(el, sections) {
 
 // 에이전트마다 입력 요소를 하나씩 두고 다시 만들지 않는다. 쓰던 글, 커서, 한글 조합이 3초 갱신에도 남는다
 const composers = new Map();
+const SEND_HINT = globalThis.matchMedia?.("(pointer: coarse)").matches ? "" : "Ctrl/⌘+Enter로 보내기";   // 폰에는 없는 키다
 const NO_SEND = "--listen으로 켜고 로그인하면 보낼 수 있습니다";
 
 function composer(team, to) {
@@ -511,23 +526,27 @@ function composer(team, to) {
   const button = make("button", { className: "ui-action primary", type: "submit", textContent: "보내기", title: "Ctrl/⌘+Enter" });
   const row = make("div", { className: "compose-row" });
   row.append(note, button);
-  form.append(area, row);
-  const c = { form, area, note, button, sending: false, can: false };
+  const last = make("div", { className: "compose-last" });
+  form.append(last, area, row);
+  const c = { form, area, note, button, last, sending: false, can: false, block: "" };
   composers.set(key, c);
   const say = (text, bad) => { note.className = `compose-note ${bad ? "bad" : "muted"}`; note.textContent = text; };
-  c.allow = can => {
-    if (c.can === can && note.textContent) return;
+  // block은 창에 막힌 이유. 보내기만 끄고 글칸은 두어 쓰던 글을 이어 쓸 수 있다
+  c.allow = (can, block = "") => {
+    if (c.shown && c.can === can && c.block === block) return;
+    c.shown = true;
     c.can = can;
+    c.block = block;
     area.disabled = !can;
-    button.disabled = !can || c.sending;
-    say(can ? "Ctrl/⌘+Enter로 보내기" : NO_SEND);
+    button.disabled = !can || !!block || c.sending;
+    say(!can ? NO_SEND : block ? `보낼 수 없음: ${block}` : SEND_HINT, !!block);
   };
   area.addEventListener("keydown", e => {
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.isComposing) { e.preventDefault(); form.requestSubmit(); }
   });
   form.addEventListener("submit", async e => {
     e.preventDefault();
-    if (c.sending || !c.can || !area.value.trim()) return;
+    if (c.sending || !c.can || c.block || !area.value.trim()) return;
     c.sending = button.disabled = area.readOnly = true;
     say("보내는 중…");
     try {
@@ -549,7 +568,7 @@ function composer(team, to) {
       }
     } catch { say("서버에 연결하지 못했습니다. 보내졌는지 메일 목록을 확인하세요.", true); }
     c.sending = area.readOnly = false;
-    button.disabled = !c.can;
+    button.disabled = !c.can || !!c.block;
   });
   return c;
 }
@@ -561,7 +580,10 @@ function renderCompose(d, team) {
   if (!a) return;
   const c = composer(team, a.name);
   if (foot.firstChild !== c.form) foot.replaceChildren(c.form);
-  c.allow(!!d.can_message);
+  c.allow(!!d.can_message, a.input_block?.text);
+  const s = (d.sent || []).find(x => x.to.includes(a.name));
+  const html = s ? `<small>마지막으로 보낸 것 <button type="button" class="link" data-act="thread" data-id="${esc(s.thread)}">${esc(s.title)}</button></small>${stagesHTML(s, d.now)}` : "";
+  if (c.html !== html) c.last.innerHTML = c.html = html;
   if (ui.compose) { ui.compose = false; c.area.focus(); }
 }
 
@@ -597,7 +619,7 @@ function render(last, conn, team) {
   document.body.classList.toggle("stale", !!last && conn.state !== "ok");
   const seen = last ? ` · ${clock(last.now)} 값 표시 중` : "";
   const text = { loading: "불러오는 중", ok: `연결됨 · ${last ? clock(last.now) : ""} 갱신`,
-                 lost: `서버 연결 끊김, 다시 연결 중${seen}`, error: `서버 오류: ${conn.msg}${seen}` }[conn.state];
+                 lost: `서버 연결 끊김, 다시 연결 중${seen} · 계속되면 SSH에서 bash dashboard/boot.sh`, error: `서버 오류: ${conn.msg}${seen}` }[conn.state];
   $("conn").className = `conn ${conn.state}`;
   put("conn", `<span class="dot"></span>${esc(text)}`);
   $("home").hidden = detail;
@@ -632,7 +654,7 @@ function render(last, conn, team) {
 
 const AgentTeamView = { limitHTML,
   ui, blocked, reasonText, shortTime, flags, limitItems, projectHTML, statsHTML, alertsHTML, headHTML,
-  VIEWS, panelParts, target, focusOn, render, $,
+  VIEWS, panelParts, target, focusOn, render, $, stagesHTML,
 };
 
 if (typeof module !== "undefined") module.exports = AgentTeamView;

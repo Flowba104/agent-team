@@ -48,7 +48,7 @@ if __package__:
     from .reports.validation import validate_report
     from .reports.briefing import Briefing
     from .core.access import COOKIE, Access
-    from .core.activity import composer
+    from .core.activity import screen_block
 else:
     from core import limits as limits_module
     from core.limits import BACKOFF, LIMITS, LIMITS_TTL, USAGE_TTL, Limits, Usage, rate_limited, retry_after
@@ -63,7 +63,7 @@ else:
     from reports.validation import validate_report
     from reports.briefing import Briefing
     from core.access import COOKIE, Access
-    from core.activity import composer
+    from core.activity import screen_block
 
 # ── HTTP ─────────────────────────────────────────────────────────────────────
 
@@ -106,7 +106,7 @@ def public_path(path):
 
 # ── 메시지 보내기 ────────────────────────────────────────────────────────────
 
-SENDER = "사용자"
+SENDER = agent_team.SENDER
 AGENT_TEAM = HERE.parent / "scripts" / "agent-team" / "agent-team"
 MAX_MESSAGE = 4000
 
@@ -126,10 +126,12 @@ def terminal_problem(session, agent):
     lines = capture(session)
     if not lines:
         return "터미널 상태를 확인할 수 없어 보내지 않았습니다."
-    if agent_state(agent, act, lines, [], {}, time.time())[0] == "waiting":
-        return "승인을 기다리는 중입니다. SSH로 들어가 확인하세요."
     # agent_state가 모르는 승인·선택 창도 있다. 빈 입력창이 보일 때만 보낸다
-    if composer(agent["cli"], tmux("capture-pane", "-p", "-e", "-t", f"={session}:") or "") != "empty":
+    kind = screen_block(agent["cli"], agent_state(agent, act, lines, [], {}, time.time())[0],
+                        tmux("capture-pane", "-p", "-e", "-t", f"={session}:") or "")
+    if kind == "approval":
+        return "승인을 기다리는 중입니다. SSH로 들어가 확인하세요."
+    if kind:
         return "터미널에 빈 입력창이 보이지 않아 보내지 않았습니다. SSH로 들어가 확인하세요."
     return None
 
@@ -476,12 +478,12 @@ def make_handler(live, issue_cache=None, repo_reader=None, issue_status_reader=N
 
                 def local(team):
                     if str(Path(team[0]).resolve()) in muted:   # 끈 모듈은 읽지 않고, 팀 이름만 남긴다
-                        return {"team": team[1], "repo": str(team[0]), "attention": [], "blocked": [], "checks": [], "threads": [], "agents": []}
+                        return {"team": team[1], "repo": str(team[0]), "attention": [], "blocked": [], "checks": [], "threads": [], "agents": [], "sent": []}
                     try:
                         return overview(team)
                     except Exception as e:
                         return {"team": team[1], "repo": str(team[0]), "error": repr(e),
-                                "attention": [], "blocked": [], "checks": [], "threads": [], "agents": []}
+                                "attention": [], "blocked": [], "checks": [], "threads": [], "agents": [], "sent": []}
                 with ThreadPoolExecutor(max_workers=max(1, min(8, len(teams)))) as pool:
                     cards = list(pool.map(local, teams.values()))
                 data = {"now": time.time(), "teams": cards,
@@ -489,6 +491,8 @@ def make_handler(live, issue_cache=None, repo_reader=None, issue_status_reader=N
                 for key in ("attention", "blocked", "checks", "threads", "agents"):
                     data[key] = [{**item, "team": card["team"], "repo": card["repo"]}
                                  for card in cards for item in card[key]]
+                data["sent"] = sorted(({**item, "team": card["team"], "repo": card["repo"]} for card in cards for item in card["sent"]),
+                                      key=lambda x: x["time"], reverse=True)[:agent_team.SENT_SHOW]
                 self.send_json(200, data)
                 return
             if path == "/api/issues":

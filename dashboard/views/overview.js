@@ -110,7 +110,7 @@ function attentionRows(data, issueData) {
   // 입력 대기는 매번 같은 문구라 새 대기를 구분할 수 없다. 읽음으로 숨지 않게 version을 두지 않는다
   for (const a of data?.agents || []) {
     const key = `${a.team}:agent:${a.name}`;
-    rows.set(key, { key, project: a.team, who: `${a.name} · ${a.cli}`, type: "입력 대기", title: a.label, reasons: [],
+    rows.set(key, { key, project: a.team, who: `${a.name} · ${a.cli}`, type: "입력 대기", title: a.label, reasons: a.session ? [`SSH로 확인 · tmux 세션 ${a.session}`] : [],
       href: linkFor({ kind: "agent", team: a.team, id: a.name }), action: "확인하기" });
   }
   for (const x of issueRows(issueData)) {
@@ -179,6 +179,11 @@ function render(data, issueData, registry, conn) {
       <p${isSeen(x) ? ' style="font-weight:400"' : ""}>${esc(x.title || x.reasons[0])}</p>${x.title ? `<small>${esc(x.reasons.join(" · "))}</small>` : ""}</div>
       <a class="ui-action" href="${esc(x.href)}"${x.external ? ' target="_blank" rel="noopener noreferrer"' : ""} aria-label="${esc(`${x.project} ${x.title || x.reasons[0]} ${x.action}`)}">${x.action}</a></div>`,
     !data ? (conn.state === "loading" ? "불러오는 중" : "확인 목록을 읽지 못했습니다.") : !issueData ? "GitHub 확인 중" : warnings.length ? "일부 원본을 읽지 못해 남은 항목이 있는지 알 수 없습니다." : noAttention(data, registry));
+
+  const sent = data?.sent || [];
+  document.getElementById("home-sent-section").hidden = !sent.length;
+  reconcile(document.getElementById("home-sent"), sent, x => `${x.team}:${x.id}`,
+    x => `<a class="sent-row" href="${esc(projectHref(x.team, { view: "mail", thread: x.thread }))}"><b>${esc(x.title)}</b><small>${esc(x.team)} · ${esc(x.to.join(", "))}에게</small>${teamAPI().stagesHTML(x, data.now)}</a>`, "");
 
   const { favorites, recent } = pickProjects(registry);
   const unread = !registry ? "불러오는 중" : registry.error ? "등록 목록을 읽지 못했습니다." : "";

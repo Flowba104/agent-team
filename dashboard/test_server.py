@@ -153,6 +153,15 @@ for name, lines, pending, expected in state_cases:
     assert server.agent_state({"cli": "claude"}, 99, lines, pending, {}, 100) == expected, name
 assert server.agent_state({"cli": "codex"}, 99, ["❯ "], [], {}, 100) == ("busy", "작업 중")
 assert server.agent_state({"cli": "claude"}, None, [], [], {}, 100) == ("off", "꺼짐")
+# 창에 막힘: Claude의 선택 창은 "esc to cancel" 때문에 작업 중으로 보이지만 input_block은 잡는다
+from core.activity import input_block
+picker = "─" * 20 + "\n 어떤 방식으로 할까요?\n ❯ 1. 가\n   2. 나\n\n Enter to select · ↑/↓ to navigate · Esc to cancel"
+assert server.agent_state({"cli": "claude"}, 50, picker.split("\n"), [], {}, 100) == ("busy", "작업 중")
+box = lambda text: "─" * 20 + f"\n❯ {text}\n" + "─" * 20
+block = lambda screen, act=50, lines=None, state="busy", label="작업 중": (input_block("claude", state, label, act, (screen or "").split("\n") if lines is None else lines, lambda: screen, 100) or {}).get("kind")
+assert [block(picker), block(box("쓰던 글")), block(box("")), block(picker, act=99), block(picker, act=None)] == ["unknown", "typed", None, None, None]
+assert block(box("") + "\n esc to interrupt") is None and block(picker, lines=["✻ 생각 중 (esc to interrupt)"]) is None
+assert block("", state="idle", label="쉬는 중", lines=[]) == "unknown" and block(None, state="waiting", label="직접 확인 필요") == "approval"
 assert server.agent_state({"cli": "claude"}, 99, [], [], {"claude": {"windows": [{"pct": 100}]}}, 100) == ("limit", "한도 소진")
 assert server.agent_state({"cli": "claude"}, 99, [], [], {"claude": {"windows": [{"pct": 100, "resets": 101}]}}, 100)[0] == "limit"
 assert server.agent_state({"cli": "claude"}, 99, [], [], {"claude": {"windows": [{"pct": 100, "resets": 100}]}}, 100)[0] != "limit"

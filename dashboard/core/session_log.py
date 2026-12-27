@@ -77,6 +77,16 @@ HEREDOC_RE = re.compile(r"<<-?[ \t]*(['\"]?)(\w+)\1(.*?)\n.*?(?:\n[ \t]*\2(?=\s|
 COMMIT_RE = re.compile(r"^\[[^\]\n]*?\b([0-9a-f]{7,40})\] ", re.M)
 COMMITTING_RE = re.compile(r"\bgit\b[^|;&\n]*\bcommit\b")
 EDIT_TOOLS = ("Edit", "Write", "NotebookEdit")
+NOTIFY_RE = re.compile(r"\[MAIL\][^\n]*?\((MSG-\d+)\)")   # watch.py가 터미널에 넣는 알림
+# 메일함의 제목 줄과 바로 다음 From 줄. 줄 번호는 도구마다 `12\t`, `12:`, `12-`로 다르다. 제목만 찾은 grep 결과는 세지 않는다
+HEADING_RE = re.compile(r"^[ \t]*(?:\d+(?:\t|→|[:-])[ \t]*)?## (MSG-\d+)[ \t\r]*\n[ \t]*(?:\d+(?:\t|→|[:-])[ \t]*)?From:", re.M)
+
+
+def said_text(content):
+    """문자열이거나 {text} 조각들의 목록. 다른 모양은 빈 글."""
+    if isinstance(content, str):
+        return content
+    return "\n".join(y.get("text") or "" for y in content if isinstance(y, dict)) if isinstance(content, list) else ""
 
 
 def is_test(command):
@@ -123,7 +133,18 @@ class Log:
 
     def __init__(self, path, cli):
         self.path, self.cli = path, cli
+        self.seen = {"notified": {}, "read": {}}   # {메일 id: 시각들}. 다시 읽어도 남긴다
         self.reset()
+
+    def mark(self, kind, content, at):
+        for mid in (NOTIFY_RE if kind == "notified" else HEADING_RE).findall(said_text(content)):
+            times = self.seen[kind].setdefault(mid, [])
+            if at not in times:
+                times[:] = [*times[-19:], at]
+
+    def first(self, kind, mid, since):
+        """since 뒤의 첫 시각. 메일함을 비우면 번호가 다시 쓰이므로 앞선 기록은 쓰지 않는다."""
+        return min((t for t in self.seen[kind].get(mid, []) if t >= since), default=None)
 
     def reset(self, offset=0):
         self.offset, self.inode = offset, None
@@ -163,6 +184,9 @@ class Log:
                 self.events.append(e)
 
     def claude(self, row, at):
+        extra = row.get("attachment")   # 일하는 중에 들어온 입력은 첨부로 남는다
+        if not row.get("isSidechain") and isinstance(extra, dict) and extra.get("type") == "queued_command":
+            self.mark("notified", extra.get("prompt"), at)
         if row.get("isSidechain") or row.get("type") not in ("user", "assistant"):
             return
         self.last_at = at
@@ -171,9 +195,13 @@ class Log:
             if not row.get("isMeta"):
                 self.calls.clear()
                 self.add(event(at, "start", "작업 시작", basis="inferred"))
+        if row["type"] == "user":
+            self.mark("notified", content if isinstance(content, str) else [x for x in content if x.get("type") == "text"], at)
         if isinstance(content, str):
             return
         for x in content:
+            if x["type"] == "tool_result":
+                self.mark("read", x.get("content"), at)
             if x["type"] == "tool_use":
                 self.calls[x["id"]] = (at, x["name"], x["input"])
             elif x["type"] == "tool_result" and x["tool_use_id"] in self.calls:
@@ -200,6 +228,14 @@ class Log:
         if row["type"] not in ("event_msg", "response_item") or kind in ("token_count", "thread_settings_applied"):
             return
         self.last_at = at
+        if kind == "user_message":
+            self.mark("notified", p.get("message"), at)
+        elif kind == "message" and p.get("role") == "user":
+            self.mark("notified", p.get("content"), at)
+        elif kind in ("custom_tool_call_output", "function_call_output"):
+            self.mark("read", p.get("output"), at)
+        elif kind == "item_completed" and p["item"]["type"] == "CommandExecution":
+            self.mark("read", p["item"].get("aggregated_output"), at)
         if kind in ("task_started", "task_complete", "turn_aborted"):
             self.calls.clear()
             self.add(event(at, *{"task_started": ("start", "작업 시작"), "task_complete": ("end", "작업 마침")}.get(kind, ("end", "작업 중단"))))
@@ -222,6 +258,10 @@ class Log:
         """tool_calls의 i번째 결과는 step_index가 i+1만큼 뒤인 줄이다. 인자는 JSON으로 한 번 더 싸여 있다."""
         kind, step = row["type"], row["step_index"]
         self.last_at = at
+        if kind == "USER_INPUT":
+            self.mark("notified", row.get("content"), at)
+        elif kind != "PLANNER_RESPONSE":
+            self.mark("read", row.get("content"), at)
         if kind == "USER_INPUT":
             self.calls.clear()
             self.add(event(at, "start", "작업 시작", basis="inferred"))
@@ -354,16 +394,30 @@ class SessionLogs:
             self.known[repo, sha] = done.returncode == 0
         return self.known[repo, sha]
 
+    def _find(self, repo, mod, agent, session):
+        """이 에이전트의 기록 파일. session은 살아 있는 tmux 세션(agy만 쓴다). 잠금을 잡고 부른다."""
+        if mod is not None and agent["cli"] in SOURCES:
+            log = self._pair(repo, mod).get(agent["name"])
+            return log if log and log.cli == agent["cli"] else None
+        return self._agy(session) if agent["cli"] == "antigravity" and session else None
+
+    def receipt(self, repo, mod, agent, session, mid, since):
+        """그 메일의 (알림 받은 시각, 읽은 시각). 근거가 없으면 None."""
+        with self.lock:
+            log = self._find(repo, mod, agent, session)
+            if not log:
+                return None, None
+            try:
+                log.refresh()
+            except OSError:
+                return None, None
+            return log.first("notified", mid, since), log.first("read", mid, since)
+
     def get(self, repo, mod, agent, state, label, output_at, session=None):
         """{"now", "last_at", "last_source", "events"}. state, label은 화면에서 읽은 상태(agent_state)다."""
-        now, log = self.clock(), None
+        now = self.clock()
         with self.lock:
-            if mod is not None and agent["cli"] in SOURCES:
-                log = self._pair(repo, mod).get(agent["name"])
-                if log and log.cli != agent["cli"]:
-                    log = None
-            elif agent["cli"] == "antigravity" and session and state != "off":
-                log = self._agy(session)
+            log = self._find(repo, mod, agent, session if state != "off" else None)
             if log:
                 try:
                     log.refresh()

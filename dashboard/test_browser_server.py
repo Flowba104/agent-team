@@ -8,6 +8,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -168,8 +169,33 @@ if sys.argv[2:] == ["remote"]:
     screens = {"가짜-팀/main": empty, "가짜-팀/code1": ask}
     server.tmux_sessions = lambda: {name: now - 60 for name in screens}
     server.capture = lambda session: screens[session].split("\n")
-    server.tmux = lambda *args: "0" if args[0] == "display-message" else screens[args[-1].strip("=:")]
+    server.tmux = lambda *args: "0" if args[0] == "display-message" else screens.get(args[-1].strip("=:"), "")
+    # 화면에 보이는 상태도 같은 가짜 창을 본다
+    agent_team.tmux_sessions, agent_team.capture, agent_team.tmux = server.tmux_sessions, server.capture, server.tmux
     (mail / "agents.conf").write_text("main:claude:opus\ncode1:claude:sonnet\n")
-srv = server.ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler(teams, NoIssues(), registry=registry, briefing=briefing, access=access, rescan=rescan))
-print(srv.server_port, flush=True)
-srv.serve_forever()
+def serve(port):
+    again = access and Access(base / "conf/access-token")   # 다시 켠 서버는 토큰 파일을 새로 읽는다
+    return server.ThreadingHTTPServer(("127.0.0.1", port), server.make_handler(teams, NoIssues(), registry=registry, briefing=briefing, access=again, rescan=rescan))
+
+
+srv = serve(0)
+port = srv.server_port
+
+
+def restart_when_asked():
+    """임시 폴더에 restart 파일이 생기면 같은 포트의 서버를 껐다 켠다."""
+    global srv
+    while True:
+        time.sleep(0.1)
+        if (base / "restart").exists():
+            srv.shutdown()
+            srv.server_close()
+            time.sleep(4)   # 화면이 끊김을 알아챌 시간
+            srv = serve(port)
+            (base / "restart").unlink()
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+
+print(port, flush=True)
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+restart_when_asked()

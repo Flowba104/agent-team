@@ -148,6 +148,21 @@ for headers, where in (({"Cookie": "cc_session=old"}, "/login?expired"), ({}, "/
     status, got, _ = call(same, "/", headers=headers)
     assert status == 303 and got["Location"] == where
 
+# 보낸 메시지의 단계: 근거가 없으면 unknown, 답장이 오면 replied. Usage.get()은 부르지 않는다
+import modules.agent_team as agent_team
+note = lambda i, sender, to, head="": f"## MSG-{i:04d}\nFrom: {sender}\nTo: {to}\n{head}Subject: s\nTime: 2026-01-02 09:00\n\n본문\n\n---\n"
+(mail / "inbox.md").write_text("".join(note(i, "사용자", "main") for i in range(1, 7)) + note(7, "main", "사용자", "Reply-To: MSG-0006\n"))
+(mail / "relay.log").write_text("[2026-01-02 09:00:01] MSG-0005 =shop/main:에게 tmux send-keys 타임아웃 (자동 배달 실패)\n")
+asked = []
+agent_team.SESSION_LOGS.receipt = lambda repo, mod, agent, session, mid, since: asked.append(mid) or {"MSG-0005": (since + 1, since + 2), "MSG-0004": (since + 1, None)}.get(mid, (None, None))
+sent = agent_team.overview((repo, "shop", mail, object()))["sent"]
+assert [(x["id"], x["read"]["state"], x["delivery"]["notify_failed"], bool(x["reply"])) for x in sent] == [
+    ("MSG-0006", "replied", False, True), ("MSG-0005", "read", True, False), ("MSG-0004", "notified", False, False),
+    ("MSG-0003", "unknown", False, False), ("MSG-0002", "unknown", False, False)], sent
+assert "MSG-0006" not in asked   # 답장이 온 메일은 세션 기록을 읽지 않는다
+(mail / "inbox.md").write_text("")
+(mail / "relay.log").unlink()
+
 # 토큰 파일을 지우고 다시 켜면 옛 쿠키는 무효
 token_file.unlink()
 again = serve(Access(token_file))

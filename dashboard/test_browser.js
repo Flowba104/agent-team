@@ -594,6 +594,7 @@ async function remote({ page, base, url, overflow }) {
   const login = async token => { await page.fill("#token", token); await page.keyboard.press("Enter"); };
   await page.goto(url + hash);
   await page.waitForURL(`${url}login${hash}`);
+  assert(await page.locator("#login-reason").isHidden(), "처음 여는 사람에게 로그인 풀림 안내가 보인다");
   assert(await page.locator("#token").evaluate(x => x === document.activeElement && parseFloat(getComputedStyle(x).fontSize) >= 16));
   assert(await overflow() <= 0, "로그인 가로 넘침");
   await shot("login");
@@ -630,8 +631,10 @@ async function remote({ page, base, url, overflow }) {
   await box.getByRole("heading", { name: "code1" }).waitFor();
   assert.strictEqual(await area.inputValue(), "");
   await area.fill("이건 안 간다");
-  await send.click();
-  await box.getByText("승인을 기다리는 중입니다").waitFor();
+  await box.getByText('tmux attach -t "=가짜-팀/code1"').waitFor();
+  await box.getByText("보낼 수 없음: 승인을 기다리는 창이 떠 있습니다").waitFor();
+  assert(await send.isDisabled());
+  await area.press("Control+Enter");
   assert.strictEqual(await area.inputValue(), "이건 안 간다");
   assert.strictEqual(mails(), 0);
   await shot("failed");
@@ -657,7 +660,10 @@ async function remote({ page, base, url, overflow }) {
   await page.unroute("**/api/message");
   assert.strictEqual(await area.inputValue(), "");
   assert.strictEqual(mails(), 1);
+  await box.locator(".compose-last").getByText("답장 전").waitFor();
+  assert.match(await box.locator(".compose-last").innerText(), /전달됨[\s\S]*읽음 확인 불가[\s\S]*답장 전/);
   await shot("sent");
+  if (process.env.ROUND9 && width < 500) await page.screenshot({ path: path.join(process.env.ROUND9, "sent-390.png") });
   await link.click();
   await box.getByRole("heading", { name: "테스트를 돌려 주세요" }).waitFor();
   await page.locator("#view .thread", { hasText: "테스트를 돌려 주세요" }).first().waitFor();
@@ -665,11 +671,93 @@ async function remote({ page, base, url, overflow }) {
   // 로그인이 풀리면 로그인 화면으로 갔다가 보던 곳으로 돌아온다
   const at = new URL(page.url()).hash;
   await page.context().clearCookies();
-  await page.waitForURL(`${url}login${at}`);
+  await page.waitForURL(`${url}login?expired${at}`);
+  await page.locator("#login-reason").waitFor();
   await login(token);
   await page.waitForURL(url + at);
 
   async function go(query) { await page.evaluate(h => { location.hash = h; }, hash.replace("?agent=main", query)); }
+}
+
+// 폰 한 손 흐름: 로그인 → 홈 → 에이전트 → 보내기 → 답장 확인. 키보드가 올라온 높이, 막힌 창, 서버 재시작
+async function phone({ page, base, url, overflow }) {
+  const inbox = path.join(base, "scanned/가짜-팀/.agent-mail/inbox.md"), box = page.locator("#panel");
+  const shot = async name => {
+    assert(await overflow() <= 0, `${name} 가로 넘침`);
+    if (process.env.ROUND9) await page.screenshot({ path: path.join(process.env.ROUND9, `${name}-390.png`), fullPage: name.startsWith("home") });
+  };
+  const small = () => page.evaluate(() => [...document.querySelectorAll("a, button, summary, input, textarea, select")]
+    .filter(x => { const r = x.getBoundingClientRect(); return r.width && r.height && r.height < 44 && !x.closest(".skip-link, .msg-body, .resizer") && !x.matches(".skip-link, .search-box input"); })
+    .map(x => `${x.tagName}.${x.className} "${x.textContent.trim().slice(0, 20)}" ${Math.round(x.getBoundingClientRect().height)}px`));
+  await page.goto(url);
+  await shot("login");
+  await page.fill("#token", fs.readFileSync(path.join(base, "conf/access-token"), "utf8").trim());
+  await page.keyboard.press("Enter");
+  const waiting = page.locator("#home-attention .request-row").filter({ hasText: "입력 대기" });
+  await waiting.getByText("가짜-팀/code1").waitFor();
+  assert(await page.locator("#home-sent-section").isHidden());
+  assert.deepStrictEqual(await small(), [], "홈");
+  await shot("home");
+
+  await page.goto(url + "#/p/가짜-팀");
+  await page.locator(".agent", { hasText: "SSH로 들어가 직접 눌러야 함" }).waitFor();
+  assert.deepStrictEqual(await small(), [], "팀");
+  await page.locator(".agent", { hasText: "code1" }).click();
+  await box.getByText('tmux attach -t "=가짜-팀/code1"').waitFor();
+  assert(await box.getByRole("button", { name: "보내기" }).isDisabled());
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await box.getByRole("button", { name: "명령 복사" }).click();
+  await box.getByRole("button", { name: "복사했습니다" }).waitFor();
+  assert.strictEqual(await page.evaluate(() => navigator.clipboard.readText()), 'tmux attach -t "=가짜-팀/code1"');
+  assert.deepStrictEqual(await small(), [], "막힌 에이전트");
+  await shot("blocked-agent");
+  await box.getByRole("button", { name: "상세 패널 닫기" }).click();
+
+  await page.locator(".agent", { hasText: "main" }).first().click();
+  const area = box.locator(".compose textarea"), send = box.getByRole("button", { name: "보내기" });
+  await area.fill("상태를 알려 주세요");
+  await page.setViewportSize({ width: 390, height: 420 });
+  const fits = async () => {
+    for (const el of [area, send]) {
+      const r = await el.boundingBox();
+      assert(r && r.y >= 0 && r.y + r.height <= 420, `420px에서 가려짐 ${JSON.stringify(r)}`);
+    }
+  };
+  await fits();
+  await shot("keyboard-420");
+  await send.click();
+  await box.locator(".compose-last").getByText("답장 전").waitFor();
+  await fits();   // 보낸 단계가 생겨도 남는다
+  assert.deepStrictEqual(await small(), [], "보낸 뒤");
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  const id = fs.readFileSync(inbox, "utf8").match(/## (MSG-\d+)\nFrom: 사용자/)[1];
+  fs.appendFileSync(inbox, `## MSG-0090\nFrom: main\nTo: 사용자\nReply-To: ${id}\nSubject: 답장\nTime: 2099-01-01 09:00\n\n확인 요청: 화면 보기\n\n---\n`);
+  await box.locator(".compose-last").getByText("읽음(답장으로 확인)").waitFor();
+  await box.getByRole("button", { name: "상세 패널 닫기" }).click();
+  await page.goto(url + "#/home");
+  const row = page.locator("#home-sent a");
+  await row.getByText("읽음(답장으로 확인)").waitFor();
+  await page.locator("#home-attention .request-type", { hasText: /^직접 확인$/ }).waitFor();
+  const top = async s => (await page.locator(s).boundingBox()).y;
+  const tops = [await top("#home-attention"), await top("#home-sent"), await top("#home-usage"), await top("#home-favorites")];
+  assert.deepStrictEqual(tops, [...tops].sort((a, b) => a - b), "폰 홈 순서");
+  assert.deepStrictEqual(await small(), [], "답장 뒤 홈");
+  await shot("home-replied");
+  await row.click();
+  await box.locator("#panel-head .stages").waitFor();
+  assert.deepStrictEqual(await small(), [], "스레드");
+
+  // 같은 포트로 서버를 껐다 켜도 로그인이 남고 메시지가 보내진다
+  fs.writeFileSync(path.join(base, "restart"), "");
+  await page.locator("#conn").getByText("서버 연결 끊김").waitFor({ timeout: 10000 });
+  await page.locator("#conn").getByText("연결됨").waitFor({ timeout: 15000 });
+  assert.doesNotMatch(page.url(), /login/);
+  await box.getByRole("button", { name: "상세 패널 닫기" }).click();
+  await page.goto(url + "#/p/가짜-팀?agent=main");
+  await area.fill("재시작 뒤 메시지");
+  await send.click();
+  await box.getByRole("button", { name: /MSG-\d+ 보냄/ }).waitFor();
 }
 
 // 막힌 업무 → 스레드 → 답할 곳, 메일 검색, 겹친 업무, 관련 이슈와 관련 업무
@@ -692,7 +780,7 @@ async function extras({ page, base, url, go, overflow }) {
   await shot("blocked-home");
 
   fs.appendFileSync(path.join(box, "inbox.md"), mail("MSG-0005", "code1", "main", "업무: 막힘\n확인 요청: 휴대폰에서 검색 상자 보기", "09:40", "Reply-To: MSG-0001\n"));
-  const check = page.locator("#home-attention .request-row").filter({ hasText: "직접 확인" });
+  const check = page.locator("#home-attention .request-row").filter({ has: page.locator(".request-type", { hasText: /^직접 확인$/ }) });
   await check.getByText("휴대폰에서 검색 상자 보기").waitFor();
   await shot("check-home");
   await check.getByRole("link").click();
@@ -868,6 +956,7 @@ async function empty(t) {
     scenario(browser, "상세 패널", 1440, panel), scenario(browser, "상세 패널", 390, panel),
     ...[1440, 1024, 390].map(width => scenario(browser, "설명하기", width, briefing)),
     ...[1440, 1024, 390].map(width => scenario(browser, "원격 접속", width, remote, "remote")),
+    scenario(browser, "폰 흐름", 390, phone, "remote"),
     ...[1440, 390].map(width => scenario(browser, "프로젝트 상세", width, detail)),
     ...[1440, 390].map(width => scenario(browser, "빈 화면", width, empty, "empty")),
     ...[1440, 390].map(width => scenario(browser, "팀 보강", width, extras, "remote")),
