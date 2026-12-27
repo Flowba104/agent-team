@@ -223,7 +223,7 @@ function render() {
 }
 
 // 원격 모드에서 로그인이 풀렸다. 로그인 뒤 돌아올 수 있게 해시만 넘긴다
-function toLogin() { location.replace(`/login${location.hash}`); }
+function toLogin() { location.replace(`/login?expired${location.hash}`); }
 
 async function getJSON(url) {
   const response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(45000) });

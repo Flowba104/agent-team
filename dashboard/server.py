@@ -47,7 +47,7 @@ if __package__:
     )
     from .reports.validation import validate_report
     from .reports.briefing import Briefing
-    from .core.access import Access
+    from .core.access import COOKIE, Access
     from .core.activity import composer
 else:
     from core import limits as limits_module
@@ -62,7 +62,7 @@ else:
     )
     from reports.validation import validate_report
     from reports.briefing import Briefing
-    from core.access import Access
+    from core.access import COOKIE, Access
     from core.activity import composer
 
 # ── HTTP ─────────────────────────────────────────────────────────────────────
@@ -251,7 +251,9 @@ def make_handler(live, issue_cache=None, repo_reader=None, issue_status_reader=N
             if path.startswith("/api/"):
                 self.send_json(401, {"error": "로그인이 필요합니다."})
             else:
-                self.send(303, b"", "text/plain", {"Location": "/login"})   # 브라우저가 #해시를 이어 준다
+                # 쿠키를 들고 왔는데 맞지 않으면 로그인이 풀린 것이다. 브라우저가 #해시를 이어 준다
+                had = COOKIE + "=" in (self.headers.get("Cookie") or "")
+                self.send(303, b"", "text/plain", {"Location": "/login?expired" if had else "/login"})
             return False
 
         def host_name(self):

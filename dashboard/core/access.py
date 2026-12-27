@@ -48,5 +48,5 @@ class Access:
         return found
 
     def cookie(self, secure):
-        return (f"{COOKIE}={self._session.decode()}; HttpOnly; SameSite=Strict; Path=/; Max-Age={MAX_AGE}"
+        return (f"{COOKIE}={self._session.decode()}; HttpOnly; SameSite=Lax; Path=/; Max-Age={MAX_AGE}"
                 + ("; Secure" if secure else ""))

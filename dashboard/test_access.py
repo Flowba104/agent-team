@@ -119,7 +119,7 @@ for bad in (None, 5, token + "x", "\ud800"):
 status, headers, _ = call(remote, "/api/login", {"token": token})
 cookie = headers["Set-Cookie"]
 assert status == 200 and token not in cookie and "Secure" not in cookie
-for part in ("HttpOnly", "SameSite=Strict", "Path=/", "Max-Age=31536000"):
+for part in ("HttpOnly", "SameSite=Lax", "Path=/", "Max-Age=31536000"):
     assert part in cookie
 secure = call(remote, "/api/login", {"token": token}, {"X-Forwarded-Proto": "https", "Origin": f"https://{remote}"})
 assert secure[0] == 200 and "; Secure" in secure[1]["Set-Cookie"]
@@ -128,6 +128,25 @@ assert call(remote, "/", headers=inside)[0] == 200
 state = json.loads(call(remote, "/api/state?team=shop", headers=inside)[2])
 assert state["can_message"] is True
 assert call(remote, "/api/registry", headers={**inside, "Host": "pc.example.ts.net"})[0] == 200   # 등록도 밖에서 쓴다
+
+# 서버를 같은 포트에서 껐다 켜도 로그인이 남고 메시지도 보낸다
+srv = server.ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler(teams, registry=registry, access=access))
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+port = srv.server_port
+srv.shutdown()
+srv.server_close()
+srv = server.ThreadingHTTPServer(("127.0.0.1", port), server.make_handler(teams, registry=registry, access=Access(token_file)))
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+same = f"127.0.0.1:{port}"
+assert call(same, "/api/settings", headers=inside)[0] == 200
+real_run = server.subprocess.run
+server.subprocess.run = lambda argv, **kw: subprocess.CompletedProcess(argv, 0, "MSG-0007\n", "")
+assert call(same, "/api/message", {"team": "shop", "to": "main", "body": "안녕"}, {**inside, "X-Control-Token": registry.token})[0] == 200
+server.subprocess.run = real_run
+# 맞지 않는 쿠키를 들고 오면 로그인이 풀렸다고 알린다. 처음 온 사람은 그냥 로그인 화면이다
+for headers, where in (({"Cookie": "cc_session=old"}, "/login?expired"), ({}, "/login")):
+    status, got, _ = call(same, "/", headers=headers)
+    assert status == 303 and got["Location"] == where
 
 # 토큰 파일을 지우고 다시 켜면 옛 쿠키는 무효
 token_file.unlink()
