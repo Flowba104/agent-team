@@ -12,6 +12,7 @@ import types
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime
 from pathlib import Path
 
 import server
@@ -413,10 +414,12 @@ with tempfile.TemporaryDirectory() as tmp:
         for d in (mail, logs):
             d.mkdir(parents=True)
         (mail / "agents.conf").write_text("code1:codex:m\n")
+        stamp = datetime.now().astimezone().isoformat()
         for name, cwd, used in (("mine", repo, (100, 10, 30)), ("other", home / "other", (7000, 7000, 7000))):
-            (logs / f"rollout-{name}.jsonl").write_text("\n".join(json.dumps({"payload": x}, ensure_ascii=False) for x in (
+            (logs / f"rollout-{name}.jsonl").write_text("\n".join(json.dumps({"timestamp": stamp, "payload": x}, ensure_ascii=False) for x in (
                 {"cwd": str(cwd)}, {"text": "# code1 역할 정의"},
-                {"thread_token_usage": dict(zip(("input_tokens", "output_tokens", "cached_input_tokens"), used))})))
+                {"thread_token_usage": dict(zip(("input_tokens", "output_tokens", "cached_input_tokens"), used)), "response_id": "x",
+                 "usage": dict(zip(("input_tokens", "output_tokens", "cached_input_tokens"), used))})) + "\n")
         usage = server.Usage(repo, "u", mail, server.HERE.parent / "scripts/agent-team")
         usage.mod.http_json = fake_http
         srv = server.ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler({"u": (repo, "u", mail, usage)}))
@@ -424,11 +427,15 @@ with tempfile.TemporaryDirectory() as tmp:
         n = len(calls)
         for _ in range(2):   # 다시 열어도 새로 조회하지 않는다
             with urllib.request.urlopen(f"http://127.0.0.1:{srv.server_port}/api/usage") as r:
-                shown = {x["id"]: x for x in json.load(r)["providers"]}
+                answer = json.load(r)
+                shown = {x["id"]: x for x in answer["providers"]}
         srv.shutdown()
         srv.server_close()
         assert len(calls) == n + 1, calls
         assert shown["codex"]["status"] == "connected" and shown["codex"]["windows"] == [{"label": "7일", "pct": 0, "resets": 90000}], shown["codex"]
+        # 막대그래프의 값: usage.py가 찾은 이름과 폴더로 이 저장소의 것만 센다
+        row, = answer["history"]["agents"]
+        assert (row["repo_name"], row["agent"], row["cli"], row["today"]["total"], row["week"]["replies"]) == ("repo", "code1", "codex", 110, 1), answer["history"]
         # 토큰 기록이 없는 로그를 "0 토큰"으로 보이지 않는다
         usage.get_local = lambda: {"tokens": {"code1": dict.fromkeys(("inp", "out", "cache_r", "cache_w"), 0)}}
         nothing = {x["id"]: x for x in limit_module.control_center_usage([(repo, "u", mail, usage)])["providers"]}

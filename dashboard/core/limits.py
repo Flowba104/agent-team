@@ -11,6 +11,8 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from email.utils import parsedate_to_datetime
 
+from .token_history import HISTORY
+
 USAGE_TTL = 30          # usage.py 결과 캐시 (세션 로그를 통째로 읽어서 비쌈)
 LIMITS_TTL = 5 * 60     # 한도 조회가 성공하면 이만큼 다시 묻지 않는다
 BACKOFF = (10 * 60, 60 * 60)   # 조회가 실패하면 처음 쉬는 시간, 두 배씩 늘려 이 최대까지
@@ -277,6 +279,22 @@ def _repo_token_entry(provider, repo_name, team_names, records):
     return entry
 
 
+def _history(repos):
+    """에이전트별 오늘·최근 7일 토큰. 읽지 못하면 None이다. 빈 목록은 읽었지만 팀이 없다는 뜻이다."""
+    identify = next((usage.mod.identify for group in repos.values() for usage in group["usages"]
+                     if hasattr(getattr(usage, "mod", None), "identify")), None)
+    if repos and identify is None:
+        return None
+    agents = {path: {name: config[0] for usage in group["usages"] for name, config in _agent_cli(usage).items()
+                     if isinstance(config, (tuple, list)) and config} for path, group in repos.items()}
+    try:
+        found = HISTORY.read(agents, identify)
+    except Exception:   # 막대만 못 그린다. 한도와 누적은 그대로 보여야 한다
+        return None
+    return {"unread": found["unread"], "agents": [{"repo_name": repos[path]["repo_name"], "teams": repos[path]["teams"], **row}
+                                                  for path, rows in found["agents"].items() for row in rows]}
+
+
 def control_center_usage(teams):
     """Return shared account limits and non-duplicated local token logs for the Control Center."""
     repos = {}
@@ -378,4 +396,4 @@ def control_center_usage(teams):
     for provider, label in UNVERIFIED_PROVIDERS:
         providers.append({"id": provider, "label": label, "status": "unverified",
                           "windows": [], "token_usage": {"status": "unverified", "entries": []}})
-    return {"providers": providers}
+    return {"providers": providers, "history": _history(repos)}

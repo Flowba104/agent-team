@@ -2,6 +2,7 @@
 
 import json
 import os
+import sqlite3
 import subprocess
 import tempfile
 import types
@@ -10,6 +11,7 @@ from pathlib import Path
 
 import core.session_log as session_log
 from core.session_log import SessionLogs, command_text, mask
+from core.token_history import TokenHistory
 
 NOW = 1_800_000_000
 
@@ -226,6 +228,82 @@ def check_receipts(tmp):
         assert log.first("read", "MSG-0007", NOW - 39) is None
 
 
+def check_history(tmp):
+    """오늘과 최근 7일의 토큰. 같은 응답은 한 번만 세고, 기록이 없으면 0이 아니라 None이다."""
+    noon = datetime(2026, 12, 28, 12).timestamp()   # 이 PC의 시간대로 정오
+    home, repo, other = tmp / "h", str(tmp / "repo"), str(tmp / "other")
+    iso = lambda ago: datetime.fromtimestamp(noon - ago, timezone.utc).isoformat().replace("+00:00", "Z")
+
+    def write(name, *rows, ago=0, mode="w"):
+        path = home / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open(mode) as f:
+            f.write("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
+        os.utime(path, (noon - ago, noon - ago))
+        return path
+
+    role = lambda name, cwd: {"cwd": cwd, "text": f"# {name} 역할 정의"}
+    claude = lambda ago, i, *n: {"timestamp": iso(ago), "requestId": f"r{i}", "message": {"id": f"m{i}", "usage": dict(zip(
+        ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"), n))}}
+    codex = lambda ago, i, *n: {"timestamp": iso(ago), "payload": {"response_id": f"x{i}", "thread_token_usage": {"input_tokens": 9_999}, "usage": dict(zip(
+        ("input_tokens", "output_tokens", "cached_input_tokens"), n))}}
+    agy = lambda ago, i, *n: {"step_index": i, "type": "PLANNER_RESPONSE", "created_at": iso(ago), **dict(zip(("input_tokens", "output_tokens", "cache_read_tokens"), n))}
+    first = {"step_index": 0, "type": "USER_INPUT", "created_at": iso(60), "content": "<USER_REQUEST>\n# r1 (읽기 전용)\n"}
+    day = 86400
+    # 같은 응답이 두 줄이고, 어제 것과 8일 전 것이 섞여 있다. 이어 쓴 새 파일에도 같은 응답이 다시 들어 있다
+    a = write(".claude/projects/p/a.jsonl", role("m", repo), claude(8 * day, 0, 7, 7, 7, 7), claude(day, 1, 1, 2, 30, 4),
+              claude(60, 2, 10, 20, 300, 40), claude(60, 2, 10, 20, 300, 40), {"message": {"usage": None}}, {"message": "input_tokens"})
+    write(".claude/projects/p/b.jsonl", role("m", repo), claude(60, 2, 10, 20, 300, 40))
+    write(".claude/projects/p/c.jsonl", role("m", other), claude(60, 9, 5000, 5000, 5000, 5000))
+    write(".codex/sessions/2026/12/28/rollout-a.jsonl", role("c", repo), codex(60, 1, 100, 10, 30))
+    brain = ".gemini/antigravity-cli/brain/{}/.system_generated/logs/transcript.jsonl"
+    # 두 대화의 번호가 겹쳐도 다른 응답이다. 다른 폴더의 대화와 팀에 없는 이름은 세지 않는다
+    for cid in ("one", "two", "far"):
+        write(brain.format(cid), first, agy(60, 1, 5, 6, 70))
+    write(brain.format("else"), {**first, "content": "# 요약해 줘"}, agy(60, 1, 5, 6, 70))
+    with sqlite3.connect(home / ".gemini/antigravity-cli/conversation_summaries.db") as db:
+        db.execute("CREATE TABLE conversation_summaries (conversation_id text, workspace_uris text)")
+        db.executemany("INSERT INTO conversation_summaries VALUES (?, ?)", [
+            (cid, json.dumps([Path(folder).as_uri()])) for cid, folder in (("one", repo), ("two", repo), ("far", other), ("else", repo))])
+    db.close()
+
+    def identify(path):   # usage.py의 것을 흉내 낸다. 진짜와 이어지는지는 test_server.py가 본다
+        head = json.loads(path.read_text().splitlines()[0])
+        return head["text"].split()[1], head["cwd"]
+
+    history, agents = TokenHistory(), {repo: {"m": "claude", "c": "codex", "r1": "antigravity", "idle": "claude"}}
+
+    def read():
+        found = history.read(agents, identify, now=noon, home=home)
+        return found["unread"], {r["agent"]: r for r in found["agents"][repo]}
+
+    unread, rows = read()
+    pick = lambda name, period: rows[name][period] and tuple(rows[name][period][k] for k in ("input", "output", "cache_read", "cache_write", "total", "replies"))
+    assert unread == [] and set(rows) == {"m", "c", "r1", "idle"}, (unread, rows)
+    assert pick("m", "today") == (10, 20, 300, 40, 370, 1), rows["m"]
+    assert pick("m", "week") == (11, 22, 330, 44, 407, 2), rows["m"]
+    assert pick("c", "today") == (70, 10, 30, 0, 110, 1), rows["c"]   # Codex의 입력에는 캐시가 들어 있다
+    assert pick("r1", "today") == (10, 12, 140, 0, 162, 2), rows["r1"]
+    assert rows["idle"]["today"] is rows["idle"]["week"] is rows["idle"]["last_at"] is None
+    # 쓰는 중인 줄은 다 쓴 뒤에 한 번만 센다
+    line = json.dumps(claude(30, 3, 1, 1, 1, 1))
+    with a.open("a") as f:
+        f.write(line[:40])
+    os.utime(a, (noon, noon))
+    _, rows = read()
+    assert pick("m", "today")[-1] == 1
+    with a.open("a") as f:
+        f.write(line[40:] + "\n")
+    os.utime(a, (noon, noon))
+    for _ in range(2):
+        _, rows = read()
+        assert pick("m", "today") == (11, 21, 301, 41, 374, 2), rows["m"]
+    # 목록 DB를 읽지 못하면 agy가 0이 아니라 "일부를 읽지 못함"이다
+    (home / ".gemini/antigravity-cli/conversation_summaries.db").write_text("깨짐" * 100)
+    unread, rows = read()
+    assert unread == ["antigravity"] and rows["r1"]["week"] is None
+
+
 def check():
     check_mask()
     check_kind()
@@ -233,6 +311,8 @@ def check():
         check_logs(Path(tmp).resolve())
         check_quiet(Path(tmp).resolve())
         check_receipts(Path(tmp).resolve())
+    with tempfile.TemporaryDirectory() as tmp:
+        check_history(Path(tmp).resolve())
 
 
 if __name__ == "__main__":
