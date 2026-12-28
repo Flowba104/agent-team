@@ -107,6 +107,36 @@ a.tile small { display: block; }
 .tile .rows > li { padding: 6px 0; }
 .tile .bar { width: 100%; margin-top: 4px; }
 .tile .bar i:not(.warn, .full) { background: var(--primary); }
+/* 사용량 막대그래프. 색은 도구를 뜻하고 순위와 상관없다. 세 색은 --surface 위에서 색각 이상까지 구분되는 조합이다 */
+.t-claude { --tool: #d95926; }
+.t-codex { --tool: #3987e5; }
+.t-antigravity { --tool: #199e70; }
+.usage-chart { margin-bottom: 12px; }
+.usage-chart h2 { margin: 0 0 8px; font-size: 15px; }
+.usage-chart h3 { margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--border); }
+.usage-controls { display: flex; flex-wrap: wrap; gap: 0 12px; }
+.usage-controls .filters { border-radius: 8px; background: var(--raised); }
+.usage-legend, .usage-bars { list-style: none; margin: 0; padding: 0; }
+.usage-legend { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 12px; color: var(--muted); }
+.usage-legend li::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 3px; background: var(--tool); }
+.usage-bar { display: block; width: 100%; min-height: 44px; padding: 8px 6px; margin: 0 -6px; box-sizing: content-box; border-radius: 8px; }
+.usage-bar:hover { background: var(--raised); }
+.usage-bar-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; font-size: 13px; }
+.usage-value { margin-left: auto; font-variant-numeric: tabular-nums; }
+.usage-value::after { content: "›" / ""; margin-left: 6px; color: var(--muted); }
+.usage-track { display: block; height: 12px; margin: 3px 0; }
+.usage-track i { display: block; height: 100%; min-width: 2px; border-radius: 0 4px 4px 0; background: var(--tool); }
+.usage-limits .bar i:not(.warn, .full) { background: var(--tool); }
+.tile > .usage-unread { color: var(--wait); }
+.usage-none { font-size: 12px; color: var(--muted); }
+.usage-none summary { display: flex; align-items: center; min-height: 44px; cursor: pointer; }
+.usage-none summary::before { content: "▸"; margin-right: 6px; }
+.usage-none[open] summary::before { content: "▾"; }
+.usage-log { margin-top: 12px; scroll-margin: 80px; }
+.usage-log h4 { margin: 0; font-size: 13px; }
+.usage-log > p { font-size: 12px; }
+/* 막대를 눌러 온 줄. 코드가 준 초점은 :focus-visible이 아닐 수 있다 */
+.usage-log:focus, .usage-log li:focus { outline: 2px solid var(--primary); outline-offset: 4px; border-radius: 4px; }
 /* 사용량 카드가 홀수면 마지막 카드가 한 줄을 다 쓴다 */
 :is(#home-usage, #usage-view) .tile-grid > .tile:last-child:nth-child(odd) { grid-column: 1 / -1; }
 .tile-grid + p { margin-top: 8px; font-size: 12px; }

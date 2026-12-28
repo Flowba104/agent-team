@@ -76,7 +76,20 @@ def provider(name, label, status, windows, retry=None):
             "token_usage": {"source": "로컬 세션 로그", "scope": limits.TOKEN_SCOPE, "status": "available", "entries": [TOKENS]}}
 
 
-limits.control_center_usage = fail_when("usage", lambda teams: {"providers": [
+def used(total, output, replies):
+    return {"input": 100, "output": output, "cache_read": total - output - 100, "cache_write": 0, "total": total, "replies": replies}
+
+
+def history_row(agent, cli, today, week):
+    return {"repo_name": "가짜-팀", "teams": ["가짜-팀"], "agent": agent, "cli": cli, "today": today, "week": week, "last_at": now if week else None}
+
+
+HISTORY = {"unread": [], "agents": [
+    history_row("code2", "claude", used(1_000_000, 4_000, 20), used(102_893_761, 599_326, 478)),
+    history_row("main-claude", "claude", used(4_000_000, 30_000, 60), used(130_086_776, 796_030, 601)),
+    history_row("code1", "codex", used(2_000_000, 9_000, 31), used(42_389_451, 233_258, 375)),
+    history_row("review-ui", "antigravity", None, used(4_213_569, 52_996, 92))]}
+limits.control_center_usage = fail_when("usage", lambda teams: {"history": HISTORY, "providers": [
     provider("claude", "Claude Code", "connected", WINDOWS), provider("codex", "Codex", "backoff", [], now + 600),
     {**provider("antigravity", "Antigravity", "connected", AGY_WINDOWS), "token_usage": {"status": "unverified", "entries": []}}]})
 projects.scan_teams = fail_when("scan", projects.scan_teams)
@@ -157,7 +170,7 @@ if sys.argv[2:] == ["empty"]:
     teams.clear()
     agent_team.Usage = lambda *args: NoUsage()
     rescan = lambda: agent_team.refresh(teams, [], set(), set(), registry)
-    limits.control_center_usage = lambda found: {"providers": [
+    limits.control_center_usage = lambda found: {"history": {"unread": [], "agents": []}, "providers": [
         provider("claude", "Claude Code", "pending", []), provider("codex", "Codex", "not_connected", []),
         {**provider("antigravity", "Antigravity", "unavailable", []), "token_usage": {"status": "unverified", "entries": []}}]}
 # 두 번째 인자가 remote면 원격 모드. tmux는 가짜다: main은 빈 입력창, code1은 승인 대기

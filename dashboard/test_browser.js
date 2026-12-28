@@ -868,13 +868,71 @@ async function tidy(t) {
   assert.strictEqual(await home.locator(".tile").count(), 2);
   await shot("home-tool-off");
   await go("#/usage");
-  assert.strictEqual(await usage.locator(".tile").count(), 3);   // 사용량 화면은 모두
+  assert.strictEqual(await usage.locator(".tile-grid > .tile").count(), 3);   // 사용량 화면은 모두
   for (const name of ["Claude Code", "Antigravity"]) await usage.getByRole("checkbox", { name: `${name} 홈에 표시` }).uncheck();
   await go("#/home");
   await home.getByText("표시할 도구를 고르지 않았습니다").waitFor();
   await page.evaluate(() => localStorage.setItem("cc-home-hidden", "{"));
   await page.reload();
   await home.locator(".tile").nth(2).waitFor();
+}
+
+// 사용량 막대: 기록된 값만 그리고, 누르면 아래의 그 기록으로 간다
+async function usageChart({ page, go, overflow }) {
+  const width = page.viewportSize().width, view = page.locator("#usage-view"), box = view.locator(".usage-chart"), bars = box.locator(".usage-bar");
+  const shot = async name => {
+    assert(await overflow() <= 0, `${name} 가로 넘침`);
+    assert(await box.evaluate(x => x.scrollWidth <= x.clientWidth), `${name} 막대 넘침`);
+    if (process.env.CAPTURE) await page.screenshot({ path: path.join(process.env.CAPTURE, `${name}-${width}.png`), fullPage: true });
+  };
+  const press = name => box.getByRole("button", { name, exact: true }).click();
+  const names = () => bars.locator("strong").allInnerTexts();
+  const widths = () => bars.locator("i").evaluateAll(all => all.map(x => Math.round(x.getBoundingClientRect().width / x.parentNode.getBoundingClientRect().width * 100)));
+  await go("#/usage");
+  await bars.first().waitFor();
+  assert.deepStrictEqual([await names(), await widths()], [["main-claude", "code1", "code2"], [100, 50, 25]]);
+  assert.match(await bars.nth(1).innerText(), /2,000,000 토큰[\s\S]*응답 31회 · 그중 출력 9,000 토큰/);
+  await box.getByText("오늘 기록이 없는 에이전트 1명").click();   // 0으로 그리지 않는다
+  await box.getByText("review-ui(가짜-팀 · Antigravity)").waitFor();
+  await box.getByText("에이전트별 한도 대비 %는 확인 불가입니다").waitFor();
+  assert.deepStrictEqual(await box.locator(".usage-legend li").allInnerTexts(), ["Claude Code", "Codex", "Antigravity"]);
+  await box.getByText("오늘 기록이 없는 에이전트 1명").click();
+  await shot("usage-agent-today");
+  await press("최근 7일");
+  assert.deepStrictEqual(await names(), ["main-claude", "code2", "code1", "review-ui"]);
+  assert.strictEqual(await page.evaluate(() => document.activeElement.textContent), "최근 7일");   // 다시 그려도 초점이 남는다
+  assert(await bars.evaluateAll(all => all.every(x => x.getBoundingClientRect().height >= 44)));
+  // 도구마다 색이 다르고, 순위가 바뀌어도 그대로다
+  assert.strictEqual(new Set(await bars.locator("i").evaluateAll(all => all.map(x => getComputedStyle(x).backgroundColor))).size, 3);
+  await shot("usage-agent-week");
+  await bars.filter({ hasText: "review-ui" }).click();
+  const at = await page.evaluate(() => { const x = document.activeElement, r = x.getBoundingClientRect(); return [x.dataset.log, x.innerText, r.top >= 0 && r.bottom <= innerHeight]; });
+  assert.strictEqual(at[0], "antigravity/가짜-팀/review-ui");
+  assert.match(at[1], /오늘 기록 없음 · 최근 7일 4,213,569 토큰/);
+  assert(at[2], "누른 막대의 기록이 화면 안에 있다");
+  if (process.env.CAPTURE) await page.screenshot({ path: path.join(process.env.CAPTURE, `usage-log-${width}.png`) });
+  await press("도구별");
+  assert.deepStrictEqual(await names(), ["Claude Code", "Codex", "Antigravity"]);
+  assert.match(await bars.first().innerText(), /에이전트 2명[\s\S]*232,980,537 토큰/);
+  const limits = box.locator(".usage-limits > li");
+  assert.match(await limits.nth(0).innerText(), /5시간 · 38%[\s\S]*7일 · 84%/);
+  assert.match(await limits.nth(1).innerText(), /한도 확인 불가/);
+  assert.deepStrictEqual([await limits.nth(0).locator(".bar").count(), await limits.nth(1).locator(".bar").count()], [2, 0]);
+  await shot("usage-tool-week");
+  await bars.first().click();
+  assert.strictEqual(await page.evaluate(() => document.activeElement.dataset.log), "claude");
+  // 홈에는 막대그래프가 없다. 읽지 못했거나 서버가 옛것이면 그 이유를 말한다
+  await go("#/home");
+  await page.locator("#home-usage .tile").first().waitFor();
+  assert.strictEqual(await page.locator("#home-usage .usage-chart").count(), 0);
+  for (const [history, words] of [[null, "세션 기록을 읽지 못해"], [undefined, "대시보드 서버를 다시 켜면"], [{ unread: ["codex"], agents: [] }, "Codex 기록 일부를 읽지 못했습니다"]]) {
+    await page.route("**/api/usage", route => route.fulfill({ json: { providers: [{ id: "claude", status: "pending", windows: [] }], history } }));
+    await go("#/usage");
+    await page.reload();
+    await box.getByText(words).waitFor();
+    assert.strictEqual(await bars.count(), 0);
+    await page.unroute("**/api/usage");
+  }
 }
 
 // 처음 켠 상태: 빈 화면마다 이유와 다음 행동이 있고, 등록하면 팀이 연결된다
@@ -961,6 +1019,7 @@ async function empty(t) {
     ...[1440, 390].map(width => scenario(browser, "빈 화면", width, empty, "empty")),
     ...[1440, 390].map(width => scenario(browser, "팀 보강", width, extras, "remote")),
     ...[1440, 390].map(width => scenario(browser, "정리", width, tidy)),
+    ...[1440, 390].map(width => scenario(browser, "사용량 막대", width, usageChart)),
   ]);
   await browser.close();
   const failed = results.filter(r => r.status === "rejected");

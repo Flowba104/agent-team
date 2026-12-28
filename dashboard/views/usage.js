@@ -86,6 +86,9 @@ const UsageView = (() => {
     return row;
   }
 
+  const knownWindows = provider => Array.isArray(provider.windows)
+    ? provider.windows.filter(value => value && typeof value.label === "string" && value.label && finite(value.pct)) : [];
+
   function windowRow(windowInfo, stale) {
     const row = el("li");
     row.append(el("strong", null, windowInfo.label));
@@ -178,8 +181,7 @@ const UsageView = (() => {
       tile.append(el("p", "muted", `요금제 · ${provider.plan}`));
     }
 
-    const windows = Array.isArray(provider.windows) ? provider.windows.filter(value => value && typeof value.label === "string"
-      && value.label && finite(value.pct)) : [];
+    const windows = knownWindows(provider);
     const grouped = provider.id === "antigravity" && windows.length > 0;
     if (provider.id === "antigravity") {
       tile.title = AGY_NOTE;
@@ -229,9 +231,149 @@ const UsageView = (() => {
     return tile;
   }
 
+  // ── 막대그래프. history의 기록된 값만 그린다 ──
+
+  const chart = { by: "agent", period: "today" };   // 60초마다 다시 그려도 고른 보기를 유지한다
+  const PERIODS = { today: "오늘", week: "최근 7일" };
+  const FOCUS = ["data-home", "data-chart", "data-log"];
+  const tokens = value => `${integer.format(value)} 토큰`;
+  const logKey = row => `${row.cli}/${row.repo_name}/${row.agent}`;
+  const find = (root, attr, value) => [...root.querySelectorAll(`[${attr}]`)].find(node => node.getAttribute(attr) === value);
+
+  function sumTotals(rows) {
+    if (!rows.length) return null;
+    const sum = {};
+    for (const key of ["total", "output", "replies"]) sum[key] = rows.reduce((n, row) => n + row[key], 0);
+    return sum;
+  }
+
+  function choices(name, options, label, redraw) {
+    const group = el("div", "filters");
+    group.setAttribute("role", "group");
+    group.setAttribute("aria-label", label);
+    for (const [value, text] of Object.entries(options)) {
+      const button = el("button", chart[name] === value ? "on" : "", text);
+      button.type = "button";
+      button.setAttribute("aria-pressed", String(chart[name] === value));
+      button.setAttribute("data-chart", value);
+      button.onclick = () => { chart[name] = value; redraw(value); };
+      group.append(button);
+    }
+    return group;
+  }
+
+  function barRow(item, max, container) {
+    const row = el("li"), button = el("button", `usage-bar t-${item.cli}`), head = el("span", "usage-bar-head"), name = el("span");
+    name.append(el("strong", null, item.name), el("small", null, ` ${item.where}`));
+    head.append(name, el("span", "usage-value", tokens(item.used.total)));
+    const track = el("span", "usage-track"), fill = el("i");
+    track.setAttribute("aria-hidden", "true");
+    fill.style.width = `${item.used.total / max * 100}%`;
+    track.append(fill);
+    button.type = "button";
+    button.setAttribute("data-chart", item.log);
+    button.append(head, track, el("small", null, `${item.note || ""}응답 ${integer.format(item.used.replies)}회 · 그중 출력 ${tokens(item.used.output)}`));
+    button.onclick = () => {
+      const log = find(container, "data-log", item.log);
+      log?.focus({ preventScroll: true });
+      log?.scrollIntoView({ block: "center" });
+    };
+    row.append(button);
+    return row;
+  }
+
+  function limitList(providers) {
+    const list = el("ul", "rows usage-limits");
+    for (const [id, label] of PROVIDERS) {
+      const provider = providers.get(id), row = el("li", `t-${id}`), windows = provider ? knownWindows(provider) : [];
+      row.append(el("strong", null, label));
+      if (!windows.length) row.append(el("span", "muted", " · 한도 확인 불가"));
+      else if (id === "antigravity") row.append(groupedWindows(windows, provider.status === "stale", false));
+      else {
+        const inner = el("ul", "rows");
+        windows.forEach(value => inner.append(windowRow(value, provider.status === "stale")));
+        row.append(inner);
+      }
+      list.append(row);
+    }
+    return list;
+  }
+
+  function drawChart(box, history, providers, container) {
+    box.replaceChildren();
+    box.append(el("h2", null, "토큰 사용량"));
+    if (!history) {
+      // 옛 서버에는 history가 아예 없고, 읽지 못한 서버는 null을 준다
+      box.append(el("p", "muted", history === null ? "세션 기록을 읽지 못해 막대를 그리지 않습니다." : "대시보드 서버를 다시 켜면 막대그래프가 나옵니다."));
+      return;
+    }
+    const redraw = value => { drawChart(box, history, providers, container); find(box, "data-chart", value)?.focus(); };
+    const controls = el("div", "usage-controls");
+    controls.append(choices("by", { agent: "에이전트별", tool: "도구별" }, "막대 단위", redraw), choices("period", PERIODS, "기간", redraw));
+    const legend = el("ul", "usage-legend");
+    legend.setAttribute("aria-label", "막대 색");
+    for (const [id, label] of PROVIDERS) legend.append(el("li", `t-${id}`, label));
+    box.append(controls, legend);
+
+    const names = new Map(PROVIDERS), items = [];
+    if (chart.by === "agent") {
+      for (const row of history.agents) items.push({ cli: row.cli, name: row.agent, where: row.repo_name, note: `${names.get(row.cli)} · `, used: row[chart.period], log: logKey(row) });
+    } else {
+      for (const [cli, name] of PROVIDERS) {
+        const used = history.agents.filter(row => row.cli === cli).map(row => row[chart.period]).filter(Boolean);
+        items.push({ cli, name, where: used.length ? `에이전트 ${used.length}명` : "", used: sumTotals(used), log: cli });
+      }
+    }
+    const measured = items.filter(item => item.used).sort((a, b) => b.used.total - a.used.total);
+    const max = measured[0]?.used.total;
+    if (measured.length) {
+      const list = el("ol", "usage-bars");
+      measured.forEach(item => list.append(barRow(item, max, container)));
+      box.append(list);
+    }
+    const none = items.filter(item => !item.used);
+    if (none.length && chart.by === "agent") {   // 쉬는 팀까지 모두 나오므로 접어 둔다
+      const fold = el("details", "usage-none");
+      fold.append(el("summary", null, `${PERIODS[chart.period]} 기록이 없는 에이전트 ${none.length}명`), el("p", "muted", none.map(item => `${item.name}(${item.where} · ${names.get(item.cli)})`).join(", ")));
+      box.append(fold);
+    } else if (none.length) box.append(el("p", "muted", `${PERIODS[chart.period]} 기록 없음 · ${none.map(item => item.name).join(", ")}`));
+    else if (!items.length) box.append(el("p", "muted", "연결된 팀이 없어 셀 기록이 없습니다."));
+    if (history.unread.length) box.append(el("p", "usage-unread", `${history.unread.map(id => names.get(id)).join(", ")} 기록 일부를 읽지 못했습니다. 실제 값은 더 클 수 있습니다.`));
+    box.append(el("p", "muted", `세션 기록에 적힌 응답별 토큰의 합이며 캐시를 포함합니다. ${chart.period === "today" ? "오늘 0시부터" : "지금부터 7일 전까지"} · 연결된 팀의 에이전트만. 막대를 누르면 아래 기록으로 갑니다.`));
+    if (chart.by === "tool") box.append(el("h3", null, "구독 한도 대비 사용률"), el("p", "muted", "계정 전체의 값이며 위의 기간과 상관없습니다."), limitList(providers));
+    else box.append(el("p", "muted", "에이전트별 한도 대비 %는 확인 불가입니다. 한도는 계정 단위라 도구별에서 보입니다."));
+  }
+
+  // 막대와 같은 값의 자세한 기록. 막대를 누르면 여기로 온다
+  function agentLog(history, id, hasSessions) {
+    const box = el("div", "usage-log");
+    box.tabIndex = -1;
+    box.setAttribute("data-log", id);
+    box.append(el("h4", null, "에이전트별 기록"));
+    if (id === "claude" && hasSessions) box.append(el("p", "muted", "위의 세션 누적은 같은 응답을 여러 번 더해 실제보다 크게 나올 수 있습니다. 아래는 응답마다 한 번만 셉니다."));
+    const all = history.agents.filter(row => row.cli === id), rows = all.filter(row => row.week);
+    if (rows.length < all.length) box.append(el("p", "muted", `최근 7일 기록이 없는 에이전트 ${all.length - rows.length}명은 뺐습니다.`));
+    else if (!all.length) box.append(el("p", "muted", "연결된 에이전트 없음"));
+    if (!rows.length) return box;
+    const list = el("ul", "rows");
+    for (const row of rows) {
+      const item = el("li");
+      item.tabIndex = -1;
+      item.setAttribute("data-log", logKey(row));
+      item.append(el("strong", null, row.agent), el("span", "muted", ` · ${row.repo_name}`));
+      for (const [period, label] of Object.entries(PERIODS)) item.append(el("span", null, ` · ${label} ${row[period] ? tokens(row[period].total) : "기록 없음"}`));
+      item.append(el("span", "muted", ` · 7일 내역: 입력 ${integer.format(row.week.input)}, 출력 ${integer.format(row.week.output)}, 캐시 읽기 ${integer.format(row.week.cache_read)}`
+        + `${id === "claude" ? `, 캐시 쓰기 ${integer.format(row.week.cache_write)}` : ""}, 응답 ${integer.format(row.week.replies)}회 · 마지막 응답 ${timeLabel(row.last_at) || "확인 불가"}`));
+      list.append(item);
+    }
+    box.append(list);
+    return box;
+  }
+
   function render(container, data, options = {}) {
     const compact = options.compact === true;
-    const focused = container.contains?.(document.activeElement) ? document.activeElement.dataset?.home : null;
+    const active = container.contains?.(document.activeElement) ? document.activeElement : null;
+    const focusAttr = active && FOCUS.find(attr => active.hasAttribute(attr)), focusValue = focusAttr && active.getAttribute(focusAttr);
     container.replaceChildren();
     container.setAttribute("aria-busy", data ? "false" : "true");
     if (!data) {
@@ -262,15 +404,22 @@ const UsageView = (() => {
       container.append(none);
       return;
     }
+    if (!compact) {
+      const box = el("section", "tile usage-chart");
+      box.setAttribute("aria-label", "토큰 사용량 막대그래프");
+      drawChart(box, data.history, providers, container);
+      container.append(box);
+    }
     const grid = el("div", "tile-grid");
     for (const [id, label] of PROVIDERS) {
       if (off.includes(id)) continue;
       const provider = providers.get(id);
-      if (provider) grid.append(providerTile(provider, label, compact, data.briefing_calls));
-      else grid.append(el("article", "tile", `${label} · 제공자 정보 없음`));
+      const tile = provider ? providerTile(provider, label, compact, data.briefing_calls) : el("article", "tile", `${label} · 제공자 정보 없음`);
+      if (!compact && data.history) tile.append(agentLog(data.history, id, provider?.token_usage?.entries?.length > 0));
+      grid.append(tile);
     }
     container.append(grid);
-    if (focused) container.querySelector(`[data-home="${focused}"]`)?.focus({ preventScroll: true });
+    if (focusAttr) find(container, focusAttr, focusValue)?.focus({ preventScroll: true });
   }
 
   return { render, hidden };
