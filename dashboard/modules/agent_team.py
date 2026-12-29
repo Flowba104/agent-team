@@ -1,6 +1,7 @@
 """Agent Team discovery, parsing, and live state assembly."""
 
 import functools
+import hashlib
 import json
 import os
 import re
@@ -24,6 +25,7 @@ HERE = Path(__file__).resolve().parent.parent
 SCAN_SEC = 10           # --scan 폴더를 다시 찾는 간격
 SENDER = "사용자"        # 화면에서 보낸 메일의 보낸 이
 SENT_SHOW = 5
+CHECKS_DONE_SHOW = 20
 # ── 경로 결정 (_resolve.sh 와 같은 규칙) ──────────────────────────────────────
 
 def find_repo(start):
@@ -283,23 +285,51 @@ def blocked_work(threads):
     return out
 
 
-def check_requests(threads):
-    """사용자가 직접 볼 `확인 요청:` 줄. `끝`은 같은 스레드의 앞선 요청을 모두 닫는다. 업무가 완료여도 남는다."""
-    out = []
+def topic(text):
+    """같은 주제인지 비교할 글. 다시 올렸다는 말, 띄어쓰기, 문장 부호만 다른 것은 같은 주제로 본다."""
+    return re.sub(r"^\s*re\s*:|재요청|다시 (?:요청|올림)|[\W_]+", "", text or "", flags=re.I).lower()
+
+
+def check_requests(threads, maildir, marks=()):
+    """사용자가 직접 볼 `확인 요청:` 줄 -> {"checks": 남은 것, "checks_done": 최근에 처리한 것}. 업무가 완료여도 남는다.
+    `끝`은 같은 스레드의 앞선 요청을 모두 닫는다. marks는 사용자가 "확인함"을 누른 key. 메일함은 고치지 않는다."""
+    number = lambda m: int(m["id"][4:])
+    found, latest, told = [], {}, {}   # latest: 같은 주제의 마지막 요청, told: 사용자가 그 에이전트에게 마지막으로 보낸 메일
     for t in threads:
-        if t["work"]["state"] in CHANGED.values():
-            continue
-        found = []
-        for m in sorted([t, *t["replies"]], key=lambda m: int(m["id"][4:])):
+        kept = []
+        for m in sorted([t, *t["replies"]], key=number):
+            if m["from"] == SENDER:
+                for name in m["to"]:
+                    told[name] = max(told.get(name, 0), number(m))
             for key, value in m.get("directives", []):
-                if key != "확인 요청":
+                if key != "확인 요청" or value.rstrip(".") == "없음":
                     continue
                 if value == "끝":
-                    found = []
-                else:
-                    found.append({"thread": t["id"], "id": m["id"], "from": m["from"], "time": m["time"],
-                                  "text": mask(value, prose=True)})
-        out += found
+                    kept = []
+                    continue
+                # 답장의 제목은 원래 지시의 것일 때가 많아 주제로 보지 않는다
+                subjects = {(m["from"], kind, topic(text)) for kind, text in (
+                    ("title", None if m["reply_to"] else m["display_title"] or m["subject"]), ("text", value)) if topic(text)}
+                for subject in subjects:
+                    latest[subject] = max(latest.get(subject, 0), number(m))
+                # 메일함을 비우면 번호가 다시 쓰이므로 시각과 내용도 넣는다. 등록 파일에 내용이 남지 않게 줄인다
+                digest = hashlib.sha256("\0".join((str(maildir), m["id"], m["time"], value)).encode()).hexdigest()[:32]
+                kept.append((number(m), subjects, {"key": digest, "thread": t["id"], "id": m["id"], "from": m["from"], "time": m["time"],
+                                                   "text": mask(value, prose=True)}))
+        if t["work"]["state"] == CHANGED["대체"]:
+            kept = [(0, subjects, item) for _, subjects, item in kept]   # 어느 요청보다도 앞선 것으로 본다
+        elif t["work"]["state"] in CHANGED.values():
+            continue
+        found += kept
+    out = {"checks": [], "checks_done": []}
+    for at, subjects, item in found:
+        state = ("확인함" if item["key"] in marks else "대체됨" if not at or any(latest[s] > at for s in subjects)
+                 else "답장함" if told.get(item["from"], 0) > at else None)
+        if state:
+            out["checks_done"].append({**item, "state": state})
+        else:
+            out["checks"].append(item)
+    out["checks_done"] = sorted(out["checks_done"], key=lambda x: int(x["id"][4:]), reverse=True)[:CHECKS_DONE_SHOW]
     return out
 
 
@@ -500,7 +530,7 @@ def sent_messages(repo, team, maildir, usage, threads, agents, delivery, session
     return out
 
 
-def snapshot(repo, team, maildir, usage, thread_id=None, with_activity=False):
+def snapshot(repo, team, maildir, usage, thread_id=None, with_activity=False, marks=()):
     now = time.time()
     agents = parse_agents(read(maildir / "agents.conf"))
     msgs = parse_inbox(read(maildir / "inbox.md"))
@@ -568,8 +598,8 @@ def snapshot(repo, team, maildir, usage, thread_id=None, with_activity=False):
         shown.extend(t for t in same if t not in shown)
         duplicates.append({"issue": number, "threads": [{"id": t["id"], "title": short_title(t)} for t in same]})
 
-    checks = check_requests(threads)
-    asked = {x["thread"] for x in checks}
+    checks = check_requests(threads, maildir, marks)
+    asked = {x["thread"] for x in checks["checks"]}
     shown.extend([t for t in threads if t["id"] in asked and t not in shown])
     for t in shown:   # 다 쓴 뒤 내보내기 직전에
         for m in (t, *t["replies"]):
@@ -584,14 +614,14 @@ def snapshot(repo, team, maildir, usage, thread_id=None, with_activity=False):
         "context": parse_context(mask(read(maildir / "context.md"), prose=True)),
         "relay": [mask(line, prose=True) for line in relay_text.splitlines()[-60:]],
         "needs_attn": needs_attn,
-        "checks": checks,
+        **checks,
         "sent": sent,
         "handoff": handoff[:2] if len(handoff) >= 2 else None,
         "usage": u,
     }
 
 
-def overview(team_info):
+def overview(team_info, marks=()):
     """Return compact local attention data; deliberately does not call Usage.get()."""
     repo, team, maildir = team_info[:3]
     # read()는 못 읽은 파일을 빈 글로 바꾼다. 그대로 두면 읽지 못한 팀이 "확인할 항목 없음"으로 보인다
@@ -630,7 +660,7 @@ def overview(team_info):
                       "session": sess, "input_block": block})
     usage = team_info[3] if len(team_info) > 3 else None   # Usage.get()은 부르지 않는다
     delivery = parse_relay(read(maildir / "relay.log"))
-    return {"team": team, "repo": str(repo), "attention": attention, "blocked": blocked_work(threads), "checks": check_requests(threads),
+    return {"team": team, "repo": str(repo), "attention": attention, "blocked": blocked_work(threads), **check_requests(threads, maildir, marks),
             "threads": open_threads, "agents": human,
             "sent": sent_messages(repo, team, maildir, usage, threads, agents, delivery, sessions)}
 
@@ -659,11 +689,11 @@ def mail_message(team_info, message_id):
     return found and hide(found)
 
 
-def project(team):
+def project(team, marks=()):
     """홈 카드 한 장. 한 팀을 읽지 못해도 나머지 팀은 보이게 오류를 카드에 담는다."""
     out = {"team": team[1], "repo": str(team[0])}
     try:
-        s = snapshot(*team)
+        s = snapshot(*team, marks=marks)
     except Exception as e:
         return {**out, "error": repr(e)}
     states = [a["state"] for a in s["agents"]]

@@ -573,9 +573,9 @@ with tempfile.TemporaryDirectory() as tmp:
     assert "본문" not in json.dumps(overview) and '"tail"' not in json.dumps(overview)
     assert len({f"{item['team']}:{item['key']}" for item in overview["attention"]}) == 2
     old_overview = server.overview
-    def fails_for_beta(team):
+    def fails_for_beta(team, marks=()):
         if team[1] == "베타 1": raise OSError("fixture read failed")
-        return old_overview(team)
+        return old_overview(team, marks)
     server.overview = fails_for_beta
     try:
         isolated = get("/api/overview")[1]
@@ -858,6 +858,12 @@ with tempfile.TemporaryDirectory() as tmp:
     assert reg.view()["seen_requests"] == {"t:0": "v2", "t:1": "v1"}
     for bad in ({}, {"key": "a"}, {"key": "a", "version": 1}, {"key": "a" * 501, "version": "v"}):
         refused(400, reg.seen, bad)
+
+    # 확인함은 key와 시각만 남기고, 등록 파일을 못 읽으면 숨기지 않는다
+    reg.check({"key": "a" * 32})
+    assert new_registry().check_marks() == {"a" * 32: int(reg.clock())} and set(reg.view()["seen_requests"]) == {"t:0", "t:1"}
+    for bad in ({}, {"key": 1}, {"key": "A" * 32}, {"key": "a" * 33}, {"key": "a" * 32 + "\n"}):
+        refused(400, reg.check, bad)
 
     # 두 탭(서버 객체 두 개)이 동시에 서로 다른 것을 바꿔도 잃지 않는다
     regs = [new_registry() for _ in range(8)]
@@ -1239,6 +1245,37 @@ def check_lines():
         assert not any(r["ignored"] for r in threads["MSG-0001"]["replies"])
         (box / "inbox.md").write_text(first + mail(6, "main", "code1", "확인 요청: 끝", 3) + mail(7, "code1", "main", "확인 요청: 새 것", 1))
         assert [x["id"] for x in agent_team.overview(team)["checks"]] == ["MSG-0007"]
+
+        # 닫히는 길 셋: 확인함, 답장함, 대체됨. 자기에게 보낸 요청도 같고, 처리한 것은 checks_done에 남는다
+        def shown(*mails, marks=()):
+            (box / "inbox.md").write_text("".join(mails))
+            card, state = agent_team.overview(team, marks), agent_team.snapshot(tmp, "t", box, NoUsageStub(), marks=marks)
+            assert (card["checks"], card["checks_done"]) == (state["checks"], state["checks_done"])
+            assert agent_team.project((tmp, "t", box, NoUsageStub()), marks)["checks"] == len(card["checks"])
+            return sorted(x["id"][-1] for x in card["checks"]), {x["id"][-1]: x["state"] for x in card["checks_done"]}, card
+
+        self_ask = mail(1, "main", "main", "제목: 대본 승인\n확인 요청: 승인해 주세요")
+        other = mail(2, "code1", "main", "제목: 색\n확인 요청: 색 보기")
+        assert shown(self_ask, other)[:2] == (["1", "2"], {})
+        # 사용자가 보낸 메시지는 그 에이전트의 앞선 요청만 닫는다. 다른 에이전트의 메일과 뒤에 온 요청은 그대로다
+        assert shown(self_ask, other, mail(3, "사용자", "main", "승인합니다"), mail(4, "main", "main", "제목: 새 일\n확인 요청: 새로 볼 것"),
+                     mail(5, "code1", "main", "제목: 답"))[:2] == (["2", "4"], {"1": "답장함"})
+        # 같은 보낸이가 같은 제목이나 같은 내용으로 다시 올리면 앞의 것이 빠진다. 다른 제목, 다른 보낸이는 남는다
+        assert shown(self_ask, mail(2, "main", "main", "제목: 대본 승인 (다시 요청)\n확인 요청: 고친 것 승인"),
+                     mail(3, "code1", "main", "제목: 대본 승인\n확인 요청: 다른 사람의 것"),
+                     mail(4, "main", "code1", "제목: 그림 승인\n확인 요청: 그림"))[:2] == (["2", "3", "4"], {"1": "대체됨"})
+        assert shown(self_ask, mail(2, "main", "main", "제목: 딴 제목\n확인 요청: 승인해 주세요."))[:2] == (["2"], {"1": "대체됨"})
+        assert shown(self_ask, mail(2, "main", "main", "제목: 딴 제목\n대체: MSG-0001"))[:2] == ([], {"1": "대체됨"})
+        # 다시 올린 것이 닫혀도 앞의 것이 되살아나지 않는다
+        assert shown(self_ask, mail(2, "main", "main", "제목: 대본 승인\n확인 요청: 또"), mail(3, "main", "main", "확인 요청: 끝", 2))[:2] == ([], {"1": "대체됨"})
+        # "없음"은 요청이 아니고 앞선 요청을 닫지도 않는다
+        assert shown(self_ask, mail(2, "main", "main", "확인 요청: 없음", 1))[:2] == (["1"], {})
+        # 확인함은 그 요청 하나만 닫는다. 번호가 다시 쓰인 새 요청에는 옮겨 가지 않는다
+        both = mail(1, "main", "main", "제목: 둘\n확인 요청: 가\n확인 요청: 나")
+        key = shown(both)[2]["checks"][0]["key"]
+        opened, _, card = shown(both, marks={key: 1})
+        assert [x["text"] for x in card["checks"]] == ["나"] and [(x["text"], x["state"]) for x in card["checks_done"]] == [("가", "확인함")]
+        assert shown(both.replace("08:01", "09:01"), marks={key: 1})[1] == {}
 
 
 check_lines()

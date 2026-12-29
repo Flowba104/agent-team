@@ -104,7 +104,7 @@ class Registry:
               and isinstance(data.get("projects"), list)
               and all(isinstance(p, dict) and all(isinstance(p.get(k), str) for k in ("id", "display_name", "canonical_path"))
                       for p in data["projects"])
-              and isinstance(data.get("seen_requests", {}), dict))
+              and all(isinstance(data.get(k, {}), dict) for k in ("seen_requests", "checked_requests")))
         if not ok:
             raise RegistryError(500, f"등록 정보의 형식이 맞지 않습니다. 파일은 그대로 두었습니다: {self.path}")
         return data
@@ -369,6 +369,25 @@ class Registry:
                 del marks[old]
         return {"key": key, "version": version}
 
+    def check(self, body):
+        """사용자가 "확인함"을 누른 확인 요청. 서버가 만든 key와 누른 시각만 남기고 메일함은 고치지 않는다."""
+        key = body.get("key")
+        if not isinstance(key, str) or not re.fullmatch(r"[0-9a-f]{32}", key):
+            raise RegistryError(400, "확인 요청을 찾을 수 없습니다.")
+        with self.edit() as data:
+            marks = data.setdefault("checked_requests", {})
+            marks.setdefault(key, int(self.clock()))
+            for old in list(marks)[:-MAX_SEEN]:
+                del marks[old]
+        return {"key": key}
+
+    def check_marks(self):
+        """등록 정보를 못 읽으면 숨기지 않고 모두 보인다."""
+        try:
+            return self.load().get("checked_requests", {})
+        except RegistryError:
+            return {}
+
     # ── 새 폴더 ─────────────────────────────────────────────────────────────
 
     def open_create_root(self):
@@ -462,5 +481,5 @@ class Registry:
 
 ACTIONS = {"register": Registry.register, "settings": Registry.settings, "update": Registry.update, "archive": Registry.archive,
            "restore": Registry.restore, "remove": Registry.remove, "opened": Registry.opened, "add-root": Registry.add_root,
-           "remove-root": Registry.remove_root, "seen": Registry.seen, "create-preview": Registry.preview_create,
+           "remove-root": Registry.remove_root, "seen": Registry.seen, "check": Registry.check, "create-preview": Registry.preview_create,
            "create": Registry.create_empty_project}

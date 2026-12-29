@@ -145,6 +145,11 @@ a.tile small { display: block; }
 .project-mark, .detail-head .symbol { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 8px; background: var(--raised); color: var(--accent); font-size: 13px; font-weight: 750; }
 .request-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 10px 0; }
 .request-row .muted { font-size: 12px; }
+.request-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.home-checked summary { display: flex; align-items: center; min-height: 44px; padding: 0 14px; color: var(--muted); font-size: 13px; cursor: pointer; }
+.home-checked summary::before { content: "▸"; margin-right: 6px; }
+.home-checked[open] summary::before { content: "▾"; }
+.check-state { color: var(--accent); font-weight: 650; }
 .request-row p { font-weight: 650; word-break: keep-all; }
 .request-type { padding: 1px 6px; border-radius: 4px; background: color-mix(in srgb, var(--surface), var(--wait) 18%); color: var(--wait); font-weight: 650; }
 .overview-empty { padding: 14px 0; color: var(--muted); font-size: 13px; }
@@ -484,6 +489,8 @@ button.item:hover { background: var(--project-gray-end); }
 }
 @media (max-width: 650px) {
   .topbar, main { padding-left: 16px; padding-right: 16px; }
+  /* 버튼이 둘이면 글 아래로 내린다. 옆에 두면 글이 한 줄에 몇 자뿐이다 */
+  .request-row:has([data-do="check"]) { grid-template-columns: minmax(0, 1fr); }
   /* 상단은 연결 상태 한 줄, 검색과 버튼 한 줄. 결과 목록은 화면 폭을 쓴다 */
   .add-more { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .search-results { right: auto; width: calc(100vw - 32px); }

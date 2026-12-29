@@ -166,14 +166,14 @@ def send_message(teams, body):
     return {"id": sent.group()}
 
 
-def project_info(found, teams, briefing, issue_cache, issues_read):
+def project_info(found, teams, briefing, issue_cache, issues_read, marks=()):
     """등록 프로젝트 하나의 공통 구역. 경로는 등록 파일에서만 온다. 끈 모듈은 조회하지 않는다."""
     repo, modules = found["canonical_path"], projects_module.Registry.modules(found)
     mine = [t for t in teams.values() if str(Path(t[0]).resolve()) == repo] if modules["agent_team"] else []
     exists = os.path.isdir(repo)
     cards, activity, decisions, git, issues = [], [], [], None, None
     for team in mine:
-        card = overview(team)
+        card = overview(team, marks)
         cards.append(card)
         times = [epoch(m["time"]) for m in parse_inbox(read(team[2] / "inbox.md"))]
         activity += [(t, "메일") for t in times if t]
@@ -323,7 +323,7 @@ def make_handler(live, issue_cache=None, repo_reader=None, issue_status_reader=N
             found = next((p for p in registry.load()["projects"] if p["id"] == query.get("id", [None])[0]), None)
             if found is None:
                 raise projects_module.RegistryError(404, "등록된 프로젝트를 찾을 수 없습니다.")
-            return project_info(found, dict(live), briefing, issue_cache, open_issues)
+            return project_info(found, dict(live), briefing, issue_cache, open_issues, registry.check_marks())
 
         def post_body(self, raw):
             """쓰기 요청의 공통 검사. 통과하면 JSON 객체."""
@@ -465,8 +465,9 @@ def make_handler(live, issue_cache=None, repo_reader=None, issue_status_reader=N
                     return self.send_json(500, {"providers": [], "error": f"사용량을 읽지 못했습니다: {type(e).__name__}"})
                 return self.send_json(200, {**data, "briefing_calls": briefing and briefing.calls()})
             if path == "/api/projects":
+                marks = registry.check_marks() if registry else ()
                 with ThreadPoolExecutor(8) as pool:   # 한도 조회가 느린 팀이 있어도 시간이 더해지지 않게
-                    self.send_json(200, {"now": time.time(), "projects": list(pool.map(project, teams.values()))})
+                    self.send_json(200, {"now": time.time(), "projects": list(pool.map(lambda team: project(team, marks), teams.values()))})
                 return
             if path == "/api/settings":
                 projects = [{"team": name, "repo": str(team[0]), "maildir": str(team[2])}
@@ -475,18 +476,20 @@ def make_handler(live, issue_cache=None, repo_reader=None, issue_status_reader=N
                 return
             if path == "/api/overview":
                 muted = registry.disabled("agent_team") if registry else set()
+                marks = registry.check_marks() if registry else ()
 
                 def local(team):
                     if str(Path(team[0]).resolve()) in muted:   # 끈 모듈은 읽지 않고, 팀 이름만 남긴다
                         return {"team": team[1], "repo": str(team[0]), "attention": [], "blocked": [], "checks": [], "threads": [], "agents": [], "sent": []}
                     try:
-                        return overview(team)
+                        return overview(team, marks)
                     except Exception as e:
                         return {"team": team[1], "repo": str(team[0]), "error": repr(e),
                                 "attention": [], "blocked": [], "checks": [], "threads": [], "agents": [], "sent": []}
                 with ThreadPoolExecutor(max_workers=max(1, min(8, len(teams)))) as pool:
                     cards = list(pool.map(local, teams.values()))
                 data = {"now": time.time(), "teams": cards,
+                        "checks_done": [{**item, "team": card["team"], "repo": card["repo"]} for card in cards for item in card.get("checks_done", [])],
                         "scan_errors": projects_module.unreadable(registry.scan_folders) if registry else []}
                 for key in ("attention", "blocked", "checks", "threads", "agents"):
                     data[key] = [{**item, "team": card["team"], "repo": card["repo"]}
@@ -571,7 +574,8 @@ def make_handler(live, issue_cache=None, repo_reader=None, issue_status_reader=N
                 if team is None:
                     return self.send_json(404, {"error": f"없는 팀입니다: {name}"})
                 try:
-                    data = {**snapshot(*team, thread_id=query.get("thread", [None])[0], with_activity=True),
+                    data = {**snapshot(*team, thread_id=query.get("thread", [None])[0], with_activity=True,
+                                        marks=registry.check_marks() if registry else ()),
                             "git": {"status": "off"} if off("repo", team[0]) else repo_module.cached_git_info(team[0]),
                             "can_message": access is not None and registry is not None}
                 except Exception as e:

@@ -440,7 +440,7 @@ async function briefing(t) {
   const toc = view.getByRole("navigation", { name: "목차" }).getByRole("button");
   await toc.nth(1).focus();
   await page.keyboard.press("Enter");
-  assert.strictEqual(await toc.nth(1).getAttribute("aria-current"), "location");
+  await view.locator('[data-toc][aria-current="location"]').and(toc.nth(1)).waitFor();   // 스크롤이 끝나야 정해진다
   await view.getByRole("button", { name: "모두 접기" }).click();
   assert.strictEqual(await view.locator(".sec[open]").count(), 0);
   await page.waitForTimeout(3500);   // 주기 갱신이 접은 섹션을 펴지 않는다
@@ -719,6 +719,8 @@ async function phone({ page, base, url, overflow }) {
   await page.setViewportSize({ width: 390, height: 420 });
   const fits = async () => {
     for (const el of [area, send]) {
+      // 창 높이가 바뀐 뒤 한 번 더 그려질 때까지 기다린다. 끝내 가려지면 아래에서 실패한다
+      for (let i = 0; i < 20; i++) { const b = await el.boundingBox(); if (b && b.y + b.height <= 420) break; await page.waitForTimeout(50); }
       const r = await el.boundingBox();
       assert(r && r.y >= 0 && r.y + r.height <= 420, `420px에서 가려짐 ${JSON.stringify(r)}`);
     }
@@ -790,6 +792,38 @@ async function extras({ page, base, url, go, overflow }) {
   assert.match(await page.locator('#stats [data-id="attn"]').innerText(), /1건[\s\S]*휴대폰에서 검색 상자 보기/);
   assert.strictEqual(await page.locator('#view [data-act="filter"][data-id="attn"]').innerText(), "직접 확인 1");
   await page.locator("#panel").getByText("확인 요청: 휴대폰에서 검색 상자 보기").first().waitFor();
+  // 확인함: 홈에서 누르면 빠지고 기록에 남는다. 저장하지 못하면 남아 있다. 팀 화면에서도 누를 수 있다
+  const more = (id, title, text) => fs.appendFileSync(path.join(box, "inbox.md"), mail(id, "code1", "code1", `제목: ${title}\n확인 요청: ${text}`, "09:41"));
+  more("MSG-0006", "가 화면", "가로로 돌려 보기");
+  more("MSG-0007", "나 화면", "글자 크기 보기");
+  await go("#/home");
+  const pressed = check.filter({ hasText: "휴대폰에서 검색 상자 보기" }).getByRole("button", { name: /확인함$/ }), handled = page.locator("#home-checked");
+  await check.nth(2).waitFor();
+  assert(await handled.isHidden());
+  assert(width > 500 || (await pressed.boundingBox()).height >= 44);
+  await shot("check-buttons");
+  await page.route("**/api/registry/check", route => route.fulfill({ status: 500, json: { error: "가짜 실패" } }));
+  await pressed.click();
+  await check.getByText("저장 못 함 · 다시").waitFor();
+  assert.strictEqual(await check.count(), 3);
+  await page.unroute("**/api/registry/check");
+  await pressed.click();
+  await handled.locator("summary").getByText("1", { exact: true }).waitFor();
+  assert.strictEqual(await check.count(), 2);
+  assert.doesNotMatch(fs.readFileSync(path.join(base, "conf/projects.json"), "utf8"), /검색 상자/);   // 내용은 옮겨 적지 않는다
+  await go("#/p/가짜-팀");
+  await page.locator("#alerts").getByRole("button", { name: "가로로 돌려 보기 확인함" }).click();
+  await page.locator("#alerts").getByText("가로로 돌려 보기").waitFor({ state: "detached" });
+  // 화면에서 그 에이전트에게 메시지를 보내면 남은 요청은 답장함이 된다
+  await page.locator(".agent", { hasText: "code1" }).first().waitFor();
+  fs.appendFileSync(path.join(box, "inbox.md"), mail("MSG-0008", "사용자", "code1", "제목: 다 봤습니다", "09:42"));
+  await page.locator("#alerts").getByText("글자 크기 보기").waitFor({ state: "detached" });
+  await go("#/home");
+  await page.reload();
+  await handled.locator("summary").click();
+  assert.deepStrictEqual((await handled.locator("li").allInnerTexts()).map(x => x.match(/(확인함|답장함|대체됨)$/)?.[1]).sort(), ["답장함", "확인함", "확인함"]);
+  assert.strictEqual(await check.count(), 0);
+  await shot("check-done");
   fs.writeFileSync(path.join(box, "inbox.md"), fs.readFileSync(path.join(box, "inbox.md"), "utf8").replace(/## MSG-0005[\s\S]*$/, ""));
   await go("#/home");
 

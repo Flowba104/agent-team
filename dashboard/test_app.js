@@ -191,6 +191,9 @@ assert.deepStrictEqual(checks.map(x => [x.type, x.title]), [["업무 막힘", "�
 assert.strictEqual(new Set(checks.map(x => x.key)).size, 4);
 assert.ok(checks.every(x => x.version));
 assert.match(checks[1].href, /thread=MSG-0001/);
+// 확인함 버튼은 서버가 준 key가 있는 직접 확인에만 있다
+assert.strictEqual(Overview.checkButton(undefined, "link", "a"), "");
+assert.match(Overview.checkButton("ab", "link", '"<b>'), /data-do="check" data-id="ab" aria-label="&quot;&lt;b&gt; 확인함"/);
 
 // 팀 화면도 닫히지 않은 확인 요청을 세고, 내용과 메일로 가는 버튼을 보인다
 const Team = require("./views/agent-team.js");

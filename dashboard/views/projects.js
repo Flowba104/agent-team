@@ -404,6 +404,17 @@ async function edit(action, body) {
 }
 
 const DO = {
+  check: async el => {
+    el.disabled = true;
+    try {
+      await post("check", { key: el.dataset.id });
+      document.dispatchEvent(new CustomEvent("team:changed"));   // 목록은 서버가 다시 계산한다
+    } catch (e) {
+      el.disabled = false;
+      el.textContent = "저장 못 함 · 다시";
+      el.title = e.message;
+    }
+  },
   "suggest-add": el => suggestAdd(el),
   favorite: el => edit("update", { id: el.dataset.id, favorite: el.getAttribute("aria-pressed") !== "true" }),
   archive: el => edit("archive", { id: el.dataset.id }),

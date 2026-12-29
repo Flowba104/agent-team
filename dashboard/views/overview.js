@@ -80,6 +80,9 @@ function digest(text) {
   return (a >>> 0).toString(16).padStart(8, "0") + (b >>> 0).toString(16).padStart(8, "0");
 }
 
+/** "직접 확인"을 목록에서 빼는 버튼. 옛 서버는 key를 주지 않으므로 버튼도 없다. */
+const checkButton = (key, cls, label) => key ? `<button type="button" class="${cls}" data-do="check" data-id="${esc(key)}" aria-label="${esc(`${label} 확인함`)}">확인함</button>` : "";
+
 // 사람의 확인이 필요한 것만 요청당 한 행. 답장 대기 스레드(data.threads)는 제목·시각을 빌려 오는 데만 쓴다.
 function attentionRows(data, issueData) {
   const rows = new Map();
@@ -104,7 +107,7 @@ function attentionRows(data, issueData) {
   // 에이전트가 사용자에게 직접 보라고 한 것. 요청마다 한 행이고 같은 스레드의 다른 행과 합치지 않는다
   for (const x of data?.checks || []) {
     const key = `${x.team}:check:${x.id}:${digest(x.text)}`;
-    rows.set(key, { key, version: digest(`${x.time} ${x.text}`), project: x.team, who: x.from, type: "직접 확인", title: x.text, reasons: [],
+    rows.set(key, { key, version: digest(`${x.time} ${x.text}`), project: x.team, who: x.from, type: "직접 확인", title: x.text, reasons: [], check: x.key,
       time: x.time, href: linkFor({ kind: "attention", team: x.team, id: x.id, thread: x.thread }), action: "검토하기" });
   }
   // 입력 대기는 매번 같은 문구라 새 대기를 구분할 수 없다. 읽음으로 숨지 않게 version을 두지 않는다
@@ -177,8 +180,15 @@ function render(data, issueData, registry, conn) {
   reconcile(list, rows, x => x.key,
     x => `<div class="request-row"><div><div class="muted"><b>${esc(x.project)}</b> ${esc(x.who)} <span class="request-type">${x.type}</span> ${waited(x.time, now)}${isSeen(x) ? " · 읽음" : ""}</div>
       <p${isSeen(x) ? ' style="font-weight:400"' : ""}>${esc(x.title || x.reasons[0])}</p>${x.title ? `<small>${esc(x.reasons.join(" · "))}</small>` : ""}</div>
-      <a class="ui-action" href="${esc(x.href)}"${x.external ? ' target="_blank" rel="noopener noreferrer"' : ""} aria-label="${esc(`${x.project} ${x.title || x.reasons[0]} ${x.action}`)}">${x.action}</a></div>`,
+      <div class="request-actions"><a class="ui-action" href="${esc(x.href)}"${x.external ? ' target="_blank" rel="noopener noreferrer"' : ""} aria-label="${esc(`${x.project} ${x.title || x.reasons[0]} ${x.action}`)}">${x.action}</a>${checkButton(x.check, "ui-action", `${x.project} ${x.title}`)}</div></div>`,
     !data ? (conn.state === "loading" ? "불러오는 중" : "확인 목록을 읽지 못했습니다.") : !issueData ? "GitHub 확인 중" : warnings.length ? "일부 원본을 읽지 못해 남은 항목이 있는지 알 수 없습니다." : noAttention(data, registry));
+
+  // 처리한 확인 요청은 목록에서 빠져도 무엇이 왜 빠졌는지 볼 수 있게 남긴다
+  const done = [...(data?.checks_done || [])].sort((a, b) => toMs(b.time) - toMs(a.time));
+  document.getElementById("home-checked").hidden = !done.length;
+  document.getElementById("count-checked").textContent = done.length;
+  reconcile(document.getElementById("home-checked-list"), done, x => `${x.team}:${x.key}`,
+    x => `<a class="sent-row" href="${esc(projectHref(x.team, { view: "mail", thread: x.thread }))}"><b>${esc(x.text)}</b><small>${esc(x.team)} · ${esc(x.from)} · ${esc(x.time)} · <span class="check-state">${esc(x.state)}</span></small></a>`, "");
 
   const sent = data?.sent || [];
   document.getElementById("home-sent-section").hidden = !sent.length;
@@ -195,7 +205,7 @@ function render(data, issueData, registry, conn) {
     unread || noPicks(registry, "최근에 연 프로젝트가 없습니다.", "프로젝트 열기"));
 }
 
-const OverviewView = { projectHref, linkFor, issueRows, attentionRows, pickProjects, registeredHref, render };
+const OverviewView = { checkButton, projectHref, linkFor, issueRows, attentionRows, pickProjects, registeredHref, render };
 if (typeof module !== "undefined") module.exports = OverviewView;
 else globalThis.OverviewView = OverviewView;
 })();
